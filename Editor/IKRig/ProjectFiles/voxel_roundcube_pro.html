@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -12,6 +12,13 @@
          The game loads r160, but glTF 2.0 is glTF 2.0 - an r128 export reads
          back fine there. -->
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/exporters/GLTFExporter.js"></script>
+    <!-- r128's FBXLoader needs fflate loaded first (it isn't bundled the way
+         later three builds inline it). The game itself is r160/ESM
+         (three/addons/loaders/FBXLoader.js) - these are the r128 global-
+         script equivalents, pinned the same way as the controls/exporter
+         above. -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/fflate.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/FBXLoader.js"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Fira+Code:wght@500&display=swap" rel="stylesheet">
     <style>
         body { font-family: 'Inter', sans-serif; background-color: #0b0f19; user-select: none; -webkit-user-select: none; touch-action: none; overflow: hidden; margin: 0; }
@@ -47,12 +54,115 @@
             <div>
                 <label class="text-[8px] text-slate-400 font-extrabold uppercase tracking-wider mb-1.5 block">Operation Mode</label>
                 <div class="grid grid-cols-2 gap-1.5">
-                    <button id="tool-add" class="py-2 px-2 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-[10px] font-bold transition-all border border-sky-400/30 flex items-center justify-center gap-1.5 shadow-lg shadow-sky-600/20">
+                    <button id="tool-add" class="py-2 px-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-[9.5px] font-bold transition-all border border-sky-400/30 flex items-center justify-center gap-1 shadow-lg shadow-sky-600/20">
                         <span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span> Add
                     </button>
-                    <button id="tool-remove" class="py-2 px-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[10px] font-bold transition-all border border-slate-700/50 flex items-center justify-center gap-1.5">
+                    <button id="tool-remove" class="py-2 px-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[9.5px] font-bold transition-all border border-slate-700/50 flex items-center justify-center gap-1">
                         <span class="w-1.5 h-1.5 rounded-full bg-transparent border border-rose-500"></span> Remove
                     </button>
+                    <button id="tool-paint" class="py-2 px-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[9.5px] font-bold transition-all border border-slate-700/50 flex items-center justify-center gap-1">
+                        <span class="w-1.5 h-1.5 rounded-full bg-transparent border border-fuchsia-400"></span> Paint
+                    </button>
+                    <button id="tool-character" class="py-2 px-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[9.5px] font-bold transition-all border border-slate-700/50 flex items-center justify-center gap-1">
+                        <span class="w-1.5 h-1.5 rounded-full bg-transparent border border-amber-400"></span> Character
+                    </button>
+                </div>
+                <p id="character-tool-hint" class="hidden text-[7.5px] text-slate-500 leading-tight mt-1">Click a spot to stand the character there - click again anywhere else to teleport it, same character each time.</p>
+                <div id="add-preset-row" class="hidden flex-col gap-1 mt-1.5 pt-1.5 border-t border-slate-800/60">
+                    <span class="text-[8px] text-slate-400 shrink-0">Block Preset - new voxels placed with this</span>
+                    <label class="flex items-center gap-1.5 py-0.5 cursor-pointer">
+                        <input type="radio" name="tex-slot-active" value="-1" class="tex-slot-radio w-2.5 h-2.5 cursor-pointer">
+                        <span class="text-[9px] text-slate-300">Default (no paint)</span>
+                    </label>
+                    <label class="flex items-center gap-1.5 py-0.5 cursor-pointer">
+                        <input type="radio" name="tex-slot-active" value="soil" class="tex-slot-radio w-2.5 h-2.5 cursor-pointer">
+                        <span class="text-[9px] text-slate-300">Soil</span>
+                    </label>
+                    <label class="flex items-center gap-1.5 py-0.5 cursor-pointer">
+                        <input type="radio" name="tex-slot-active" value="rock" class="tex-slot-radio w-2.5 h-2.5 cursor-pointer">
+                        <span class="text-[9px] text-slate-300">Rock</span>
+                    </label>
+                    <label class="flex items-center gap-1.5 py-0.5 cursor-pointer">
+                        <input type="radio" name="tex-slot-active" value="sand" class="tex-slot-radio w-2.5 h-2.5 cursor-pointer">
+                        <span class="text-[9px] text-slate-300">Sand</span>
+                    </label>
+                </div>
+                <div id="paint-color-row" class="hidden items-center gap-1.5 mt-1.5">
+                    <span class="text-[8px] text-slate-400 shrink-0">Paint Colour</span>
+                    <input id="paint-color" type="color" value="#38bdf8" class="w-6 h-5 rounded cursor-pointer border border-slate-700 bg-slate-900 p-0">
+                </div>
+                <div id="random-paint-row" class="hidden mt-1.5">
+                    <button id="btn-random-paint-all" class="w-full py-1.5 px-2 bg-fuchsia-900/40 hover:bg-fuchsia-800/50 text-fuchsia-100 rounded-lg text-[9.5px] font-bold border border-fuchsia-700/40">🎲 Random Paint All Objects</button>
+                </div>
+                <div id="tex-palette-row" class="hidden flex-col gap-1 mt-1.5 pt-1.5 border-t border-slate-800/60">
+                    <span class="text-[8px] text-slate-400 shrink-0">Texture (Triplanar) - pick slot to paint with</span>
+                    <label class="flex items-center gap-1.5 py-0.5 cursor-pointer">
+                        <input type="radio" name="tex-slot-active" value="-1" checked class="tex-slot-radio w-2.5 h-2.5 cursor-pointer">
+                        <span class="text-[9px] text-slate-300">None (flat colour only)</span>
+                    </label>
+                    <div class="grid grid-cols-2 gap-1">
+                        <div class="flex items-center gap-1 bg-slate-900/60 p-1 rounded border border-slate-800/30">
+                            <input type="radio" name="tex-slot-active" value="0" class="tex-slot-radio w-2.5 h-2.5 cursor-pointer shrink-0">
+                            <div id="tex-thumb-0" class="w-5 h-5 rounded bg-slate-800 border border-slate-700 shrink-0 bg-cover bg-center"></div>
+                            <span class="text-[8px] text-slate-300 flex-1 min-w-0 truncate">Grass</span>
+                            <input type="file" accept="image/*" data-slot="0" class="tex-slot-file hidden">
+                            <button onclick="document.querySelectorAll('.tex-slot-file')[0].click()" title="Upload custom" class="text-[8px] text-sky-400 hover:text-sky-300 shrink-0 px-0.5">⤒</button>
+                        </div>
+                        <div class="flex items-center gap-1 bg-slate-900/60 p-1 rounded border border-slate-800/30">
+                            <input type="radio" name="tex-slot-active" value="1" class="tex-slot-radio w-2.5 h-2.5 cursor-pointer shrink-0">
+                            <div id="tex-thumb-1" class="w-5 h-5 rounded bg-slate-800 border border-slate-700 shrink-0 bg-cover bg-center"></div>
+                            <span class="text-[8px] text-slate-300 flex-1 min-w-0 truncate">Dirt</span>
+                            <input type="file" accept="image/*" data-slot="1" class="tex-slot-file hidden">
+                            <button onclick="document.querySelectorAll('.tex-slot-file')[1].click()" title="Upload custom" class="text-[8px] text-sky-400 hover:text-sky-300 shrink-0 px-0.5">⤒</button>
+                        </div>
+                        <div class="flex items-center gap-1 bg-slate-900/60 p-1 rounded border border-slate-800/30">
+                            <input type="radio" name="tex-slot-active" value="2" class="tex-slot-radio w-2.5 h-2.5 cursor-pointer shrink-0">
+                            <div id="tex-thumb-2" class="w-5 h-5 rounded bg-slate-800 border border-slate-700 shrink-0 bg-cover bg-center"></div>
+                            <span class="text-[8px] text-slate-300 flex-1 min-w-0 truncate">Stone</span>
+                            <input type="file" accept="image/*" data-slot="2" class="tex-slot-file hidden">
+                            <button onclick="document.querySelectorAll('.tex-slot-file')[2].click()" title="Upload custom" class="text-[8px] text-sky-400 hover:text-sky-300 shrink-0 px-0.5">⤒</button>
+                        </div>
+                        <div class="flex items-center gap-1 bg-slate-900/60 p-1 rounded border border-slate-800/30">
+                            <input type="radio" name="tex-slot-active" value="3" class="tex-slot-radio w-2.5 h-2.5 cursor-pointer shrink-0">
+                            <div id="tex-thumb-3" class="w-5 h-5 rounded bg-slate-800 border border-slate-700 shrink-0 bg-cover bg-center"></div>
+                            <span class="text-[8px] text-slate-300 flex-1 min-w-0 truncate">Wood</span>
+                            <input type="file" accept="image/*" data-slot="3" class="tex-slot-file hidden">
+                            <button onclick="document.querySelectorAll('.tex-slot-file')[3].click()" title="Upload custom" class="text-[8px] text-sky-400 hover:text-sky-300 shrink-0 px-0.5">⤒</button>
+                        </div>
+                        <div class="flex items-center gap-1 bg-slate-900/60 p-1 rounded border border-slate-800/30">
+                            <input type="radio" name="tex-slot-active" value="4" class="tex-slot-radio w-2.5 h-2.5 cursor-pointer shrink-0">
+                            <div id="tex-thumb-4" class="w-5 h-5 rounded bg-slate-800 border border-slate-700 shrink-0 bg-cover bg-center"></div>
+                            <span class="text-[8px] text-slate-300 flex-1 min-w-0 truncate">Sand</span>
+                            <input type="file" accept="image/*" data-slot="4" class="tex-slot-file hidden">
+                            <button onclick="document.querySelectorAll('.tex-slot-file')[4].click()" title="Upload custom" class="text-[8px] text-sky-400 hover:text-sky-300 shrink-0 px-0.5">⤒</button>
+                        </div>
+                        <div class="flex items-center gap-1 bg-slate-900/60 p-1 rounded border border-slate-800/30">
+                            <input type="radio" name="tex-slot-active" value="5" class="tex-slot-radio w-2.5 h-2.5 cursor-pointer shrink-0">
+                            <div id="tex-thumb-5" class="w-5 h-5 rounded bg-slate-800 border border-slate-700 shrink-0 bg-cover bg-center"></div>
+                            <span class="text-[8px] text-slate-300 flex-1 min-w-0 truncate">Brick</span>
+                            <input type="file" accept="image/*" data-slot="5" class="tex-slot-file hidden">
+                            <button onclick="document.querySelectorAll('.tex-slot-file')[5].click()" title="Upload custom" class="text-[8px] text-sky-400 hover:text-sky-300 shrink-0 px-0.5">⤒</button>
+                        </div>
+                    </div>
+                    <div class="pt-1 mt-0.5 border-t border-slate-800/60">
+                        <span class="text-[8px] text-slate-400 block mb-1">Block Types</span>
+                        <label class="flex items-center gap-1.5 py-0.5 cursor-pointer">
+                            <input type="radio" name="tex-slot-active" value="soil" class="tex-slot-radio w-2.5 h-2.5 cursor-pointer shrink-0">
+                            <span class="text-[9px] text-slate-300">Soil (grass on top if exposed, dirt elsewhere)</span>
+                        </label>
+                        <label class="flex items-center gap-1.5 py-0.5 cursor-pointer">
+                            <input type="radio" name="tex-slot-active" value="rock" class="tex-slot-radio w-2.5 h-2.5 cursor-pointer shrink-0">
+                            <span class="text-[9px] text-slate-300">Rock</span>
+                        </label>
+                        <label class="flex items-center gap-1.5 py-0.5 cursor-pointer">
+                            <input type="radio" name="tex-slot-active" value="sand" class="tex-slot-radio w-2.5 h-2.5 cursor-pointer shrink-0">
+                            <span class="text-[9px] text-slate-300">Sand</span>
+                        </label>
+                    </div>
+                    <div class="flex items-center gap-1.5 mt-0.5">
+                        <span class="text-[8px] text-slate-400 shrink-0">Tex Scale</span>
+                        <input id="tex-scale-slider" type="range" min="0.05" max="2" step="0.05" value="0.5" class="w-full h-1 bg-slate-800 rounded appearance-none cursor-pointer accent-fuchsia-500">
+                    </div>
                 </div>
             </div>
 
@@ -88,8 +198,20 @@
                     <input id="color-mode-toggle" type="checkbox" checked class="w-3 h-3 rounded border-slate-700 text-sky-500 bg-slate-800 cursor-pointer">
                 </label>
                 <label class="flex items-center justify-between cursor-pointer py-1 px-0.5 hover:bg-slate-800/30 rounded transition-colors">
+                    <span class="text-[10px] text-slate-300">Colour By Voxel</span>
+                    <input id="voxel-color-toggle" type="checkbox" class="w-3 h-3 rounded border-slate-700 text-sky-500 bg-slate-800 cursor-pointer">
+                </label>
+                <div class="py-1 px-0.5">
+                    <div class="flex justify-between text-[9.5px] mb-1">
+                        <span class="text-slate-300">Blend Radius (voxel-to-voxel)</span>
+                        <span id="blend-radius-val" class="text-sky-400 font-mono-custom">0.00</span>
+                    </div>
+                    <input id="blend-radius-slider" type="range" min="0" max="3" step="0.05" value="0" class="w-full h-1 bg-slate-800 rounded appearance-none cursor-pointer accent-sky-500">
+                    <p class="text-[7.5px] text-slate-500 leading-tight mt-0.5">0 = sharp (today's look). Higher spreads the transition by actual world distance, not triangle size - fixes seams that looked sharp in some spots and long in others.</p>
+                </div>
+                <label class="flex items-center justify-between cursor-pointer py-1 px-0.5 hover:bg-slate-800/30 rounded transition-colors">
                     <span class="text-[10px] text-slate-300">Wireframe Mode</span>
-                    <input id="wireframe-mode-toggle" type="checkbox" checked class="w-3 h-3 rounded border-slate-700 text-sky-500 bg-slate-800 cursor-pointer">
+                    <input id="wireframe-mode-toggle" type="checkbox" class="w-3 h-3 rounded border-slate-700 text-sky-500 bg-slate-800 cursor-pointer">
                 </label>
                 <label class="flex items-center justify-between cursor-pointer py-1 px-0.5 hover:bg-slate-800/30 rounded transition-colors">
                     <span class="text-[10px] text-slate-300">Show Grid Plane</span>
@@ -97,7 +219,7 @@
                 </label>
                 <label class="flex items-center justify-between cursor-pointer py-1 px-0.5 hover:bg-slate-800/30 rounded transition-colors">
                     <span class="text-[10px] text-slate-300">Subdiv Vertices</span>
-                    <input id="subdiv-vertex-toggle" type="checkbox" checked class="w-3 h-3 rounded border-slate-700 text-sky-500 bg-slate-800 cursor-pointer">
+                    <input id="subdiv-vertex-toggle" type="checkbox" class="w-3 h-3 rounded border-slate-700 text-sky-500 bg-slate-800 cursor-pointer">
                 </label>
             </div>
 
@@ -172,7 +294,32 @@
                     <button class="w-full py-1.5 px-2 bg-slate-800/60 hover:bg-slate-700 text-left rounded border border-slate-700/30 text-[9.5px] font-semibold flex items-center justify-between" onclick="loadStructuralPreset('ship')">
                         <span>Spaceship</span><span class="text-[8px] text-slate-500 font-mono font-bold">SHIP</span>
                     </button>
+                    <button class="w-full py-1.5 px-2 bg-emerald-900/40 hover:bg-emerald-800/50 text-left rounded border border-emerald-700/30 text-[9.5px] font-semibold flex items-center justify-between" onclick="generateIslandLevel({seed: 20240521})">
+                        <span>Island I</span><span class="text-[8px] text-emerald-400 font-mono font-bold">ISLE</span>
+                    </button>
+                    <button class="w-full py-1.5 px-2 bg-emerald-900/40 hover:bg-emerald-800/50 text-left rounded border border-emerald-700/30 text-[9.5px] font-semibold flex items-center justify-between" onclick="generateIslandLevel({seed: 90210317})">
+                        <span>Island II</span><span class="text-[8px] text-emerald-400 font-mono font-bold">ISLE</span>
+                    </button>
+                    <button class="w-full py-1.5 px-2 bg-emerald-900/40 hover:bg-emerald-800/50 text-left rounded border border-emerald-700/30 text-[9.5px] font-semibold flex items-center justify-between" onclick="generateIslandLevel({seed: 4477112, riverMode: 'throughMiddle'})">
+                        <span>Island (river through middle)</span><span class="text-[8px] text-emerald-400 font-mono font-bold">RVR</span>
+                    </button>
+                    <button class="w-full py-1.5 px-2 bg-emerald-900/40 hover:bg-emerald-800/50 text-left rounded border border-emerald-700/30 text-[9.5px] font-semibold flex items-center justify-between" onclick="generateArchipelagoLevel({seed: 73310})">
+                        <span>Archipelago (wide, flats + islands)</span><span class="text-[8px] text-emerald-400 font-mono font-bold">ARCHI</span>
+                    </button>
                 </div>
+            </div>
+
+            <div class="space-y-1.5 bg-slate-950/40 p-2.5 rounded-lg border border-emerald-500/30">
+                <div class="flex items-center justify-between">
+                    <label class="text-[8px] text-slate-400 font-extrabold uppercase tracking-wider block">Edge / Corner Radius</label>
+                    <span id="radius-edit-selection" class="text-[7.5px] text-emerald-400 font-mono">No selection</span>
+                </div>
+                <div class="grid grid-cols-2 gap-1">
+                    <button id="btn-radius-edit" class="w-full py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[9.5px] font-bold border border-slate-700/40">Radius Edit: OFF</button>
+                    <button id="btn-radius-random" class="w-full py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[9.5px] font-bold border border-slate-700/40 disabled:opacity-30 disabled:cursor-not-allowed" disabled>Random Radii</button>
+                </div>
+                <p class="text-[7.5px] text-slate-500 leading-tight">Turn on, then drag an edge or corner handle. Move the X arrow to change only that feature's radius, or randomize all radii.</p>
+                <button id="btn-radius-reset" class="w-full py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[9px] font-bold" disabled>Reset Selected Radius</button>
             </div>
 
             <div class="space-y-1.5 bg-slate-950/40 p-2.5 rounded-lg border border-amber-500/30">
@@ -276,6 +423,30 @@
     <div id="toast-container" class="absolute bottom-3 left-3 md:left-auto md:right-3 z-50 flex flex-col gap-1.5 pointer-events-none"></div>
     <div id="flash-overlay" class="absolute inset-0 bg-white z-50 opacity-0 pointer-events-none transition-opacity duration-300"></div>
 
+    <!-- Classic script, not type="module" - its top-level let/const land in
+         the SAME shared script scope the inline script below runs in (the
+         standard browser behaviour for multiple classic script elements in
+         one document), so it reads/writes voxelColors, texturePalette etc.
+         with no prefix, same as if this were one file. Loaded first so its
+         own synchronous DOM lookups (the texture-palette UI elements) are
+         ready, but rebuildAssembly/guideMat/etc are only touched from
+         inside its event-listener callbacks, which only ever fire after
+         every script tag below has finished running - so this could just as
+         well have gone after the main script with no change in behaviour. -->
+    <script src="voxel_texturing.js"></script>
+    <!-- Procedural "Island Level" generator - a Presets button, same shared-
+         scope classic-script pattern as voxel_texturing.js. Lives separately
+         from it since terrain generation (a one-shot content author) and the
+         per-voxel colour/texture system (an ongoing rendering concern) are
+         different enough responsibilities to keep apart, even though this
+         file leans on that one's voxelColors/voxelTexSlot/voxelBlockType. -->
+    <script src="voxel_terrain_gen.js"></script>
+    <!-- Minimal character import - just gets the StickMan skin standing in
+         the scene with its idle animation playing. No controller, no
+         collision, no breaking yet (that's a later, separate step the user
+         asked to defer). Same shared-scope classic-script pattern as the
+         other new-feature files, so it reads `scene` directly. -->
+    <script src="voxel_character.js"></script>
     <script>
         const elStatVoxels = document.getElementById('stat-voxels');
         const elStatTris = document.getElementById('stat-tris');
@@ -287,6 +458,14 @@
         const sidebarPanel = document.getElementById('sidebar-panel');
         const toolAddBtn = document.getElementById('tool-add');
         const toolRemoveBtn = document.getElementById('tool-remove');
+        const toolPaintBtn = document.getElementById('tool-paint');
+        const toolCharacterBtn = document.getElementById('tool-character');
+        const characterToolHint = document.getElementById('character-tool-hint');
+        const paintColorRow = document.getElementById('paint-color-row');
+        const paintColorInput = document.getElementById('paint-color');
+        const texPaletteRow = document.getElementById('tex-palette-row');
+        const randomPaintRow = document.getElementById('random-paint-row');
+        const addPresetRow = document.getElementById('add-preset-row');
 
         let isSidebarOpen = false;
 
@@ -313,7 +492,12 @@
 
         const scene = new THREE.Scene();
         scene.background = new THREE.Color(0x0a0e17);
-        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+        // far=100 used to sit BELOW controls.maxDistance (120) - zooming out
+        // past 100 units put the camera beyond its own far clipping plane,
+        // which is the clipping the user hit. 2000 comfortably covers the
+        // wide Archipelago terrain (water plane can reach ~R+40 world units)
+        // with room to spare, and maxDistance below is raised to match.
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 2000);
         camera.position.set(5, 5, 7);
 
         const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -327,7 +511,7 @@
         const controls = new THREE.OrbitControls(camera, renderer.domElement);
         controls.enableDamping = true;
         controls.dampingFactor = 0.05;
-        controls.maxDistance = 30;
+        controls.maxDistance = 600;
         controls.minDistance = 2;
         controls.target.set(-0.5, 0.5, 0.5);
 
@@ -340,12 +524,30 @@
         transformControls.enabled = false;
         scene.add(transformControls);
 
+        const radiusAnchor = new THREE.Object3D();
+        scene.add(radiusAnchor);
+        const radiusTransformControls = new THREE.TransformControls(camera, renderer.domElement);
+        radiusTransformControls.setMode('translate');
+        radiusTransformControls.setSpace('local');
+        radiusTransformControls.setSize(0.85);
+        radiusTransformControls.showX = true;
+        radiusTransformControls.showY = false;
+        radiusTransformControls.showZ = false;
+        radiusTransformControls.visible = false;
+        radiusTransformControls.enabled = false;
+        scene.add(radiusTransformControls);
+
         let suppressNextVertexClick = false;
         let isGizmoDragging = false;
         let gizmoMode = 'translate';
         let gizmoDragMode = null;
         let gizmoDragAnchorStart = null;
         let gizmoDragStartPositions = null;
+        let isRadiusGizmoDragging = false;
+        let radiusDragFeatureKey = null;
+        let radiusDragStartPosition = null;
+        let radiusDragStartValue = 0;
+        let radiusDragAxis = new THREE.Vector3(1, 0, 0);
 
         function getCurrentVertexPos(key) {
             const raw = getBasePos(key);
@@ -488,12 +690,26 @@
         gridHelper.position.y = -1.01;
         scene.add(gridHelper);
 
-        let bevelRadius = 0.35, explodeFactor = 0.0, showWireframe = true, colorByModularType = true, bevelDetail = 2, currentTool = 'add', showSubdivVertices = true;
+        let bevelRadius = 0.35, explodeFactor = 0.0, showWireframe = false, colorByModularType = true, bevelDetail = 2, currentTool = 'add', showSubdivVertices = false;
         const cubeSize = 2.0;
         const voxels = new Map();
         let mainMesh = null, wireMesh = null, subdivVertexMesh = null, triangleToVoxel = [];
         const assemblyGroup = new THREE.Group();
         scene.add(assemblyGroup);
+        let radiusEditMode = false;
+        let selectedRadiusFeatureKey = null;
+        let radiusFeatureCatalog = new Map();
+        const radiusFeatureRadii = new Map();
+        const radiusHandleGroup = new THREE.Group();
+        scene.add(radiusHandleGroup);
+
+        // Per-voxel colour + triplanar texture state, the diffusion
+        // algorithm, the shader material and the procedural textures all
+        // live in voxel_texturing.js (loaded just before this script) -
+        // colorByVoxel, blendRadius, voxelColors, getVoxelColor,
+        // diffuseAcrossMesh, texturePalette, voxelTexSlot, activeTexSlot,
+        // TEX_SLOT_COUNT, triplanarMaterial, updateTriplanarUniforms are all
+        // defined there and used below exactly as if they were local.
 
         let editVertexMode = false;
         const selectedVertexKeys = new Set();
@@ -503,6 +719,115 @@
         let vertexPickMesh = null, vertexHighlightMesh = null;
         function vertKey(x, y, z) { return `${x.toFixed(4)},${y.toFixed(4)},${z.toFixed(4)}`; }
         function getBasePos(key) { return autoVertexOverrides.get(key) || originalVertexPositions.get(key); }
+
+        const radiusHandleGeometry = new THREE.SphereGeometry(0.09, 8, 6);
+        const radiusHandleMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false });
+        let radiusHandleMesh = null;
+        let radiusHandleKeys = [];
+
+        function getRadiusFeatureRange() {
+            return { min: Math.max(0.02, bevelRadius * 0.4), max: Math.min(0.9, bevelRadius * 1.6) };
+        }
+
+        function clampRadiusFeatureOverrides() {
+            const range = getRadiusFeatureRange();
+            radiusFeatureRadii.forEach((value, key) => {
+                radiusFeatureRadii.set(key, THREE.MathUtils.clamp(value, range.min, range.max));
+            });
+        }
+
+        function getRadiusFeatureValue(key) {
+            return radiusFeatureRadii.has(key) ? radiusFeatureRadii.get(key) : bevelRadius;
+        }
+
+        function updateRadiusEditReadout() {
+            const label = document.getElementById('radius-edit-selection');
+            const reset = document.getElementById('btn-radius-reset');
+            const feature = selectedRadiusFeatureKey && radiusFeatureCatalog.get(selectedRadiusFeatureKey);
+            if (!feature) {
+                label.textContent = radiusEditMode ? 'Select a handle' : 'No selection';
+                reset.disabled = true;
+                return;
+            }
+            label.textContent = `${feature.type === 'edge' ? 'Edge' : 'Corner'} · ${getRadiusFeatureValue(feature.key).toFixed(2)}`;
+            reset.disabled = !radiusFeatureRadii.has(feature.key);
+        }
+
+        function updateRadiusEditControls() {
+            document.getElementById('btn-radius-random').disabled = radiusFeatureCatalog.size === 0;
+            if (radiusHandleMesh) radiusHandleGroup.remove(radiusHandleMesh);
+            radiusHandleMesh = null;
+            radiusHandleKeys = [];
+            if (radiusEditMode && radiusFeatureCatalog.size > 0) {
+                const features = Array.from(radiusFeatureCatalog.values());
+                radiusHandleMesh = new THREE.InstancedMesh(radiusHandleGeometry, radiusHandleMaterial, features.length);
+                radiusHandleMesh.frustumCulled = false;
+                radiusHandleMesh.renderOrder = 1000;
+                const marker = new THREE.Object3D();
+                features.forEach((feature, index) => {
+                    marker.position.copy(feature.center);
+                    marker.scale.setScalar(feature.key === selectedRadiusFeatureKey ? 1.5 : 1);
+                    marker.updateMatrix();
+                    radiusHandleMesh.setMatrixAt(index, marker.matrix);
+                    const color = feature.key === selectedRadiusFeatureKey
+                        ? new THREE.Color(0xfbbf24)
+                        : new THREE.Color(feature.type === 'edge' ? 0x10b981 : 0xd946ef);
+                    radiusHandleMesh.setColorAt(index, color);
+                    radiusHandleKeys.push(feature.key);
+                });
+                radiusHandleMesh.instanceMatrix.needsUpdate = true;
+                if (radiusHandleMesh.instanceColor) radiusHandleMesh.instanceColor.needsUpdate = true;
+                radiusHandleGroup.add(radiusHandleMesh);
+            }
+
+            const feature = selectedRadiusFeatureKey && radiusFeatureCatalog.get(selectedRadiusFeatureKey);
+            if (!radiusEditMode || !feature) {
+                radiusTransformControls.detach();
+                radiusTransformControls.visible = false;
+                radiusTransformControls.enabled = false;
+            } else if (!isRadiusGizmoDragging) {
+                radiusAnchor.position.copy(feature.center);
+                const radialAxis = feature.radialAxis.clone().normalize();
+                if (radialAxis.lengthSq() < 1e-8) radialAxis.set(1, 0, 0);
+                radiusAnchor.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), radialAxis);
+                radiusTransformControls.setMode('translate');
+                radiusTransformControls.showX = true;
+                radiusTransformControls.showY = false;
+                radiusTransformControls.showZ = false;
+                radiusTransformControls.visible = true;
+                radiusTransformControls.enabled = true;
+                radiusTransformControls.attach(radiusAnchor);
+            }
+            updateRadiusEditReadout();
+        }
+
+        radiusTransformControls.addEventListener('dragging-changed', event => {
+            controls.enabled = !event.value;
+            isRadiusGizmoDragging = event.value;
+            if (event.value) {
+                const feature = selectedRadiusFeatureKey && radiusFeatureCatalog.get(selectedRadiusFeatureKey);
+                if (!feature) return;
+                suppressNextVertexClick = true;
+                radiusDragFeatureKey = feature.key;
+                radiusDragStartPosition = radiusAnchor.position.clone();
+                radiusDragStartValue = getRadiusFeatureValue(feature.key);
+                radiusDragAxis.set(1, 0, 0).applyQuaternion(radiusAnchor.quaternion).normalize();
+            } else {
+                radiusDragFeatureKey = null;
+                radiusDragStartPosition = null;
+                rebuildAssembly();
+            }
+        });
+
+        radiusTransformControls.addEventListener('objectChange', () => {
+            if (!isRadiusGizmoDragging || !radiusDragFeatureKey || !radiusDragStartPosition) return;
+            const range = getRadiusFeatureRange();
+            const delta = radiusAnchor.position.clone().sub(radiusDragStartPosition).dot(radiusDragAxis);
+            const value = THREE.MathUtils.clamp(radiusDragStartValue + delta, range.min, range.max);
+            radiusFeatureRadii.set(radiusDragFeatureKey, value);
+            updateRadiusEditReadout();
+            rebuildAssembly();
+        });
 
         const shapeInvertConfig = {
             corner: false, innerCorner: false, creaseCorner: false,
@@ -536,8 +861,9 @@
             edge: new THREE.Color(0x10b981),
             concaveEdge: new THREE.Color(0xa3e635),
             face: new THREE.Color(0xf59e0b),
-            unified: new THREE.Color(0xe2e8f0) 
+            unified: new THREE.Color(0xe2e8f0)
         };
+
         const DIRS = [new THREE.Vector3(1,0,0), new THREE.Vector3(-1,0,0), new THREE.Vector3(0,1,0), new THREE.Vector3(0,-1,0), new THREE.Vector3(0,0,1), new THREE.Vector3(0,0,-1)];
 
         function hasVoxel(x, y, z) { return voxels.has(`${x},${y},${z}`); }
@@ -690,7 +1016,7 @@
             return new THREE.Vector3(px, py, pz);
         }
 
-        function subdivideTriangle(A, B, C, depth, builder, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK) {
+        function subdivideTriangle(A, B, C, depth, builder, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK, radiusFeature = null) {
             if (depth === 0) {
                 let fA = A, fB = B, fC = C;
                 if (isInverted && plane && plane.normal.lengthSq() > 0.001) {
@@ -698,7 +1024,7 @@
                     const refB = new THREE.Vector3(); plane.projectPoint(B, refB); fB = refB.clone().multiplyScalar(2).sub(B);
                     const refC = new THREE.Vector3(); plane.projectPoint(C, refC); fC = refC.clone().multiplyScalar(2).sub(C);
                 }
-                addPolygon(builder, [fA, fB, fC], color, vx, vy, vz, normal);
+                addPolygon(builder, [fA, fB, fC], color, vx, vy, vz, normal, radiusFeature);
                 return;
             }
             const pullFactor = radialBias !== undefined ? radialBias : 1;
@@ -716,10 +1042,10 @@
             const BC = midOf(B, C, 1);
             const CA = midOf(C, A, pullFactor);
 
-            subdivideTriangle(A, AB, CA, depth - 1, builder, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK);
-            subdivideTriangle(B, BC, AB, depth - 1, builder, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK);
-            subdivideTriangle(C, CA, BC, depth - 1, builder, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK);
-            subdivideTriangle(AB, BC, CA, depth - 1, builder, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK);
+            subdivideTriangle(A, AB, CA, depth - 1, builder, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK, radiusFeature);
+            subdivideTriangle(B, BC, AB, depth - 1, builder, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK, radiusFeature);
+            subdivideTriangle(C, CA, BC, depth - 1, builder, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK, radiusFeature);
+            subdivideTriangle(AB, BC, CA, depth - 1, builder, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK, radiusFeature);
         }
 
         function getFaceVertex(x, y, z, D, U, V) {
@@ -800,7 +1126,34 @@
                 .add(D.clone().multiplyScalar(half)).add(U.clone().multiplyScalar(half - shiftU)).add(V.clone().multiplyScalar(half - shiftV));
         }
 
-        function addPolygon(builder, pts, baseColor, vx, vy, vz, referenceNormal = null) {
+        // For a quad q0,q1,q2,q3 (in boundary order), decide whether the
+        // q0-q2 diagonal or the q1-q3 diagonal actually lies inside it, and
+        // return the points reordered so the caller's fixed "fan from index
+        // 0, split at index 2" triangulation uses whichever one is valid.
+        // addPolygon used to always fan from pts[0], i.e. always split via
+        // 0-2, which only works for a quad with a corresponding INTERNAL
+        // diagonal; if the quad is slightly non-planar/non-convex (common
+        // right next to an irregular corner, where getFaceVertex nudges one
+        // point differently from its neighbours) that diagonal can fall
+        // outside the quad, folding it into a visible crease across what
+        // should read as one continuous face or edge strip. Same technique
+        // already used for the 4-point CORNER case above, generalised here
+        // so every quad (face, edge ribbon, corner) gets it.
+        function pickQuadDiagonalOrder(q0, q1, q2, q3, normal) {
+            const sideOf = (A, B, P) => {
+                const diag = new THREE.Vector3().subVectors(B, A);
+                const sepDir = new THREE.Vector3().crossVectors(diag, normal);
+                return sepDir.dot(P.clone().sub(A));
+            };
+            const diag02Valid = (sideOf(q0, q2, q1) > 0) !== (sideOf(q0, q2, q3) > 0);
+            const diag13Valid = (sideOf(q1, q3, q0) > 0) !== (sideOf(q1, q3, q2) > 0);
+            let useDiag02;
+            if (diag02Valid && diag13Valid) useDiag02 = q0.distanceTo(q2) <= q1.distanceTo(q3);
+            else useDiag02 = diag02Valid;
+            return useDiag02 ? [q0, q1, q2, q3] : [q1, q2, q3, q0];
+        }
+
+        function addPolygon(builder, pts, baseColor, vx, vy, vz, referenceNormal = null, radiusFeature = null) {
             if (pts.length < 3) return;
             let normal = new THREE.Vector3();
             for (let i = 0; i < pts.length; i++) {
@@ -820,24 +1173,47 @@
 
             const offset = normal.clone().multiplyScalar(explodeFactor * 0.45);
             const shiftedPts = pts.map(p => p.clone().add(offset));
+            if (radiusFeature) {
+                let feature = builder.radiusFeatures.get(radiusFeature.key);
+                if (!feature) {
+                    feature = {
+                        key: radiusFeature.key,
+                        type: radiusFeature.type,
+                        center: radiusFeature.center.clone(),
+                        axis: radiusFeature.axis ? radiusFeature.axis.clone() : null,
+                        radialAxis: radiusFeature.radialAxis.clone(),
+                        vertexKeys: new Set()
+                    };
+                    builder.radiusFeatures.set(feature.key, feature);
+                }
+                shiftedPts.forEach(point => feature.vertexKeys.add(vertKey(point.x, point.y, point.z)));
+            }
 
             for (let i = 0; i < shiftedPts.length; i++) {
                 const wa = shiftedPts[i], wb = shiftedPts[(i + 1) % shiftedPts.length];
                 builder.wireVerts.push(wa.x, wa.y, wa.z, wb.x, wb.y, wb.z);
             }
 
-            for (let i = 1; i < shiftedPts.length - 1; i++) {
-                const p1 = shiftedPts[0], p2 = shiftedPts[i], p3 = shiftedPts[i + 1], startIdx = builder.vertexCount;
+            // Wireframe above always traces the boundary in its original
+            // order - only the fan-triangulation's start/diagonal needs to
+            // change, so this reorder is local to `triPts`.
+            const triPts = shiftedPts.length === 4
+                ? pickQuadDiagonalOrder(shiftedPts[0], shiftedPts[1], shiftedPts[2], shiftedPts[3], normal)
+                : shiftedPts;
+
+            for (let i = 1; i < triPts.length - 1; i++) {
+                const p1 = triPts[0], p2 = triPts[i], p3 = triPts[i + 1], startIdx = builder.vertexCount;
                 builder.vertices.push(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z);
                 builder.normals.push(normal.x, normal.y, normal.z, normal.x, normal.y, normal.z, normal.x, normal.y, normal.z);
                 builder.colors.push(baseColor.r, baseColor.g, baseColor.b, baseColor.r, baseColor.g, baseColor.b, baseColor.r, baseColor.g, baseColor.b);
                 builder.indices.push(startIdx, startIdx + 1, startIdx + 2);
                 builder.vertexCount += 3;
                 builder.triangleToVoxel.push({ x: vx, y: vy, z: vz });
+                builder.triangleToFeature.push(radiusFeature ? radiusFeature.key : null);
             }
         }
 
-        function buildSpherifiedCornerCap(builder, sphereCenter, R, axisD, axisU, axisV, gridN, color, vx, vy, vz, referenceNormal, boundaryCache, voxelCores, smoothK, dPt, uPt, vPt) {
+        function buildSpherifiedCornerCap(builder, sphereCenter, R, axisD, axisU, axisV, gridN, color, vx, vy, vz, referenceNormal, boundaryCache, voxelCores, smoothK, dPt, uPt, vPt, radiusFeature) {
             function bisectPoint(A, B, frac) {
                 if (frac <= 0) return A;
                 if (frac >= 1) return B;
@@ -876,7 +1252,7 @@
                 for (let i = 0; i < gridN - 1; i++) {
                     for (let j = 0; j < gridN - 1; j++) {
                         const p00 = grid[i][j], p10 = grid[i + 1][j], p11 = grid[i + 1][j + 1], p01 = grid[i][j + 1];
-                        addPolygon(builder, [p00, p10, p11, p01], color, vx, vy, vz, referenceNormal);
+                        addPolygon(builder, [p00, p10, p11, p01], color, vx, vy, vz, referenceNormal, radiusFeature);
                     }
                 }
             }
@@ -925,7 +1301,7 @@
             if (vertexPickMesh) { assemblyGroup.remove(vertexPickMesh); vertexPickMesh.geometry.dispose(); vertexPickMesh = null; }
             if (vertexHighlightMesh) { assemblyGroup.remove(vertexHighlightMesh); vertexHighlightMesh.geometry.dispose(); vertexHighlightMesh = null; }
 
-            const builder = { vertices: [], normals: [], colors: [], indices: [], vertexCount: 0, triangleToVoxel: [], wireVerts: [], subdivVerts: [] };
+            const builder = { vertices: [], normals: [], colors: [], indices: [], vertexCount: 0, triangleToVoxel: [], triangleToFeature: [], radiusFeatures: new Map(), wireVerts: [], subdivVerts: [] };
             const emittedEdges = new Set(), emittedCorners = new Set();
             const boundaryCache = new Map();
             const edgeConcaveMap = new Map();
@@ -998,6 +1374,10 @@
                         
                         if (p1a && p1b && p2a && p2b) {
                             const segments = Math.pow(2, bevelDetail - 1);
+                            const edgeCenter = p1a.clone().add(p1b).add(p2a).add(p2b).multiplyScalar(0.25);
+                            const edgeRadialAxis = D.clone().add(E).normalize();
+                            if (edgeRadialAxis.lengthSq() < 1e-8) edgeRadialAxis.set(0, 1, 0);
+                            const edgeFeature = { key: `edge:${edgeKey}`, type: 'edge', center: edgeCenter, axis: axis.clone(), radialAxis: edgeRadialAxis };
                             edgeConcaveMap.set(boundaryEdgeKey(p1a, p2b), isConcave);
                             edgeConcaveMap.set(boundaryEdgeKey(p1b, p2a), isConcave);
                             const isInvertedEdge = isConcave ? shapeInvertConfig.concaveEdge : shapeInvertConfig.edge;
@@ -1038,10 +1418,10 @@
                                 cacheAllMidpoints(profileB, boundaryCache);
 
                                 for (let i = 0; i < segments; i++) {
-                                    addPolygon(builder, [profileA[i], profileB[i], profileB[i + 1], profileA[i + 1]], currentEdgeCol, vx, vy, vz);
+                                    addPolygon(builder, [profileA[i], profileB[i], profileB[i + 1], profileA[i + 1]], currentEdgeCol, vx, vy, vz, null, edgeFeature);
                                 }
                             } else {
-                                addPolygon(builder, [p1a, p1b, p2a, p2b], currentEdgeCol, vx, vy, vz);
+                                addPolygon(builder, [p1a, p1b, p2a, p2b], currentEdgeCol, vx, vy, vz, null, edgeFeature);
                             }
                         }
                     });
@@ -1122,6 +1502,13 @@
                         averageDir.normalize();
                         if (averageDir.lengthSq() < 0.001) averageDir = center.clone().sub(voxelCentroid).normalize();
                         if (averageDir.lengthSq() < 0.001) averageDir.set(0, 1, 0);
+                        const cornerFeature = {
+                            key: `corner:${uniqueCornerKey}`,
+                            type: 'corner',
+                            center: center.clone(),
+                            axis: null,
+                            radialAxis: averageDir.clone()
+                        };
 
                         const up = Math.abs(averageDir.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
                         const right = new THREE.Vector3().crossVectors(up, averageDir).normalize();
@@ -1134,13 +1521,41 @@
                         });
 
                         if (cornerPts.length === 4) {
-                            let maxDist = -1, maxI = 0, maxJ = 1;
-                            for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
-                                const d = cornerPts[i].distanceTo(cornerPts[j]);
-                                if (d > maxDist) { maxDist = d; maxI = i; maxJ = j; }
+                            // Pick whichever diagonal (0-2 or 1-3, in the angle-
+                            // sorted cyclic order above) actually lies INSIDE the
+                            // quad. The old rule picked the farthest-apart pair as
+                            // the two "ear tips" (so the diagonal ran between the
+                            // other two points) assuming a roughly convex/kite
+                            // quad - but for a concave (dart-shaped) quad, which
+                            // diagonal is even valid depends on which vertex is
+                            // reflex, not on point-to-point distance. Getting it
+                            // wrong there folds the quad onto itself, producing the
+                            // paper-thin sliver triangle seen in valley/3-way
+                            // corners. Test: for a simple (non-self-intersecting)
+                            // quad p0 p1 p2 p3, diagonal p0-p2 is interior iff p1
+                            // and p3 fall on opposite sides of it - exactly one of
+                            // the two diagonals passes this test for a concave
+                            // quad, and both do for a convex one (in which case the
+                            // shorter diagonal is kept, same sliver-avoidance intent
+                            // the old code had).
+                            const toUV = p => { const v = p.clone().sub(center); return [v.dot(right), v.dot(forward)]; };
+                            const uv = cornerPts.map(toUV);
+                            const cross2 = (ax, ay, bx, by) => ax * by - ay * bx;
+                            const oppositeSides = (o1, o2, refA, refB) => {
+                                const ex = refB[0] - refA[0], ey = refB[1] - refA[1];
+                                const s1 = cross2(ex, ey, o1[0] - refA[0], o1[1] - refA[1]);
+                                const s2 = cross2(ex, ey, o2[0] - refA[0], o2[1] - refA[1]);
+                                return (s1 > 0) !== (s2 > 0);
+                            };
+                            const diag02Valid = oppositeSides(uv[1], uv[3], uv[0], uv[2]);
+                            const diag13Valid = oppositeSides(uv[0], uv[2], uv[1], uv[3]);
+                            let useDiag02;
+                            if (diag02Valid && diag13Valid) {
+                                useDiag02 = cornerPts[0].distanceTo(cornerPts[2]) <= cornerPts[1].distanceTo(cornerPts[3]);
+                            } else {
+                                useDiag02 = diag02Valid;
                             }
-                            const others = [0, 1, 2, 3].filter(k => k !== maxI && k !== maxJ);
-                            cornerPts = [cornerPts[others[0]], cornerPts[maxI], cornerPts[others[1]], cornerPts[maxJ]];
+                            if (!useDiag02) cornerPts = [cornerPts[1], cornerPts[2], cornerPts[3], cornerPts[0]];
                         }
 
                         let hasDiag = false;
@@ -1208,8 +1623,18 @@
                                 const dPt = getFaceVertex(cornerMember.x, cornerMember.y, cornerMember.z, axisD, axisU, axisV);
                                 const uPt = getFaceVertex(cornerMember.x, cornerMember.y, cornerMember.z, axisU, axisD, axisV);
                                 const vPt = getFaceVertex(cornerMember.x, cornerMember.y, cornerMember.z, axisV, axisD, axisU);
-                                buildSpherifiedCornerCap(builder, sphereCenter, bevelRadius, axisD, axisU, axisV, gridN, activeCol, cornerMember.x, cornerMember.y, cornerMember.z, averageDir, boundaryCache, compCores, cornerSmoothK, dPt, uPt, vPt);
-                            } else if (activeKey === 'innerCorner' || activeKey === 'extrusionCorner' || cornerPts.length >= 5) {
+                                buildSpherifiedCornerCap(builder, sphereCenter, bevelRadius, axisD, axisU, axisV, gridN, activeCol, cornerMember.x, cornerMember.y, cornerMember.z, averageDir, boundaryCache, compCores, cornerSmoothK, dPt, uPt, vPt, cornerFeature);
+                            } else if (cornerPts.length >= 5 && activeKey !== 'innerCorner' && activeKey !== 'extrusionCorner' && subdivisionDepth < 2) {
+                                // Only at bevelDetail 2 (subdivisionDepth 1), and not
+                                // for innerCorner or extrusionCorner (see the
+                                // cornerPts===3 branch and the final "else" wedge
+                                // branch below - both now also run at detail 2 for
+                                // these two corner types, since they're the same
+                                // "fanned to one centre point" look the detail-3 fix
+                                // was for, orange/innerCorner and fuchsia/
+                                // extrusionCorner alike). Only the remaining 5+-point
+                                // corner types (complexSaddle etc.) keep the original
+                                // single-midpoint fan here at detail 2.
                                 const projCenterN = center.clone();
                                 const n = cornerPts.length;
                                 const bcMidN = [];
@@ -1222,25 +1647,51 @@
                                 for (let i = 0; i < n; i++) {
                                     const bcPrev = bcMidN[(i - 1 + n) % n];
                                     const bcNext = bcMidN[i];
-                                    addPolygon(builder, [bcPrev, cornerPts[i], bcNext, projCenterN], activeCol, comp[0].x, comp[0].y, comp[0].z, averageDir);
+                                    addPolygon(builder, [bcPrev, cornerPts[i], bcNext, projCenterN], activeCol, comp[0].x, comp[0].y, comp[0].z, averageDir, cornerFeature);
                                 }
                             } else if (cornerPts.length === 3) {
+                                // Catches innerCorner/concaveCorner/creaseCorner
+                                // (and any other 3-point corner) at EVERY detail
+                                // level above 1, including detail 2 now - innerCorner
+                                // used to be excluded above and fanned to one centre
+                                // point instead at detail 2 (and, before an earlier
+                                // fix, at detail 3 too). Subdividing as one triangle
+                                // gives a real triangle in the middle with continuous
+                                // lines, matching every other 3-point corner, and
+                                // stays watertight with the edge ribbons via
+                                // boundaryCache the same way subdivideTriangle always
+                                // has.
                                 const plane = new THREE.Plane().setFromCoplanarPoints(cornerPts[0], cornerPts[1], cornerPts[2]);
-                                subdivideTriangle(cornerPts[0], cornerPts[1], cornerPts[2], subdivisionDepth, builder, activeCol, comp[0].x, comp[0].y, comp[0].z, averageDir, compCores, plane, isInverted, boundaryCache, undefined, cornerSmoothK);
+                                subdivideTriangle(cornerPts[0], cornerPts[1], cornerPts[2], subdivisionDepth, builder, activeCol, comp[0].x, comp[0].y, comp[0].z, averageDir, compCores, plane, isInverted, boundaryCache, undefined, cornerSmoothK, cornerFeature);
                             } else if (cornerPts.length === 4) {
                                 const sharedPlane4 = new THREE.Plane().setFromNormalAndCoplanarPoint(averageDir.clone(), center);
-                                subdivideTriangle(cornerPts[0], cornerPts[1], cornerPts[2], subdivisionDepth, builder, activeCol, comp[0].x, comp[0].y, comp[0].z, averageDir, compCores, sharedPlane4, isInverted, boundaryCache, undefined, cornerSmoothK);
-                                subdivideTriangle(cornerPts[0], cornerPts[2], cornerPts[3], subdivisionDepth, builder, activeCol, comp[0].x, comp[0].y, comp[0].z, averageDir, compCores, sharedPlane4, isInverted, boundaryCache, undefined, cornerSmoothK);
+                                subdivideTriangle(cornerPts[0], cornerPts[1], cornerPts[2], subdivisionDepth, builder, activeCol, comp[0].x, comp[0].y, comp[0].z, averageDir, compCores, sharedPlane4, isInverted, boundaryCache, undefined, cornerSmoothK, cornerFeature);
+                                subdivideTriangle(cornerPts[0], cornerPts[2], cornerPts[3], subdivisionDepth, builder, activeCol, comp[0].x, comp[0].y, comp[0].z, averageDir, compCores, sharedPlane4, isInverted, boundaryCache, undefined, cornerSmoothK, cornerFeature);
+                            } else {
+                                // 5+ point corners with no single diagonal split
+                                // (complexSaddle at detail 3+, extrusionCorner at
+                                // every detail above 1): fan into wedge TRIANGLES
+                                // from an apex projected onto the bevel surface and
+                                // subdivide each wedge the same way subdivideTriangle
+                                // handles every other corner, instead of the flat
+                                // single-centre fan (still used above, but now only
+                                // for the remaining 5+-point types, at detail 2).
+                                const n = cornerPts.length;
+                                const apex = projectToSDF(center.clone(), compCores, cornerSmoothK);
+                                const sharedPlaneN = new THREE.Plane().setFromNormalAndCoplanarPoint(averageDir.clone(), center);
+                                for (let i = 0; i < n; i++) {
+                                    subdivideTriangle(apex, cornerPts[i], cornerPts[(i + 1) % n], subdivisionDepth, builder, activeCol, comp[0].x, comp[0].y, comp[0].z, averageDir, compCores, sharedPlaneN, isInverted, boundaryCache, undefined, cornerSmoothK, cornerFeature);
+                                }
                             }
                         } else {
                             if (cornerPts.length === 3) {
-                                addPolygon(builder, [cornerPts[0], cornerPts[1], cornerPts[2]], activeCol, comp[0].x, comp[0].y, comp[0].z, averageDir);
+                                addPolygon(builder, [cornerPts[0], cornerPts[1], cornerPts[2]], activeCol, comp[0].x, comp[0].y, comp[0].z, averageDir, cornerFeature);
                             } else if (cornerPts.length === 4) {
-                                addPolygon(builder, [cornerPts[0], cornerPts[1], cornerPts[2], cornerPts[3]], activeCol, comp[0].x, comp[0].y, comp[0].z, averageDir);
+                                addPolygon(builder, [cornerPts[0], cornerPts[1], cornerPts[2], cornerPts[3]], activeCol, comp[0].x, comp[0].y, comp[0].z, averageDir, cornerFeature);
                             } else {
                                 const projCenter = center.clone();
                                 for (let i = 0; i < cornerPts.length; i++) {
-                                    addPolygon(builder, [projCenter, cornerPts[i], cornerPts[(i + 1) % cornerPts.length]], activeCol, comp[0].x, comp[0].y, comp[0].z, averageDir);
+                                    addPolygon(builder, [projCenter, cornerPts[i], cornerPts[(i + 1) % cornerPts.length]], activeCol, comp[0].x, comp[0].y, comp[0].z, averageDir, cornerFeature);
                                 }
                             }
                         }
@@ -1249,6 +1700,27 @@
             });
 
             triangleToVoxel = builder.triangleToVoxel;
+            radiusFeatureCatalog = builder.radiusFeatures;
+            if (selectedRadiusFeatureKey && !radiusFeatureCatalog.has(selectedRadiusFeatureKey)) selectedRadiusFeatureKey = null;
+            const radiusTransformedPoints = new Map();
+            radiusFeatureCatalog.forEach(feature => {
+                if (!radiusFeatureRadii.has(feature.key)) return;
+                const scale = radiusFeatureRadii.get(feature.key) / bevelRadius;
+                feature.vertexKeys.forEach(key => {
+                    const coords = key.split(',').map(Number);
+                    let point = radiusTransformedPoints.get(key);
+                    if (!point) point = new THREE.Vector3(coords[0], coords[1], coords[2]);
+                    const offset = point.clone().sub(feature.center);
+                    if (feature.axis) {
+                        const axis = feature.axis.clone().normalize();
+                        const axial = axis.clone().multiplyScalar(offset.dot(axis));
+                        point.copy(feature.center).add(axial).add(offset.sub(axial).multiplyScalar(scale));
+                    } else {
+                        point.copy(feature.center).add(offset.multiplyScalar(scale));
+                    }
+                    radiusTransformedPoints.set(key, point);
+                });
+            });
             updateStats(voxels.size, builder.indices.length / 3);
 
             originalVertexPositions = new Map();
@@ -1256,12 +1728,18 @@
             for (let i = 0; i < vertCountForOverride; i++) {
                 const ox = builder.vertices[i * 3], oy = builder.vertices[i * 3 + 1], oz = builder.vertices[i * 3 + 2];
                 const key = vertKey(ox, oy, oz);
-                if (!originalVertexPositions.has(key)) originalVertexPositions.set(key, { x: ox, y: oy, z: oz });
+                const scaled = radiusTransformedPoints.get(key);
+                const base = scaled || { x: ox, y: oy, z: oz };
+                if (!originalVertexPositions.has(key)) originalVertexPositions.set(key, { x: base.x, y: base.y, z: base.z });
                 const ov = vertexOverrides.get(key) || autoVertexOverrides.get(key);
                 if (ov) {
                     builder.vertices[i * 3] = ov.x;
                     builder.vertices[i * 3 + 1] = ov.y;
                     builder.vertices[i * 3 + 2] = ov.z;
+                } else if (scaled) {
+                    builder.vertices[i * 3] = scaled.x;
+                    builder.vertices[i * 3 + 1] = scaled.y;
+                    builder.vertices[i * 3 + 2] = scaled.z;
                 }
             }
 
@@ -1275,7 +1753,33 @@
                         builder.wireVerts[i * 3] = ov.x;
                         builder.wireVerts[i * 3 + 1] = ov.y;
                         builder.wireVerts[i * 3 + 2] = ov.z;
+                    } else {
+                        const scaled = radiusTransformedPoints.get(key);
+                        if (scaled) {
+                            builder.wireVerts[i * 3] = scaled.x;
+                            builder.wireVerts[i * 3 + 1] = scaled.y;
+                            builder.wireVerts[i * 3 + 2] = scaled.z;
+                        }
                     }
+                }
+                const subdivVertCount = builder.subdivVerts.length / 3;
+                for (let i = 0; i < subdivVertCount; i++) {
+                    const key = vertKey(builder.subdivVerts[i * 3], builder.subdivVerts[i * 3 + 1], builder.subdivVerts[i * 3 + 2]);
+                    const scaled = radiusTransformedPoints.get(key);
+                    if (!scaled) continue;
+                    builder.subdivVerts[i * 3] = scaled.x;
+                    builder.subdivVerts[i * 3 + 1] = scaled.y;
+                    builder.subdivVerts[i * 3 + 2] = scaled.z;
+                }
+            } else if (radiusTransformedPoints.size > 0) {
+                const wireVertCount = builder.wireVerts.length / 3;
+                for (let i = 0; i < wireVertCount; i++) {
+                    const key = vertKey(builder.wireVerts[i * 3], builder.wireVerts[i * 3 + 1], builder.wireVerts[i * 3 + 2]);
+                    const scaled = radiusTransformedPoints.get(key);
+                    if (!scaled) continue;
+                    builder.wireVerts[i * 3] = scaled.x;
+                    builder.wireVerts[i * 3 + 1] = scaled.y;
+                    builder.wireVerts[i * 3 + 2] = scaled.z;
                 }
             }
 
@@ -1316,9 +1820,16 @@
                 const geometry = new THREE.BufferGeometry();
                 geometry.setAttribute('position', new THREE.Float32BufferAttribute(builder.vertices, 3));
 
-                if (bevelDetail === 1) {
-                    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(builder.normals, 3));
-                } else {
+                {
+                    // Smooth-normal averaging runs at EVERY bevel detail level,
+                    // including 1 - it used to be skipped there (raw, unsmoothed
+                    // per-face normals), which read as hard faceted corners even
+                    // though the geometry itself is identical either way. This
+                    // only changes shading (normal interpolation across the
+                    // corner's few flat polygons), not the actual subdivision -
+                    // that still only happens at bevelDetail > 1 (see segments/
+                    // subdivisionDepth above) - so low-detail corners now shade
+                    // smooth without costing any extra geometry.
                     const vertCount = builder.vertices.length / 3;
                     const posKey = (i) => `${builder.vertices[i*3].toFixed(2)},${builder.vertices[i*3+1].toFixed(2)},${builder.vertices[i*3+2].toFixed(2)}`;
                     const posGroups = new Map();
@@ -1345,19 +1856,133 @@
                     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(smoothNormals, 3));
                 }
 
-                geometry.setAttribute('color', new THREE.Float32BufferAttribute(builder.colors, 3));
+                let finalColors = builder.colors;
+                let finalTexWeights = null;
+                let anyTextureActive = false;
+                if (colorByVoxel) {
+                    // Overwrite every triangle's flat colour with its OWNING
+                    // voxel's colour - triangleToVoxel already records that
+                    // per triangle for every face/edge/corner call site, so
+                    // this needs no changes to addPolygon or the geometry
+                    // loops above, only a post-process here.
+                    const triCount = builder.indices.length / 3;
+                    const vertCountCol = builder.vertices.length / 3;
+                    const rawTexWeights = new Float32Array(vertCountCol * TEX_SLOT_COUNT);
+                    for (let t = 0; t < triCount; t++) {
+                        const info = builder.triangleToVoxel[t];
+                        if (!info) continue;
+                        const vcol = getVoxelColor(info.x, info.y, info.z);
+                        const i0 = builder.indices[t * 3], i1 = builder.indices[t * 3 + 1], i2 = builder.indices[t * 3 + 2];
+                        builder.colors[i0 * 3] = vcol.r; builder.colors[i0 * 3 + 1] = vcol.g; builder.colors[i0 * 3 + 2] = vcol.b;
+                        builder.colors[i1 * 3] = vcol.r; builder.colors[i1 * 3 + 1] = vcol.g; builder.colors[i1 * 3 + 2] = vcol.b;
+                        builder.colors[i2 * 3] = vcol.r; builder.colors[i2 * 3 + 1] = vcol.g; builder.colors[i2 * 3 + 2] = vcol.b;
+                        // Texture: either a plain one-hot weight on the
+                        // triangle's owning voxel's assigned raw slot
+                        // (every slot has a texture by default - the
+                        // procedural generators fill all TEX_SLOT_COUNT of
+                        // them before any paint happens), or, for a voxel
+                        // painted as a directional BLOCK TYPE (e.g. Soil),
+                        // a per-triangle mix of several slots decided by
+                        // this triangle's own context (getBlockTypeTexWeights
+                        // in voxel_texturing.js owns that recipe; this loop
+                        // just supplies the context: whether the voxel
+                        // above is solid, and this triangle's own upward-
+                        // facing-ness read straight from its un-smoothed
+                        // normal). A voxel with neither leaves its triangles
+                        // at all-zero weight, which the blend/shader below
+                        // reads as "fall back to the flat vertex colour" -
+                        // exactly today's look wherever texturing isn't used.
+                        const key = `${info.x},${info.y},${info.z}`;
+                        const blockType = voxelBlockType.get(key);
+                        const blockWeights = blockType ? getBlockTypeTexWeights(blockType, hasVoxel(info.x, info.y + 1, info.z), builder.normals[i0 * 3 + 1]) : null;
+                        if (blockWeights) {
+                            anyTextureActive = true;
+                            for (const [slot, w] of blockWeights) {
+                                if (w <= 0) continue;
+                                rawTexWeights[i0 * TEX_SLOT_COUNT + slot] += w; rawTexWeights[i1 * TEX_SLOT_COUNT + slot] += w; rawTexWeights[i2 * TEX_SLOT_COUNT + slot] += w;
+                            }
+                        } else {
+                            const slot = voxelTexSlot.get(key);
+                            if (slot !== undefined && texturePalette[slot]) {
+                                anyTextureActive = true;
+                                rawTexWeights[i0 * TEX_SLOT_COUNT + slot] = 1; rawTexWeights[i1 * TEX_SLOT_COUNT + slot] = 1; rawTexWeights[i2 * TEX_SLOT_COUNT + slot] = 1;
+                            }
+                        }
+                    }
+                    // Then blend every shared vertex position across ALL the
+                    // triangles meeting there (any voxel, any corner/edge/
+                    // face type), turning the hard per-voxel seam into a
+                    // gradient - this is the "renk gecisi" between cubes.
+                    // MeshStandardMaterial with vertexColors already
+                    // interpolates colour smoothly across each triangle's own
+                    // face, so blending only needs to happen at the seams.
+                    // The SAME position grouping drives the texture-weight
+                    // blend, so a textured voxel fades into a flat-coloured
+                    // or differently-textured neighbour exactly like colour
+                    // already does.
+                    const posKeyCol = (i) => `${builder.vertices[i*3].toFixed(3)},${builder.vertices[i*3+1].toFixed(3)},${builder.vertices[i*3+2].toFixed(3)}`;
+                    const posGroupsCol = new Map();
+                    for (let i = 0; i < vertCountCol; i++) {
+                        const key = posKeyCol(i);
+                        let list = posGroupsCol.get(key);
+                        if (!list) { list = []; posGroupsCol.set(key, list); }
+                        list.push(i);
+                    }
+                    const blendedColors = new Float32Array(builder.colors.length);
+                    const blendedTexWeights = new Float32Array(rawTexWeights.length);
+                    posGroupsCol.forEach(indices => {
+                        let r = 0, g = 0, b = 0;
+                        const w = new Array(TEX_SLOT_COUNT).fill(0);
+                        for (const i of indices) {
+                            r += builder.colors[i*3]; g += builder.colors[i*3+1]; b += builder.colors[i*3+2];
+                            for (let c = 0; c < TEX_SLOT_COUNT; c++) w[c] += rawTexWeights[i * TEX_SLOT_COUNT + c];
+                        }
+                        r /= indices.length; g /= indices.length; b /= indices.length;
+                        for (let c = 0; c < TEX_SLOT_COUNT; c++) w[c] /= indices.length;
+                        for (const i of indices) {
+                            blendedColors[i*3] = r; blendedColors[i*3+1] = g; blendedColors[i*3+2] = b;
+                            for (let c = 0; c < TEX_SLOT_COUNT; c++) blendedTexWeights[i * TEX_SLOT_COUNT + c] = w[c];
+                        }
+                    });
+                    if (blendRadius > 0) {
+                        diffuseAcrossMesh(Array.from(posGroupsCol.values()), builder.vertices, builder.indices, blendedColors, blendedTexWeights, TEX_SLOT_COUNT, blendRadius);
+                    }
+                    finalColors = blendedColors;
+                    finalTexWeights = blendedTexWeights;
+                }
+                geometry.setAttribute('color', new THREE.Float32BufferAttribute(finalColors, 3));
                 geometry.setIndex(builder.indices);
 
-                mainMesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
-                    vertexColors: true,
-                    side: THREE.DoubleSide,
-                    flatShading: bevelDetail === 1,
-                    roughness: 0.8,
-                    metalness: 0.0,
-                    polygonOffset: true,
-                    polygonOffsetFactor: 1,
-                    polygonOffsetUnits: 1
-                }));
+                if (anyTextureActive) {
+                    // Split the 6-channel blended weight into two vec4
+                    // attributes (A = slots 0-3, B = slots 4-5 padded with
+                    // zeros) since GLSL ES 1.00 vertex attributes can't be
+                    // arrays.
+                    const vcountTW = finalTexWeights.length / TEX_SLOT_COUNT;
+                    const weightsA = new Float32Array(vcountTW * 4);
+                    const weightsB = new Float32Array(vcountTW * 4);
+                    for (let i = 0; i < vcountTW; i++) {
+                        weightsA[i*4] = finalTexWeights[i*TEX_SLOT_COUNT]; weightsA[i*4+1] = finalTexWeights[i*TEX_SLOT_COUNT+1];
+                        weightsA[i*4+2] = finalTexWeights[i*TEX_SLOT_COUNT+2]; weightsA[i*4+3] = finalTexWeights[i*TEX_SLOT_COUNT+3];
+                        weightsB[i*4] = finalTexWeights[i*TEX_SLOT_COUNT+4]; weightsB[i*4+1] = finalTexWeights[i*TEX_SLOT_COUNT+5];
+                        weightsB[i*4+2] = 0; weightsB[i*4+3] = 0;
+                    }
+                    geometry.setAttribute('texWeightsA', new THREE.Float32BufferAttribute(weightsA, 4));
+                    geometry.setAttribute('texWeightsB', new THREE.Float32BufferAttribute(weightsB, 4));
+                    updateTriplanarUniforms();
+                    mainMesh = new THREE.Mesh(geometry, triplanarMaterial);
+                } else {
+                    mainMesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+                        vertexColors: true,
+                        side: THREE.DoubleSide,
+                        flatShading: false, // smooth-shaded at every bevel detail level now - see the normal-averaging comment above
+                        roughness: 0.8,
+                        metalness: 0.0,
+                        polygonOffset: true,
+                        polygonOffsetFactor: 1,
+                        polygonOffsetUnits: 1
+                    }));
+                }
                 mainMesh.castShadow = true; mainMesh.receiveShadow = true;
                 assemblyGroup.add(mainMesh);
                 if (showWireframe && builder.wireVerts.length > 0) {
@@ -1377,6 +2002,7 @@
             }
 
             updateGizmoAnchor();
+            updateRadiusEditControls();
         }
 
         function updateStats(vc, tc) {
@@ -1387,6 +2013,25 @@
         }
 
         const raycaster = new THREE.Raycaster(), mouse = new THREE.Vector2();
+        function handleRadiusFeaturePick(event) {
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+
+            const handleHits = radiusHandleMesh ? raycaster.intersectObject(radiusHandleMesh, false) : [];
+            let featureKey = handleHits.length > 0 ? radiusHandleKeys[handleHits[0].instanceId] : null;
+            if (!featureKey && mainMesh) {
+                const meshHits = raycaster.intersectObject(mainMesh, false);
+                if (meshHits.length > 0) featureKey = builderFeatureKeyAtTriangle(meshHits[0].faceIndex);
+            }
+            selectedRadiusFeatureKey = featureKey && radiusFeatureCatalog.has(featureKey) ? featureKey : null;
+            updateRadiusEditControls();
+        }
+
+        function builderFeatureKeyAtTriangle(triangleIndex) {
+            return triangleToFeature[triangleIndex] || null;
+        }
+
         function getRaycastResult(event) {
             if (event.target.closest('aside') || event.target.closest('button') || event.target.closest('#json-modal') || event.target.closest('header')) return null;
             mouse.x = (event.clientX / window.innerWidth) * 2 - 1; mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
@@ -1414,13 +2059,20 @@
         }
 
         window.addEventListener('pointermove', e => {
-            if (editVertexMode) { guideMesh.visible = false; return; }
+            if (editVertexMode || radiusEditMode) { guideMesh.visible = false; return; }
             const hitResult = getRaycastResult(e);
             if (hitResult && currentTool === 'add') {
                 guideMesh.position.set((hitResult.isBasePlane ? hitResult.voxel.x : hitResult.voxel.x + hitResult.normal.x) * cubeSize, (hitResult.isBasePlane ? hitResult.voxel.y : hitResult.voxel.y + hitResult.normal.y) * cubeSize, (hitResult.isBasePlane ? hitResult.voxel.z : hitResult.voxel.z + hitResult.normal.z) * cubeSize);
                 guideMesh.visible = true;
-            } else if (hitResult && currentTool === 'remove' && !hitResult.isBasePlane) {
+            } else if (hitResult && (currentTool === 'remove' || currentTool === 'paint') && !hitResult.isBasePlane) {
                 guideMesh.position.set(hitResult.voxel.x * cubeSize, hitResult.voxel.y * cubeSize, hitResult.voxel.z * cubeSize);
+                guideMesh.visible = true;
+            } else if (hitResult && currentTool === 'character') {
+                // Always directly above whatever was hit (regardless of
+                // which face's normal triggered the hit) - "stand on top of
+                // it", the same spot teleportCharacterTo will use below.
+                const gy = hitResult.isBasePlane ? 0 : hitResult.voxel.y + 1;
+                guideMesh.position.set(hitResult.voxel.x * cubeSize, gy * cubeSize, hitResult.voxel.z * cubeSize);
                 guideMesh.visible = true;
             } else { guideMesh.visible = false; }
         });
@@ -1431,13 +2083,62 @@
             if (suppressNextVertexClick) { suppressNextVertexClick = false; return; }
             if (e.target.closest('aside') || e.target.closest('button') || e.target.closest('#json-modal') || e.target.closest('header')) return;
             if (Math.sqrt(Math.pow(e.clientX - ptrDown.x, 2) + Math.pow(e.clientY - ptrDown.y, 2)) < 6 && Date.now() - ptrDown.t < 300) {
+                if (radiusEditMode) { handleRadiusFeaturePick(e); return; }
                 if (editVertexMode) { handleVertexPick(e); return; }
                 const hitResult = getRaycastResult(e);
                 if (hitResult) {
-                    if (currentTool === 'add') voxels.set(`${hitResult.isBasePlane ? hitResult.voxel.x : hitResult.voxel.x + hitResult.normal.x},${hitResult.isBasePlane ? hitResult.voxel.y : hitResult.voxel.y + hitResult.normal.y},${hitResult.isBasePlane ? hitResult.voxel.z : hitResult.voxel.z + hitResult.normal.z}`, true);
-                    else if (!hitResult.isBasePlane) voxels.delete(`${hitResult.voxel.x},${hitResult.voxel.y},${hitResult.voxel.z}`);
+                    if (currentTool === 'add') {
+                        const key = `${hitResult.isBasePlane ? hitResult.voxel.x : hitResult.voxel.x + hitResult.normal.x},${hitResult.isBasePlane ? hitResult.voxel.y : hitResult.voxel.y + hitResult.normal.y},${hitResult.isBasePlane ? hitResult.voxel.z : hitResult.voxel.z + hitResult.normal.z}`;
+                        voxels.set(key, true);
+                        // Stamp whatever block preset (Soil/Rock/Sand, picked
+                        // from the row under the Add button) is active, same
+                        // state the Paint tool's own radios drive - see
+                        // add-preset-row in the HTML and syncTexSlotRadios in
+                        // voxel_texturing.js. "Default (no paint)" leaves both
+                        // maps untouched, same as before this feature existed.
+                        if (activeBlockType) {
+                            voxelBlockType.set(key, activeBlockType);
+                            voxelTexSlot.delete(key);
+                            if (!colorByVoxel) { colorByVoxel = true; document.getElementById('voxel-color-toggle').checked = true; }
+                        } else if (activeTexSlot >= 0) {
+                            voxelTexSlot.set(key, activeTexSlot);
+                            voxelBlockType.delete(key);
+                            if (!colorByVoxel) { colorByVoxel = true; document.getElementById('voxel-color-toggle').checked = true; }
+                        }
+                    } else if (currentTool === 'remove' && !hitResult.isBasePlane) {
+                        const key = `${hitResult.voxel.x},${hitResult.voxel.y},${hitResult.voxel.z}`;
+                        voxels.delete(key);
+                        voxelColors.delete(key);
+                        voxelTexSlot.delete(key);
+                        voxelBlockType.delete(key);
+                    } else if (currentTool === 'paint' && !hitResult.isBasePlane) {
+                        const key = `${hitResult.voxel.x},${hitResult.voxel.y},${hitResult.voxel.z}`;
+                        if (voxels.has(key)) {
+                            voxelColors.set(key, new THREE.Color(paintColorInput.value));
+                            if (activeBlockType) {
+                                voxelBlockType.set(key, activeBlockType);
+                                voxelTexSlot.delete(key);
+                            } else if (activeTexSlot >= 0) {
+                                voxelTexSlot.set(key, activeTexSlot);
+                                voxelBlockType.delete(key);
+                            } else {
+                                voxelTexSlot.delete(key);
+                                voxelBlockType.delete(key);
+                            }
+                            if (!colorByVoxel) { colorByVoxel = true; document.getElementById('voxel-color-toggle').checked = true; }
+                        }
+                    } else if (currentTool === 'character') {
+                        // Same "stand on top of whatever was clicked"
+                        // position the pointermove guide cube already
+                        // previews. One character, no duplicates - every
+                        // click after the first just moves this same one
+                        // (see teleportCharacterTo in voxel_character.js).
+                        const topY = hitResult.isBasePlane ? null : hitResult.voxel.y;
+                        teleportCharacterTo(hitResult.voxel.x, topY, hitResult.voxel.z);
+                    }
                     if (vertexOverrides.size > 0) { vertexOverrides.clear(); selectedVertexKeys.clear(); updateVertexEditUI(); }
-                    rebuildAssembly(); guideMesh.visible = false;
+                    if (currentTool !== 'character') rebuildAssembly(); // no voxel data changed - nothing to regenerate
+                    guideMesh.visible = false;
                 }
             }
         });
@@ -1561,7 +2262,60 @@
             showToast('Vertex overrides reset!');
         }
 
+        function setGeometryToolsDisabled(disabled) {
+            [toolAddBtn, toolRemoveBtn, toolPaintBtn, toolCharacterBtn].forEach(button => {
+                button.disabled = disabled;
+                button.classList.toggle('opacity-40', disabled);
+                button.classList.toggle('pointer-events-none', disabled);
+                button.classList.toggle('cursor-not-allowed', disabled);
+            });
+        }
+
+        document.getElementById('btn-radius-edit').addEventListener('click', () => {
+            radiusEditMode = !radiusEditMode;
+            const btn = document.getElementById('btn-radius-edit');
+            if (radiusEditMode && editVertexMode) {
+                editVertexMode = false;
+                selectedVertexKeys.clear();
+                updateVertexEditUI();
+                const vertexBtn = document.getElementById('btn-edit-mode');
+                vertexBtn.textContent = 'Edit Mode: OFF';
+                vertexBtn.className = 'w-full py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[9.5px] font-bold border border-slate-700/40';
+            }
+            btn.textContent = 'Radius Edit: ' + (radiusEditMode ? 'ON' : 'OFF');
+            btn.className = radiusEditMode
+                ? 'w-full py-1.5 px-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[9.5px] font-bold border border-emerald-400/40'
+                : 'w-full py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[9.5px] font-bold border border-slate-700/40';
+            setGeometryToolsDisabled(radiusEditMode || editVertexMode);
+            if (radiusEditMode) {
+                guideMesh.visible = false;
+            }
+            selectedRadiusFeatureKey = null;
+            rebuildAssembly();
+        });
+
+        document.getElementById('btn-radius-random').addEventListener('click', () => {
+            const range = getRadiusFeatureRange();
+            radiusFeatureCatalog.forEach(feature => {
+                radiusFeatureRadii.set(feature.key, range.min + Math.random() * (range.max - range.min));
+            });
+            rebuildAssembly();
+        });
+
+        document.getElementById('btn-radius-reset').addEventListener('click', () => {
+            if (!selectedRadiusFeatureKey || !radiusFeatureRadii.has(selectedRadiusFeatureKey)) return;
+            radiusFeatureRadii.delete(selectedRadiusFeatureKey);
+            rebuildAssembly();
+        });
+
         document.getElementById('btn-edit-mode').addEventListener('click', () => {
+            if (!editVertexMode && radiusEditMode) {
+                radiusEditMode = false;
+                selectedRadiusFeatureKey = null;
+                const radiusBtn = document.getElementById('btn-radius-edit');
+                radiusBtn.textContent = 'Radius Edit: OFF';
+                radiusBtn.className = 'w-full py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[9.5px] font-bold border border-slate-700/40';
+            }
             editVertexMode = !editVertexMode;
             const btn = document.getElementById('btn-edit-mode');
             btn.textContent = 'Edit Mode: ' + (editVertexMode ? 'ON' : 'OFF');
@@ -1569,13 +2323,8 @@
                 ? 'w-full py-1.5 px-2 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-[9.5px] font-bold border border-amber-400/40'
                 : 'w-full py-1.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[9.5px] font-bold border border-slate-700/40';
 
-            [toolAddBtn, toolRemoveBtn].forEach(b => {
-                b.disabled = editVertexMode;
-                b.classList.toggle('opacity-40', editVertexMode);
-                b.classList.toggle('pointer-events-none', editVertexMode);
-                b.classList.toggle('cursor-not-allowed', editVertexMode);
-            });
-            if (editVertexMode) guideMesh.visible = false;
+            setGeometryToolsDisabled(editVertexMode || radiusEditMode);
+            if (editVertexMode || radiusEditMode) guideMesh.visible = false;
 
             rebuildAssembly();
         });
@@ -1586,12 +2335,29 @@
                 let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
                 voxels.forEach((val, key) => { const [x, y, z] = key.split(',').map(Number); minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); });
                 const cx = (minX + maxX) / 2 * cubeSize, cy = (minY + maxY) / 2 * cubeSize, cz = (minZ + maxZ) / 2 * cubeSize;
-                controls.target.set(cx, cy, cz); camera.position.set(cx + 6, cy + 6, cz + 8);
+                controls.target.set(cx, cy, cz);
+                // Scale the framing distance with the structure's own
+                // footprint instead of a fixed offset: a small preset still
+                // frames exactly like before (11.66 is the old fixed
+                // (6,6,8) vector's own length, kept as a floor), but a big
+                // one - the Island level, for one - starts already zoomed
+                // out enough to see the whole thing, rather than needing a
+                // manual zoom-out every time.
+                const span = Math.max((maxX - minX) * cubeSize, (maxZ - minZ) * cubeSize);
+                const dist = Math.max(11.66, span * 0.9);
+                const dir = new THREE.Vector3(6, 6, 8).normalize();
+                camera.position.set(cx + dir.x * dist, cy + dir.y * dist, cz + dir.z * dist);
             } else { camera.position.set(5, 5, 7); controls.target.set(-0.5, 0.5, 0.5); }
         }
 
         function loadStructuralPreset(presetKey) {
             voxels.clear();
+            voxelColors.clear();
+            voxelTexSlot.clear();
+            voxelBlockType.clear();
+            radiusFeatureRadii.clear();
+            selectedRadiusFeatureKey = null;
+            removeIslandWaterPlane(); // leftover from a previous Island generation, if any
             if (presetKey === 'arch') { for (let x = -2; x <= 2; x++) voxels.set(`${x},2,0`, true); ['-2,0,0', '-2,1,0', '2,0,0', '2,1,0'].forEach(k => voxels.set(k, true)); } 
             else if (presetKey === 'ring') { for (let t = 0; t < Math.PI * 2; t += Math.PI / 6) voxels.set(`${Math.round(Math.cos(t) * 2.5)},0,${Math.round(Math.sin(t) * 2.5)}`, true); } 
             else if (presetKey === 'helix') { for (let y = -2; y <= 3; y++) { [y*0.8, y*0.8+Math.PI].forEach(t => { const x = Math.round(Math.cos(t)*1.5), z = Math.round(Math.sin(t)*1.5); voxels.set(`${x},${y},${z}`, true); voxels.set(`${x},${y-1},${z}`, true); }); } } 
@@ -1605,7 +2371,8 @@
             if (show) { 
                 const voxelList = Array.from(voxels.keys()).map(k => k.split(',').map(Number));
                 const formattedVoxels = voxelList.length === 0 ? "[]" : "[\n    " + voxelList.map(v => `[${v.join(', ')}]`).join(',\n    ') + "\n  ]";
-                const jsonStr = `{\n  "metadata": {\n    "author": "RoundCube Pro User",\n    "version": "2.1"\n  },\n  "bevelRadius": ${bevelRadius},\n  "voxels": ${formattedVoxels}\n}`;
+                const featureRadii = JSON.stringify(Object.fromEntries(radiusFeatureRadii), null, 2).replace(/\n/g, '\n  ');
+                const jsonStr = `{\n  "metadata": {\n    "author": "RoundCube Pro User",\n    "version": "2.1"\n  },\n  "bevelRadius": ${bevelRadius},\n  "featureRadii": ${featureRadii},\n  "voxels": ${formattedVoxels}\n}`;
                 document.getElementById('json-textarea').value = jsonStr;
                 modal.classList.remove('hidden'); 
             } 
@@ -1618,39 +2385,123 @@
             try {
                 const parsed = JSON.parse(document.getElementById('json-textarea').value);
                 if (parsed && Array.isArray(parsed.voxels)) {
+                    if (parsed.featureRadii !== undefined && (!parsed.featureRadii || typeof parsed.featureRadii !== 'object' || Array.isArray(parsed.featureRadii))) {
+                        showToast('Invalid featureRadii object.', 'error');
+                        return;
+                    }
+                    if (parsed.featureRadii && Object.values(parsed.featureRadii).some(value => typeof value !== 'number' || !Number.isFinite(value) || value < 0.02 || value > 0.9)) {
+                        showToast('Feature radii must be numbers between 0.02 and 0.90.', 'error');
+                        return;
+                    }
                     voxels.clear(); parsed.voxels.forEach(([x, y, z]) => voxels.set(`${x},${y},${z}`, true));
                     if (typeof parsed.bevelRadius === 'number') { bevelRadius = parsed.bevelRadius; document.getElementById('radius-slider').value = bevelRadius; elRadiusVal.textContent = bevelRadius.toFixed(2); }
+                    radiusFeatureRadii.clear();
+                    if (parsed.featureRadii) {
+                        const range = getRadiusFeatureRange();
+                        Object.entries(parsed.featureRadii).forEach(([key, value]) => radiusFeatureRadii.set(key, THREE.MathUtils.clamp(value, range.min, range.max)));
+                    }
+                    selectedRadiusFeatureKey = null;
                     rebuildAssembly(); toggleJsonModal(false); showToast("Blueprint imported successfully!");
                 } else showToast('Invalid JSON.', 'error');
             } catch(e) { showToast('Parsing failed.', 'error'); }
         }
 
         // Exports the built shape as a .glb for the game to load as level
-        // geometry. Only the assembled mesh goes out - the wireframe, the
-        // guide cube and the vertex-edit point clouds are editor furniture and
-        // would arrive as stray geometry in the level.
+        // geometry. Triplanar textures are BAKED into vertex colours at
+        // export time (the same sampling the fragment shader does on the
+        // GPU, run once per vertex on the CPU) so the GLB carries the full
+        // textured look as COLOR_0, readable by any standard PBR material
+        // without needing the custom ShaderMaterial at the other end.
         //
-        // Vertex colours ride along in the COLOR_0 attribute, which is what
-        // the game's triplanar shader uses to tell one authored region from
-        // another (see applyTriplanarGrass's vertexMask).
+        // CPU triplanar: for each vertex read position, normal, texWeightsA/B
+        // from the geometry, sample the procedural canvas textures exactly
+        // the way the GLSL triplanar() function would, weighted-blend them,
+        // and mix with the existing vertex colour by (1 - wUsed) — identical
+        // to the fragment shader's `baseColor = texSum + vVertColor*(1-wUsed)`.
+        // Pre-extracted pixel data for each texture slot, pulled once
+        // before the per-vertex loop rather than re-reading the canvas
+        // per sample (getImageData is expensive when called thousands of
+        // times).
+        function extractTexPixels(canvas) {
+            const N = canvas.width;
+            return { N, data: canvas.getContext('2d').getImageData(0, 0, N, N).data };
+        }
+        function cpuTriplanarSample(texPixels, px, py, pz, nx, ny, nz, scale) {
+            const N = texPixels.N, data = texPixels.data;
+            const sample = (u, v) => {
+                let su = ((u * scale) % 1 + 1) % 1;
+                let sv = ((v * scale) % 1 + 1) % 1;
+                const ix = Math.floor(su * N) % N;
+                const iy = Math.floor(sv * N) % N;
+                const idx = (iy * N + ix) * 4;
+                return [data[idx] / 255, data[idx + 1] / 255, data[idx + 2] / 255];
+            };
+            const anx = Math.abs(nx), any = Math.abs(ny), anz = Math.abs(nz);
+            const bwSum = anx + any + anz + 0.00001;
+            const bwx = anx / bwSum, bwy = any / bwSum, bwz = anz / bwSum;
+            const cx = sample(py, pz);
+            const cy = sample(px, pz);
+            const cz = sample(px, py);
+            return [
+                cx[0] * bwx + cy[0] * bwy + cz[0] * bwz,
+                cx[1] * bwx + cy[1] * bwy + cz[1] * bwz,
+                cx[2] * bwx + cy[2] * bwy + cz[2] * bwz
+            ];
+        }
+
         document.getElementById('btn-glb').addEventListener('click', () => {
             if (!mainMesh) { showToast('Nothing to export.', 'error'); return; }
             if (typeof THREE.GLTFExporter === 'undefined') {
                 showToast('GLTFExporter did not load.', 'error');
                 return;
             }
-            // A fresh mesh rather than the live one: the exporter walks the
-            // object it is given, and mainMesh sits in assemblyGroup alongside
-            // everything above. Cloning the geometry by reference is enough -
-            // nothing here mutates it.
-            const out = new THREE.Mesh(mainMesh.geometry, new THREE.MeshStandardMaterial({
+            const geo = mainMesh.geometry;
+            const posAttr = geo.getAttribute('position');
+            const norAttr = geo.getAttribute('normal');
+            const colAttr = geo.getAttribute('color');
+            const twAAttr = geo.getAttribute('texWeightsA');
+            const twBAttr = geo.getAttribute('texWeightsB');
+            const vcount = posAttr.count;
+
+            const bakedColors = new Float32Array(vcount * 3);
+            const scale = triplanarMaterial.uniforms.texScale.value;
+            const hasTexArr = [];
+            const texPixelsArr = [];
+            for (let s = 0; s < TEX_SLOT_COUNT; s++) {
+                hasTexArr.push(texturePalette[s] ? 1 : 0);
+                texPixelsArr.push(texturePalette[s] ? extractTexPixels(texturePalette[s].image) : null);
+            }
+
+            for (let i = 0; i < vcount; i++) {
+                const px = posAttr.getX(i), py = posAttr.getY(i), pz = posAttr.getZ(i);
+                const nx = norAttr.getX(i), ny = norAttr.getY(i), nz = norAttr.getZ(i);
+                const cr = colAttr.getX(i), cg = colAttr.getY(i), cb = colAttr.getZ(i);
+                const wA = twAAttr ? [twAAttr.getX(i), twAAttr.getY(i), twAAttr.getZ(i), twAAttr.getW(i)] : [0, 0, 0, 0];
+                const wB = twBAttr ? [twBAttr.getX(i), twBAttr.getY(i), twBAttr.getZ(i), twBAttr.getW(i)] : [0, 0, 0, 0];
+                const weights = [wA[0], wA[1], wA[2], wA[3], wB[0], wB[1]];
+
+                let tr = 0, tg = 0, tb = 0, wUsed = 0;
+                for (let s = 0; s < TEX_SLOT_COUNT; s++) {
+                    if (!hasTexArr[s] || weights[s] <= 0) continue;
+                    const c = cpuTriplanarSample(texPixelsArr[s], px, py, pz, nx, ny, nz, scale);
+                    tr += c[0] * weights[s];
+                    tg += c[1] * weights[s];
+                    tb += c[2] * weights[s];
+                    wUsed += weights[s];
+                }
+                wUsed = Math.min(wUsed, 1);
+                bakedColors[i * 3]     = tr + cr * (1 - wUsed);
+                bakedColors[i * 3 + 1] = tg + cg * (1 - wUsed);
+                bakedColors[i * 3 + 2] = tb + cb * (1 - wUsed);
+            }
+
+            const exportGeo = geo.clone();
+            exportGeo.setAttribute('color', new THREE.Float32BufferAttribute(bakedColors, 3));
+            exportGeo.deleteAttribute('texWeightsA');
+            exportGeo.deleteAttribute('texWeightsB');
+
+            const out = new THREE.Mesh(exportGeo, new THREE.MeshStandardMaterial({
                 vertexColors: true,
-                // DoubleSide, matching the editor preview. Front-side was
-                // the obvious choice and it was wrong: Mesh.raycast honours
-                // material.side, so any triangle whose winding came out
-                // reversed becomes invisible to every ray in the game and the
-                // player drops through the floor. The editor never shows that
-                // because it previews double-sided.
                 side: THREE.DoubleSide,
                 roughness: 1.0, metalness: 0.0,
             }));
@@ -1662,7 +2513,7 @@
                 a.href = URL.createObjectURL(blob);
                 a.click();
                 URL.revokeObjectURL(a.href);
-                showToast('GLB exported - drop it in ProjectFiles/VoxelLevels/');
+                showToast('GLB exported with baked textures!');
             }, { binary: true });
         });
 
@@ -1673,10 +2524,32 @@
             showToast("Snapshot saved successfully!");
         });
 
-        toolAddBtn.addEventListener('click', () => { currentTool = 'add'; toolAddBtn.className = 'py-2 px-2 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-[10px] font-bold transition-all border border-sky-400/30 flex items-center justify-center gap-1.5 shadow-lg shadow-sky-600/20'; toolRemoveBtn.className = 'py-2 px-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[10px] font-bold transition-all border border-slate-700/50 flex items-center justify-center gap-1.5'; guideMat.color.setHex(0x38bdf8); guideEdges.material.color.setHex(0x38bdf8); });
-        toolRemoveBtn.addEventListener('click', () => { currentTool = 'remove'; toolRemoveBtn.className = 'py-2 px-2 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-[10px] font-bold transition-all border border-rose-400/30 flex items-center justify-center gap-1.5 shadow-lg shadow-rose-600/20'; toolAddBtn.className = 'py-2 px-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[10px] font-bold transition-all border border-slate-700/50 flex items-center justify-center gap-1.5'; guideMat.color.setHex(0xf43f5e); guideEdges.material.color.setHex(0xf43f5e); });
+        const TOOL_BTN_ACTIVE = { add: 'py-2 px-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-[9.5px] font-bold transition-all border border-sky-400/30 flex items-center justify-center gap-1 shadow-lg shadow-sky-600/20', remove: 'py-2 px-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-[9.5px] font-bold transition-all border border-rose-400/30 flex items-center justify-center gap-1 shadow-lg shadow-rose-600/20', paint: 'py-2 px-1.5 bg-fuchsia-600 hover:bg-fuchsia-500 text-white rounded-lg text-[9.5px] font-bold transition-all border border-fuchsia-400/30 flex items-center justify-center gap-1 shadow-lg shadow-fuchsia-600/20', character: 'py-2 px-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-[9.5px] font-bold transition-all border border-amber-400/30 flex items-center justify-center gap-1 shadow-lg shadow-amber-600/20' };
+        const TOOL_BTN_INACTIVE = 'py-2 px-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[9.5px] font-bold transition-all border border-slate-700/50 flex items-center justify-center gap-1';
+        function setActiveTool(tool) {
+            currentTool = tool;
+            toolAddBtn.className = tool === 'add' ? TOOL_BTN_ACTIVE.add : TOOL_BTN_INACTIVE;
+            toolRemoveBtn.className = tool === 'remove' ? TOOL_BTN_ACTIVE.remove : TOOL_BTN_INACTIVE;
+            toolPaintBtn.className = tool === 'paint' ? TOOL_BTN_ACTIVE.paint : TOOL_BTN_INACTIVE;
+            toolCharacterBtn.className = tool === 'character' ? TOOL_BTN_ACTIVE.character : TOOL_BTN_INACTIVE;
+            paintColorRow.classList.toggle('hidden', tool !== 'paint');
+            paintColorRow.classList.toggle('flex', tool === 'paint');
+            texPaletteRow.classList.toggle('hidden', tool !== 'paint');
+            texPaletteRow.classList.toggle('flex', tool === 'paint');
+            randomPaintRow.classList.toggle('hidden', tool !== 'paint');
+            addPresetRow.classList.toggle('hidden', tool !== 'add');
+            addPresetRow.classList.toggle('flex', tool === 'add');
+            characterToolHint.classList.toggle('hidden', tool !== 'character');
+            const guideHex = tool === 'remove' ? 0xf43f5e : (tool === 'paint' ? 0xd946ef : (tool === 'character' ? 0xfbbf24 : 0x38bdf8));
+            guideMat.color.setHex(guideHex); guideEdges.material.color.setHex(guideHex);
+        }
+        toolAddBtn.addEventListener('click', () => setActiveTool('add'));
+        toolRemoveBtn.addEventListener('click', () => setActiveTool('remove'));
+        toolPaintBtn.addEventListener('click', () => setActiveTool('paint'));
+        toolCharacterBtn.addEventListener('click', () => setActiveTool('character'));
+        setActiveTool('add');
 
-        document.getElementById('radius-slider').addEventListener('input', e => { bevelRadius = parseFloat(e.target.value); elRadiusVal.textContent = bevelRadius.toFixed(2); if (vertexOverrides.size > 0) { vertexOverrides.clear(); selectedVertexKeys.clear(); updateVertexEditUI(); } rebuildAssembly(); });
+        document.getElementById('radius-slider').addEventListener('input', e => { bevelRadius = parseFloat(e.target.value); elRadiusVal.textContent = bevelRadius.toFixed(2); clampRadiusFeatureOverrides(); if (vertexOverrides.size > 0) { vertexOverrides.clear(); selectedVertexKeys.clear(); updateVertexEditUI(); } rebuildAssembly(); });
         document.getElementById('explode-slider').addEventListener('input', e => { explodeFactor = parseFloat(e.target.value); elExplodeVal.textContent = explodeFactor.toFixed(2); rebuildAssembly(); });
         document.getElementById('detail-slider').addEventListener('input', e => {
             bevelDetail = parseInt(e.target.value);
@@ -1686,10 +2559,16 @@
             rebuildAssembly();
         });
         document.getElementById('color-mode-toggle').addEventListener('change', e => { colorByModularType = e.target.checked; rebuildAssembly(); });
+        // voxel-color-toggle, blend-radius-slider, the tex-slot radios/file
+        // inputs, clearTexSlot and tex-scale-slider are all wired up in
+        // voxel_texturing.js - see the comment above editVertexMode.
+        paintColorInput.addEventListener('input', e => {
+            if (currentTool === 'paint') { guideMat.color.set(e.target.value); guideEdges.material.color.set(e.target.value); }
+        });
         document.getElementById('wireframe-mode-toggle').addEventListener('change', e => { showWireframe = e.target.checked; rebuildAssembly(); });
         document.getElementById('grid-mode-toggle').addEventListener('change', e => { gridHelper.visible = e.target.checked; });
         document.getElementById('subdiv-vertex-toggle').addEventListener('change', e => { showSubdivVertices = e.target.checked; rebuildAssembly(); });
-        document.getElementById('btn-undo').addEventListener('click', () => { voxels.clear(); vertexOverrides.clear(); selectedVertexKeys.clear(); updateVertexEditUI(); rebuildAssembly(); guideMesh.visible = false; showToast("Scene cleared!"); });
+        document.getElementById('btn-undo').addEventListener('click', () => { voxels.clear(); voxelColors.clear(); voxelTexSlot.clear(); voxelBlockType.clear(); radiusFeatureRadii.clear(); selectedRadiusFeatureKey = null; removeIslandWaterPlane(); vertexOverrides.clear(); selectedVertexKeys.clear(); updateVertexEditUI(); rebuildAssembly(); guideMesh.visible = false; showToast("Scene cleared!"); });
         document.getElementById('btn-code').addEventListener('click', () => toggleJsonModal(true));
         
         window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });

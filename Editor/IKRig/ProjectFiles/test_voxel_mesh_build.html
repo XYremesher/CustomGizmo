@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voxel Mesh Build Test</title>
+    <style>
+        body { font-family: monospace; margin: 0; padding: 0; background: #1e1e1e; color: #d4d4d4; }
+        #canvas { display: block; }
+        #log { position: absolute; top: 0; right: 0; width: 400px; height: 100%; background: rgba(30, 30, 30, 0.95); padding: 15px; overflow-y: auto; font-size: 11px; white-space: pre-wrap; word-break: break-word; border-left: 1px solid #444; }
+        button { padding: 8px 16px; margin: 10px; background: #0e639c; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        button:hover { background: #1177bb; }
+        #controls { position: absolute; bottom: 0; left: 0; padding: 10px; background: rgba(30, 30, 30, 0.95); }
+        .error { color: #f48771; }
+        .success { color: #4ec9b0; }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    <div id="log">Loading...</div>
+    <div id="controls">
+        <button onclick="testWorkerGen()">Test Worker Gen</button>
+        <button onclick="testMeshBuild()">Test Mesh Build</button>
+        <button onclick="clearLog()">Clear Log</button>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+        
+        const logEl = document.getElementById('log');
+        const canvas = document.getElementById('canvas');
+        
+        // Setup THREE scene
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(20, 20, 20);
+        camera.lookAt(0, 0, 0);
+        
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setClearColor(0x1a1a1a);
+        
+        // Add light
+        const light = new THREE.DirectionalLight(0xffffff, 1);
+        light.position.set(10, 20, 10);
+        scene.add(light);
+        
+        window.log = function(msg, type = 'info') {
+            const timestamp = new Date().toLocaleTimeString();
+            const prefix = type === 'error' ? '❌' : type === 'success' ? '✓' : 'ℹ';
+            const html = `<span class="${type}">[${timestamp}] ${prefix} ${msg}</span>\n`;
+            logEl.innerHTML += html;
+            logEl.scrollTop = logEl.scrollHeight;
+        };
+        
+        window.clearLog = function() {
+            logEl.innerHTML = '';
+        };
+        
+        // Voxel mesh builder stub - copy from actual file
+        class VoxelMeshBuilderStub {
+            constructor() {
+                this.mesh = null;
+            }
+            
+            getMesh() { return this.mesh; }
+            
+            build(archipelagoData) {
+                log('VoxelMeshBuilder.build() called', 'info');
+                log(`  Voxels: ${archipelagoData.voxels.size}`, 'info');
+                log(`  Block types: ${archipelagoData.voxelBlockType.size}`, 'info');
+                log(`  Tex slots: ${archipelagoData.voxelTexSlot.size}`, 'info');
+                
+                // Create simple voxel mesh
+                const geometry = new THREE.BoxGeometry(0.9, 0.9, 0.9);
+                const material = new THREE.MeshStandardMaterial({ color: 0x8B7355 });
+                const group = new THREE.Group();
+                
+                log('Building mesh from voxels...', 'info');
+                let voxelCount = 0;
+                for (const voxelKey of archipelagoData.voxels.keys()) {
+                    if (voxelCount > 500) break; // Limit for performance
+                    
+                    const [x, y, z] = voxelKey.split(',').map(Number);
+                    const cube = new THREE.Mesh(geometry, material);
+                    cube.position.set(x, y, z);
+                    group.add(cube);
+                    voxelCount++;
+                }
+                
+                log(`Mesh built: ${voxelCount} visible voxels (of ${archipelagoData.voxels.size} total)`, 'success');
+                group.castShadow = true;
+                group.receiveShadow = true;
+                this.mesh = group;
+                return group;
+            }
+        }
+        
+        const voxelMeshBuilder = new VoxelMeshBuilderStub();
+        
+        window.testWorkerGen = async function() {
+            log('Testing worker generation...', 'info');
+            
+            try {
+                const worker = new Worker('./voxel_worker.js');
+                
+                await new Promise((resolve, reject) => {
+                    const timer = setTimeout(() => {
+                        worker.terminate();
+                        reject(new Error('Worker timeout'));
+                    }, 5000);
+                    
+                    worker.onmessage = (e) => {
+                        clearTimeout(timer);
+                        
+                        if (!e.data.success) {
+                            reject(new Error(e.data.error));
+                            return;
+                        }
+                        
+                        log(`Worker generation complete in ${e.data.data.generationTime.toFixed(0)}ms`, 'success');
+                        log(`  Voxels: ${e.data.data.archipelagoData.voxels.length}`, 'info');
+                        worker.terminate();
+                        resolve();
+                    };
+                    
+                    worker.onerror = reject;
+                    worker.postMessage({ type: 'generateAndBuild', data: { opts: { seed: 73310 } } });
+                });
+            } catch (err) {
+                log(`Worker test failed: ${err.message}`, 'error');
+            }
+        };
+        
+        window.testMeshBuild = async function() {
+            log('Testing full mesh build (async)...', 'info');
+            
+            try {
+                // 1. Generate terrain with worker
+                log('Phase 1: Terrain generation (worker)...', 'info');
+                const genStart = performance.now();
+                
+                const archipelagoData = await new Promise((resolve, reject) => {
+                    const worker = new Worker('./voxel_worker.js');
+                    
+                    const timer = setTimeout(() => {
+                        worker.terminate();
+                        reject(new Error('Worker timeout'));
+                    }, 5000);
+                    
+                    worker.onmessage = (e) => {
+                        clearTimeout(timer);
+                        
+                        if (!e.data.success) {
+                            reject(new Error(e.data.error));
+                            return;
+                        }
+                        
+                        // Deserialize
+                        const { archipelagoData: serialized } = e.data.data;
+                        const data = {
+                            voxels: new Map(serialized.voxels.map(k => [k, true])),
+                            voxelBlockType: new Map(Object.entries(serialized.voxelBlockType)),
+                            voxelTexSlot: new Map(Object.entries(serialized.voxelTexSlot)),
+                            maxIslandDist: serialized.maxIslandDist
+                        };
+                        
+                        worker.terminate();
+                        resolve(data);
+                    };
+                    
+                    worker.onerror = reject;
+                    worker.postMessage({ type: 'generateAndBuild', data: { opts: { seed: 73310 } } });
+                });
+                
+                const genEnd = performance.now();
+                log(`Phase 1 complete: ${(genEnd - genStart).toFixed(0)}ms`, 'success');
+                
+                // 2. Build mesh on main thread
+                log('Phase 2: Mesh building (main thread)...', 'info');
+                const buildStart = performance.now();
+                
+                const mesh = voxelMeshBuilder.build(archipelagoData);
+                scene.add(mesh);
+                
+                const buildEnd = performance.now();
+                log(`Phase 2 complete: ${(buildEnd - buildStart).toFixed(0)}ms`, 'success');
+                log(`Total time: ${(buildEnd - genStart).toFixed(0)}ms`, 'success');
+                
+                // Render
+                renderer.render(scene, camera);
+                log('Scene rendered!', 'success');
+            } catch (err) {
+                log(`Mesh build failed: ${err.message}`, 'error');
+                console.error(err);
+            }
+        };
+        
+        // Auto-start mesh build
+        window.addEventListener('load', () => {
+            setTimeout(() => testMeshBuild(), 1000);
+        });
+        
+        // Handle window resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+        
+        // Simple orbit controls
+        let isDragging = false;
+        let previousMousePosition = { x: 0, y: 0 };
+        
+        canvas.addEventListener('mousedown', (e) => { isDragging = true; previousMousePosition = { x: e.clientX, y: e.clientY }; });
+        canvas.addEventListener('mousemove', (e) => {
+            if (isDragging) {
+                const deltaX = e.clientX - previousMousePosition.x;
+                const deltaY = e.clientY - previousMousePosition.y;
+                camera.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), deltaX * 0.01);
+                camera.position.applyAxisAngle(camera.getWorldDirection(new THREE.Vector3()).cross(new THREE.Vector3(0, 1, 0)), deltaY * 0.01);
+                camera.lookAt(0, 0, 0);
+                previousMousePosition = { x: e.clientX, y: e.clientY };
+            }
+        });
+        canvas.addEventListener('mouseup', () => { isDragging = false; });
+        canvas.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const direction = camera.position.clone().normalize();
+            const distance = camera.position.length();
+            const newDistance = Math.max(5, distance + e.deltaY * 0.1);
+            camera.position.copy(direction.multiplyScalar(newDistance));
+        });
+        
+        log('Voxel Mesh Build Test Ready', 'success');
+        log('Auto-starting mesh build...', 'info');
+    </script>
+</body>
+</html>

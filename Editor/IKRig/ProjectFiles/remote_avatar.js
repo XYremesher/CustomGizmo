@@ -5,6 +5,28 @@ import { LegIK } from './leg_ik.js';
 import { ASSET_BASE } from './asset_base.js';
 
 const BASE_URL = ASSET_BASE;
+// Enemy body model - same mixamorig: bone names as StickMan.fbx (same
+// export pipeline, confirmed in the file), so the SAME REMOTE_ANIMS clip
+// set below plays on it unmodified. An FBX, not the Skeleton.glb this
+// started as: the GLB loaded T-posed (nothing actually bound the mixer's
+// clips to it) and facing a different way at its root, and a from-scratch
+// scale measured off the GLB's own accessor data was a guess with no
+// known-good number to check it against. This FBX came from the same
+// place StickMan.fbx did, so it gets the exact same proven loader path
+// below (including the 0.0065 scale) with nothing bespoke for it at all.
+export const ENEMY_MODEL_PATH = BASE_URL + 'Character/Skeleton/skeleton1.fbx';
+// skeleton1.fbx's own texture reference is broken - it records an absolute
+// path from whatever machine exported it (ends in
+// "...\Skeleton\textures\packed\Untitled", no extension, and that folder
+// never shipped with the FBX) - so FBXLoader can't resolve it and the
+// mesh's material.map comes back unset, which is the "all black" bug:
+// MeshToonMaterial with a map that never loaded renders as if map were a
+// black texture, same as a 404'd image would. The actual image DOES exist,
+// just embedded in Skeleton.glb (the same model, exported differently)
+// instead of alongside the FBX - extracted from there once and committed
+// as a normal PNG. Loaded explicitly below rather than trusting the FBX's
+// own (broken) resolution of it.
+export const ENEMY_TEXTURE_PATH = BASE_URL + 'Character/Skeleton/skeleton_diffuse.png';
 
 const REMOTE_ANIMS = [
     { name: 'idle', file: 'Animations/Locomotion/Idle.fbx' },
@@ -76,6 +98,25 @@ function loadSharedAnim(loader, url) {
     return p;
 }
 
+// Same one-fetch-shared-by-every-avatar idea as loadSharedAnim, for a body
+// model's texture override (see ENEMY_TEXTURE_PATH) - every bot sharing one
+// Texture object is fine, same as every mixer sharing one AnimationClip.
+const _textureLoader = new THREE.TextureLoader();
+const _sharedTextures = new Map();
+function loadSharedTexture(url) {
+    let tex = _sharedTextures.get(url);
+    if (!tex) {
+        tex = _textureLoader.load(url);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        // Default flipY (true) is left alone - this gets used on the FBX
+        // mesh's own UVs (FBXLoader's convention, same as every other
+        // texture this game loads), even though the image file itself was
+        // pulled out of the GLB export of the same model.
+        _sharedTextures.set(url, tex);
+    }
+    return tex;
+}
+
 function processClip(clip) {
     let minTime = Infinity;
     clip.tracks.forEach(track => { if (track.times.length > 0) minTime = Math.min(minTime, track.times[0]); });
@@ -132,9 +173,20 @@ const _footRayOriginScratch = new THREE.Vector3();
 // It only knows how to move toward the latest network sample and play the
 // matching animation clip - no ledge/ragdoll/combat logic at all.
 export class RemoteAvatar {
-    constructor(scene, threeTone, id) {
+    constructor(scene, threeTone, id, opts) {
         this.id = id;
         this.scene = scene;
+        // opts.modelPath swaps the body model (see ENEMY_MODEL_PATH) -
+        // everything below (bone lookups, ragdoll particles, animations)
+        // is unchanged either way, since it all resolves bones by NAME
+        // rather than assuming a specific file. FBX only - same loader,
+        // same scale, same everything StickMan.fbx already uses.
+        const modelPath = (opts && opts.modelPath) || (BASE_URL + 'Character/StickMan.fbx');
+        // opts.texturePath overrides whatever map the body model's own
+        // material resolved to (see ENEMY_TEXTURE_PATH's comment on why
+        // skeleton1.fbx needs this). null for the default StickMan body,
+        // which never had a texture to begin with.
+        const texturePathOverride = (opts && opts.texturePath) || null;
         this.group = new THREE.Group();
         scene.add(this.group);
 
@@ -286,7 +338,7 @@ export class RemoteAvatar {
         this.hitRecoveryPush = 1;
 
         const loader = new FBXLoader();
-        loader.load(BASE_URL + 'Character/StickMan.fbx', (object) => {
+        const onBodyLoaded = (object) => {
             this.fbxModel = object;
             object.scale.setScalar(0.0065);
 
@@ -295,7 +347,16 @@ export class RemoteAvatar {
                     child.castShadow = true;
                     child.receiveShadow = true;
                     if (child.material) {
-                        const mainMat = new THREE.MeshToonMaterial({ color: this.bodyColor !== null ? this.bodyColor : 0x66aaff, gradientMap: threeTone });
+                        // Carried over from whatever this mesh arrived with -
+                        // StickMan's own materials never had one (flat colour
+                        // per slot is the whole look), but the skeleton body
+                        // does, and color here MULTIPLIES it rather than
+                        // replacing it: the bone texture still reads as bone,
+                        // just tinted toward this bot's type colour instead
+                        // of painted flat. map stays null exactly like
+                        // before for anything that didn't have one.
+                        const origMap = texturePathOverride ? loadSharedTexture(texturePathOverride) : (child.material.map || null);
+                        const mainMat = new THREE.MeshToonMaterial({ color: this.bodyColor !== null ? this.bodyColor : 0x66aaff, gradientMap: threeTone, map: origMap });
                         this.bodyMaterials.push(mainMat);
                         this.bodyMeshes.push(child);
                         const rimUniform = { value: 0.0 };
@@ -457,7 +518,9 @@ export class RemoteAvatar {
                 this.isLoaded = true;
                 this.fadeToAction('idle', 0);
             });
-        });
+        };
+        loader.load(modelPath, onBodyLoaded, undefined,
+            (err) => console.error('RemoteAvatar: failed to load body model', modelPath, err));
     }
 
     fadeToAction(name, duration = 0.2) {

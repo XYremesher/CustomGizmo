@@ -13045,6 +13045,8 @@ export function startGame(CharacterClass) {
     // open space - see the ground.visible = false in buildVoxelLevel.
     let voxelGroundScene = null;
     let voxelGroundMat = null;
+    // Guard against re-entrant buildVoxelLevel calls during terrain generation
+    let _voxelTerrainGenInProgress = false;
     // The generated voxel data, kept so the (expensive, O-all-voxels)
     // generate+build pair runs exactly ONCE per session rather than on
     // every buildVoxelLevel call. buildVoxelLevel is called up to three
@@ -13065,11 +13067,13 @@ export function startGame(CharacterClass) {
     function initVoxelWorker() {
         if (_voxelWorker) return _voxelWorker;
         try {
+            console.log('[Voxel] Attempting to create worker from ./voxel_worker.js');
             _voxelWorker = new Worker('./voxel_worker.js');
-            console.log('[Voxel] Worker initialized');
+            console.log('[Voxel] Worker initialized successfully');
             return _voxelWorker;
         } catch (err) {
-            console.warn('[Voxel] Worker init failed, falling back to main thread:', err.message);
+            console.error('[Voxel] Worker init failed:', err.name, err.message);
+            console.warn('[Voxel] Falling back to sync generation on main thread');
             return null;
         }
     }
@@ -13182,6 +13186,22 @@ export function startGame(CharacterClass) {
     }
 
     async function buildVoxelLevel() {
+        console.log('[Voxel] buildVoxelLevel START - _voxelTerrainGenInProgress=' + _voxelTerrainGenInProgress);
+        
+        // Skip if terrain generation is already in progress (prevents re-entrance from GLB loader)
+        if (_voxelTerrainGenInProgress) {
+            console.log('[Voxel] buildVoxelLevel: skipping re-entrant call during terrain generation');
+            return;
+        }
+        
+        // If terrain is already built and we're just re-scattering decor, skip generation
+        if (_voxelArchipelagoData && voxelMeshBuilder.getMesh()) {
+            console.log('[Voxel] buildVoxelLevel: terrain already built, only re-scattering decor');
+            // Fall through to decor scattering below
+        } else {
+            _voxelTerrainGenInProgress = true;
+        }
+        
         if (voxelWaterPlane) { voxelWaterPlane.geometry.dispose(); voxelWaterPlane.material.dispose(); voxelWaterPlane = null; }
         while (levelGroup.children.length > 0) levelGroup.remove(levelGroup.children[0]);
         shooters.forEach(sh => scene.remove(sh.mesh)); shooters.length = 0;
@@ -13234,6 +13254,8 @@ export function startGame(CharacterClass) {
             console.timeEnd('archipelago: build mesh');
             window._cubesLoaded = true;  // Set to true after build completes
         }
+        
+        _voxelTerrainGenInProgress = false; // Generation complete, allow re-entrance again
         const liveVoxelMesh = voxelMeshBuilder.getMesh();
         const root = new THREE.Group();
         root.add(liveVoxelMesh);
@@ -13363,7 +13385,7 @@ export function startGame(CharacterClass) {
         // to it. root's local (x,z)=(0,0) is the generator's own origin,
         // so the world centre is just (0, waterY, 0) with the same lift
         // applied to the platform above.
-        const waterRadius = (archipelagoData.maxIslandDist + 6) * voxelMeshBuilder.cubeSize;
+        const waterRadius = (_voxelArchipelagoData.maxIslandDist + 6) * voxelMeshBuilder.cubeSize;
         const waterGeo = new THREE.CircleGeometry(waterRadius, 48);
         const waterMat = new THREE.MeshStandardMaterial({
             color: 0x2a6f97, transparent: true, opacity: 0.68,
@@ -13436,6 +13458,8 @@ export function startGame(CharacterClass) {
             const surfY = pHits.length ? pHits[0].point.y : sp.y - 1.0;
             placeWaterExitPortal(ox, surfY + 1.3, oz);
         }
+        
+        return; // Async function must complete to resolve promise
     }
 
     // Drops trees onto the authored geometry: fire rays down over its
@@ -20039,6 +20063,7 @@ export function startGame(CharacterClass) {
     }
 
     async function populateLevelsAndLoad() {
+        console.log('[Init] populateLevelsAndLoad called, window.startLevel=' + window.startLevel);
         const select = document.getElementById('level-select');
         select.innerHTML = '<option value="local_stairs">Level 1 (Stairs)</option><option value="local_glb">Level 2 (Model)</option><option value="local_json">Level 3 (JSON)</option><option value="local_water">Water Test</option><option value="local_village">Village</option><option value="local_forest">Forest</option><option value="local_forest_free">Forest (no story)</option><option value="local_forest_linear">Forest (linear)</option><option value="local_voxel">Voxel (authored)</option><option value="local_blank">Blank (UI screenshots)</option>';
         try {
@@ -20061,7 +20086,8 @@ export function startGame(CharacterClass) {
         // window.forestDebugEnd = true skips ahead to the foot of the stairs
         // with two of them already collected (see forestDebugStartAtEnd).
         select.value = window.startLevel || 'local_forest_linear'; currentLevel = select.value;
-        buildLevel();
+        console.log('[Init] currentLevel set to:', currentLevel);
+        buildLevel(); // async, but initial load doesn't need to await
     }
     populateLevelsAndLoad();
 
