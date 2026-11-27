@@ -6,7 +6,7 @@ import { Sandbag } from './sandbag.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import { MultiplayerClient } from './multiplayer.js';
-import { RemoteAvatar } from './remote_avatar.js';
+import { RemoteAvatar, ENEMY_MODEL_PATH, ENEMY_TEXTURE_PATH } from './remote_avatar.js';
 import { trunkTrisOf, trunkStats } from './ragdoll_physics.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -16,6 +16,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { ASSET_BASE, ASSET_BASE_REMOTE } from './asset_base.js';
+import * as voxelMeshBuilder from './voxel_mesh_builder.js';
 
 // ---- Accelerated raycasting ----
 // Measured, not assumed: the readout showed a 144fps spot and an 85fps spot
@@ -1991,12 +1992,39 @@ export function startGame(CharacterClass) {
             // the canopy to whatever is under it is both simpler and right in
             // every case - grass grows under a tree, at the height of the
             // ground under that tree.
-            let groundHit = null;
+            // Walks the WHOLE hit list (not just the first non-tree hit) -
+            // an overhang with clearance underneath (see getObstacleBox
+            // below) isn't ground, it's just something to look past, and
+            // the real ground-slab surface is further down the same ray.
+            // The old version stopped at that first non-tree hit and, once
+            // past the clearance check, fell through with placeY still at
+            // its initial 0 - correct only on a level whose shared ground
+            // plane really sits at y=0. The voxel level's island sits well
+            // above that (VOXEL_LEVEL_BASE + the lift in buildVoxelLevel),
+            // so any such hit was planting the tuft at world y=0 - buried
+            // under the island or floating in the open space below it,
+            // nowhere near the surface it was aimed at.
+            let groundHit = null, grassBlocked = false;
             for (let hi = 0; hi < hits.length; hi++) {
-                if (hits[hi].object.userData.isTreeCollider) continue;
-                groundHit = hits[hi];
-                break;
+                const hit = hits[hi];
+                if (hit.object.userData.isTreeCollider) continue;
+                if (hit.object.userData.isGroundSlab) { groundHit = hit; break; }
+                // Not an automatic reject. The ray still has to start from
+                // a safely-high origin - some level pieces (the extra-tall
+                // first stair step) are themselves taller than a tuft, and
+                // starting any lower would spawn it INSIDE solid geometry,
+                // where a downward ray cannot see the exit face and would
+                // falsely report "clear". What counts as blocking is the
+                // hit object's OWN bottom edge: an overhang whose underside
+                // sits comfortably above maxGrassClearance leaves genuine
+                // open ground beneath it, which a blanket "any hit rejects"
+                // was wrongly excluding.
+                window.getObstacleBox(hit.object, _grassObstacleBox);
+                if (_grassObstacleBox.min.y < maxGrassClearance) { grassBlocked = true; break; }
+                // Enough clearance underneath - keep scanning past it for
+                // whatever ground-slab hit is actually further down.
             }
+            if (grassBlocked) continue;
             // Nothing to stand on. On a level with a shared ground plane that
             // never happens; on one built out of islands over open space it is
             // most of the area, and treating a miss as clear ground was
@@ -2004,29 +2032,14 @@ export function startGame(CharacterClass) {
             if (!groundHit && !ground.visible) continue;
             let placeY = 0;
             if (groundHit) {
-                if (!groundHit.object.userData.isGroundSlab) {
-                    // Not an automatic reject. The ray still has to start from
-                    // a safely-high origin - some level pieces (the extra-tall
-                    // first stair step) are themselves taller than a tuft, and
-                    // starting any lower would spawn it INSIDE solid geometry,
-                    // where a downward ray cannot see the exit face and would
-                    // falsely report "clear". What counts as blocking is the
-                    // hit object's OWN bottom edge: an overhang whose underside
-                    // sits comfortably above maxGrassClearance leaves genuine
-                    // open ground beneath it, which a blanket "any hit rejects"
-                    // was wrongly excluding.
-                    window.getObstacleBox(groundHit.object, _grassObstacleBox);
-                    if (_grassObstacleBox.min.y < maxGrassClearance) continue;
-                } else {
-                    placeY = groundHit.point.y;
-                    if (groundHit.face) {
-                        _grassHitNormal.copy(groundHit.face.normal)
-                            .transformDirection(groundHit.object.matrixWorld);
-                        // Nothing grows on a wall or the underside of an
-                        // overhang. Flat ground never trips this; a bevelled
-                        // voxel edge does, which is the point.
-                        if (_grassHitNormal.y < GRASS_MIN_UP) continue;
-                    }
+                placeY = groundHit.point.y;
+                if (groundHit.face) {
+                    _grassHitNormal.copy(groundHit.face.normal)
+                        .transformDirection(groundHit.object.matrixWorld);
+                    // Nothing grows on a wall or the underside of an
+                    // overhang. Flat ground never trips this; a bevelled
+                    // voxel edge does, which is the point.
+                    if (_grassHitNormal.y < GRASS_MIN_UP) continue;
                 }
             }
             const ringSize = collarRing ? collarRing.size : 1;
@@ -5532,7 +5545,7 @@ export function startGame(CharacterClass) {
     let _aiBotSpawnOverride = null;
     function addAiBot(opts) {
         const rec = {
-            bot: new RemoteAvatar(scene, threeTone, opts.id),
+            bot: new RemoteAvatar(scene, threeTone, opts.id, { modelPath: ENEMY_MODEL_PATH, texturePath: ENEMY_TEXTURE_PATH }),
             // Safe before the model has loaded: setColor stores the value and
             // the material constructor reads it back (see bodyColor).
             state: {
@@ -6060,26 +6073,26 @@ export function startGame(CharacterClass) {
           retaliateChance: 1.0, punchCount: 3, sideOffset: 0 },
     ];
     const AI_BOT_SPECS = [
-        { key: 'BotYellow', id: 'ai-bot-1', color: 0xffd633, offset: [3, 0, 3] },
+        { key: 'BotYellow', id: 'ai-bot-1', color: 0xffeb99, offset: [3, 0, 3] },
         // A second plain one. Two of the simplest enemy at once is a different
         // fight from one - you have to keep track of a flank - without adding
         // a move the player has not been taught yet.
-        { key: 'BotYellow2', id: 'ai-bot-4', color: 0xffd633, offset: [5.5, 0, 1.5] },
+        { key: 'BotYellow2', id: 'ai-bot-4', color: 0xffeb99, offset: [5.5, 0, 1.5] },
         // Orange throws the five-hit combo instead of a single punch.
-        { key: 'BotOrange', id: 'ai-bot-2', color: 0xff7a1a, offset: [-3.5, 0, 3.5], combo: true },
+        { key: 'BotOrange', id: 'ai-bot-2', color: 0xffbd8c, offset: [-3.5, 0, 3.5], combo: true },
         // Red winds up and throws one knockdown blow.
-        { key: 'BotRed', id: 'ai-bot-3', color: 0xd42a2a, offset: [0, 0, -4.5], charge: true },
+        { key: 'BotRed', id: 'ai-bot-3', color: 0xe99494, offset: [0, 0, -4.5], charge: true },
         // One of each, for the fight the charge card arrives with. By then you
         // have met all three kinds one at a time; this is the first time they
         // come together, which is what the charge punch is FOR - it sweeps
         // everything in reach, and until now there has never been more than
         // two of anything to sweep.
-        { key: 'BotYellow3', id: 'ai-bot-5', color: 0xffd633, offset: [4, 0, 4] },
-        { key: 'BotOrange2', id: 'ai-bot-6', color: 0xff7a1a, offset: [-4, 0, 4], combo: true },
-        { key: 'BotRed2', id: 'ai-bot-7', color: 0xd42a2a, offset: [0, 0, 5.5], charge: true },
+        { key: 'BotYellow3', id: 'ai-bot-5', color: 0xffeb99, offset: [4, 0, 4] },
+        { key: 'BotOrange2', id: 'ai-bot-6', color: 0xffbd8c, offset: [-4, 0, 4], combo: true },
+        { key: 'BotRed2', id: 'ai-bot-7', color: 0xe99494, offset: [0, 0, 5.5], charge: true },
         // The fourth plain one. The first beat takes two of them now, so
         // without this the later beats would be borrowing from each other.
-        { key: 'BotYellow4', id: 'ai-bot-8', color: 0xffd633, offset: [6, 0, 2] },
+        { key: 'BotYellow4', id: 'ai-bot-8', color: 0xffeb99, offset: [6, 0, 2] },
     ];
     // Performance probe. Pads the roster out to window.enemyTestCount with
     // PLAIN yellows - no combo, no charge - so what is being measured is the
@@ -6090,7 +6103,7 @@ export function startGame(CharacterClass) {
         const want = Math.round(window.enemyTestCount || AI_BOT_SPECS.length);
         for (let i = AI_BOT_SPECS.length; i < want; i++) {
             AI_BOT_SPECS.push({
-                key: 'BotFill' + i, id: 'ai-bot-fill-' + i, color: 0xffd633,
+                key: 'BotFill' + i, id: 'ai-bot-fill-' + i, color: 0xffeb99,
                 // Only used when one is spawned next to the player from the
                 // panel; the forest places them itself.
                 offset: [Math.cos(i) * 4, 0, Math.sin(i) * 4],
@@ -9906,8 +9919,24 @@ export function startGame(CharacterClass) {
         });
         if (pendingVillageLevelBuild && villageScene && mountainGeometry) { pendingVillageLevelBuild = false; buildVillageLevel(); }
         // The voxel level stands trees on its authored surfaces, so it has the
-        // same dependency - rebuild it once the model is here.
-        if (currentLevel === 'local_voxel' && voxelLevelScene) buildVoxelLevel();
+        // same dependency - rebuild it once the model is here. The level mesh
+        // itself is generated synchronously now (see buildVoxelLevel), so
+        // this retry only ever exists to re-run the tree scatter.
+        //
+        // buildGrass() has to follow it, not just buildVoxelLevel() alone -
+        // this rebuild changes `lift` (buildVoxelLevel's own box3-measured
+        // offset), since the box it's measured from can now include terrain
+        // that did not exist on the FIRST build. Grass scattered against
+        // that first build stays at its old world Y while the platform
+        // moves to its new one, which reads as "sinks into the ground" a
+        // moment after the level loads - it's the platform that moved, not
+        // the grass. Re-scattering here is what the main buildLevel()
+        // dispatcher already does right after its own buildVoxelLevel()
+        // call; this retry just skipped it.
+        if (currentLevel === 'local_voxel') { 
+            buildVoxelLevel().then(() => { buildGrass(); buildFlowers(); })
+                .catch(err => console.error('[Voxel] Terrain build failed:', err)); 
+        }
         // The forest level is built entirely out of this one model, so it has
         // nothing else to wait on - retry as soon as it lands.
         // Adds them onto the already-built level rather than rebuilding it -
@@ -12768,7 +12797,7 @@ export function startGame(CharacterClass) {
     function generateEnemyIcon() {
         if (!Viewer.scene || !Viewer.playerModel) return;
         const spec = AI_BOT_SPECS.find(sp => sp.key === 'BotOrange');
-        const color = spec ? spec.color : 0xff7a1a;
+        const color = spec ? spec.color : 0xffbd8c;
         const restore = [];
         Viewer.playerModel.traverse(o => {
             const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
@@ -12986,23 +13015,24 @@ export function startGame(CharacterClass) {
     // all. The triplanar shader is what makes it possible: it projects the
     // ground texture from world space, needs no uv, and reads the authored
     // vertex colours as the rock/earth tint underneath the grass.
-    let voxelLevelScene = null;
-    let pendingVoxelLevelBuild = false;
-    const VOXEL_LEVEL_URL = 'VoxelLevels/level.glb';
-    // The tool's voxel is 2.0 across; the game's block is 3.0, and everything
-    // that traverses the world is tuned to that - a 3.0 step is exactly what
-    // the ledge grab and the AI climb are built around. 1.5 makes one authored
-    // voxel one game block, so a shape drawn in the tool is climbable by
-    // construction rather than by luck.
-    const VOXEL_LEVEL_SCALE = 1.5;
+    // The live voxel level mesh itself (soil/rock/sand terrain, cave, path -
+    // see voxel_mesh_builder.js) is generated directly at the game's own
+    // block size (cubeSize=3.0 there, matching the ledge-grab/AI-climb grid
+    // every other level is built around) - there is no longer a GLB to load
+    // or a VOXEL_LEVEL_SCALE to apply after the fact. The level stays LIVE
+    // voxel data in-game rather than a bake specifically so its triplanar
+    // textures survive intact (a GLB export only ever carried a vertex-
+    // colour approximation) and so the player can dig soil/rock out of it -
+    // see the dig raycast further down and voxelMeshBuilder.removeVoxel.
     // Trees scattered over the authored surfaces.
     const VOXEL_TREE_TRIES = 400;
     const VOXEL_TREE_MAX_PLATFORM = 7;    // sparse - it is the play space
     const VOXEL_TREE_MAX_GROUND = 40;     // the wood around it
     const VOXEL_TREE_MIN_GAP = 3.2;   // between trunks
     const _voxelTreeNormal = new THREE.Vector3();
-    // Past the bevel's own width (0.35 x VOXEL_LEVEL_SCALE), so the outer
-    // ground rays always land on flat surface either side of a rounded edge.
+    // Past the bevel's own width (0.45, see voxel_mesh_builder.js's
+    // bevelRadius), so the outer ground rays always land on flat surface
+    // either side of a rounded edge.
     const VOXEL_GROUND_SPREAD = 0.5;
     const VOXEL_SPAWN_SAMPLES = 12;   // grid resolution when looking for a spawn
     const BOUNCE_TREE_TINT = 0.18;    // how far toward yellow - a hint, not a colour
@@ -13010,12 +13040,103 @@ export function startGame(CharacterClass) {
     // an apex of 1.67 against gravity 30; 22 gives 8.1, so a bounce clears
     // roughly five times what a jump does.
     window.bounceTreeSpeed = 22;
-    let voxelLevelMat = null;
     // Terrain that sits under the platform. Its own model rather than the
     // shared grass plane, because the platform is meant to be an island in
     // open space - see the ground.visible = false in buildVoxelLevel.
     let voxelGroundScene = null;
     let voxelGroundMat = null;
+    // The generated voxel data, kept so the (expensive, O-all-voxels)
+    // generate+build pair runs exactly ONCE per session rather than on
+    // every buildVoxelLevel call. buildVoxelLevel is called up to three
+    // times for one level load - the synchronous first build, then again
+    // when the shared tree model finishes loading, then again when the
+    // ground GLB does (each an async retry that only needs to re-scatter
+    // decor onto the already-built mesh, not rebuild the mesh itself) -
+    // and rebuilding the whole island each time was most of why the level
+    // took so long to appear, badly enough that a phone never finished it.
+    // voxelMeshBuilder keeps the live mesh as module singleton state, so
+    // getMesh() returns the same object across all three calls; only the
+    // first has to pay for build().
+    let _voxelArchipelagoData = null;
+    let _voxelWorker = null;
+    
+    // Initialize voxel worker for async terrain generation
+    // This keeps the main thread responsive during the heavy computations
+    function initVoxelWorker() {
+        if (_voxelWorker) return _voxelWorker;
+        try {
+            _voxelWorker = new Worker('./voxel_worker.js');
+            console.log('[Voxel] Worker initialized');
+            return _voxelWorker;
+        } catch (err) {
+            console.warn('[Voxel] Worker init failed, falling back to main thread:', err.message);
+            return null;
+        }
+    }
+    
+    // Generate archipelago data asynchronously (non-blocking)
+    function generateArchipelagoAsync(opts) {
+        return new Promise((resolve, reject) => {
+            const worker = initVoxelWorker();
+            if (!worker) {
+                // Fallback: synchronous generation on main thread
+                console.warn('[Voxel] No worker available, using sync generation');
+                try {
+                    const data = voxelMeshBuilder.generateArchipelagoVoxelData(opts);
+                    resolve(data);
+                } catch (err) {
+                    reject(err);
+                }
+                return;
+            }
+            
+            const timeoutId = setTimeout(() => {
+                reject(new Error('Voxel worker timeout after 30s'));
+            }, 30000);
+            
+            const handleMessage = (e) => {
+                clearTimeout(timeoutId);
+                worker.removeEventListener('message', handleMessage);
+                worker.removeEventListener('error', handleError);
+                
+                if (e.data.success) {
+                    // Worker returns serialized data, need to convert back to Maps
+                    const { archipelagoData } = e.data;
+                    const data = {
+                        voxels: new Map(archipelagoData.voxels.map(k => [k, true])),
+                        voxelBlockType: new Map(Object.entries(archipelagoData.voxelBlockType)),
+                        voxelTexSlot: new Map(Object.entries(archipelagoData.voxelTexSlot)),
+                        maxIslandDist: archipelagoData.maxIslandDist
+                    };
+                    console.log(`[Voxel] Worker generation: ${e.data.data.generationTime.toFixed(0)}ms`);
+                    resolve(data);
+                } else {
+                    reject(new Error('[Voxel] Worker error: ' + e.data.error));
+                }
+            };
+            
+            const handleError = (err) => {
+                clearTimeout(timeoutId);
+                worker.removeEventListener('message', handleMessage);
+                worker.removeEventListener('error', handleError);
+                reject(err);
+            };
+            
+            worker.addEventListener('message', handleMessage);
+            worker.addEventListener('error', handleError);
+            worker.postMessage({ type: 'generateAndBuild', data: { opts } });
+        });
+    }
+    
+    // The archipelago generator's own sand/beach split already assumes a
+    // sea at voxelMeshBuilder.WATER_LEVEL (see generateArchipelagoVoxelData
+    // - that's literally what decides which columns paint as sand), but
+    // the generator itself only returns voxel data, no scene objects - the
+    // editor's equivalent (addIslandWaterPlane in voxel_terrain_gen.js) was
+    // deliberately left unported as a "scene side effect, not mesh data".
+    // Nothing ever added the game-side equivalent, which is why the level
+    // had sand beaches and no actual sea.
+    let voxelWaterPlane = null;
     // Everything scattered ON the authored level - its trees, and the ground
     // cover. Hidden while the camera is inside the mesh: the interior renders
     // black, but grass and trunks are separate objects with their own
@@ -13039,39 +13160,29 @@ export function startGame(CharacterClass) {
     const VOXEL_LEVEL_BASE = 1.0;
     const voxelLevelLoader = new GLTFLoader();
     function loadVoxelGround() {
-        voxelLevelLoader.load(VOXEL_GROUND_URL, (gltf) => {
+        voxelLevelLoader.load(VOXEL_GROUND_URL, async (gltf) => {
             voxelGroundScene = gltf.scene;
-            if (currentLevel === 'local_voxel') buildVoxelLevel();
+            // This is the retry most likely to actually move `lift` (see
+            // the matching comment on the tree-model retry above) - the
+            // terrain this loads is exactly what the FIRST buildVoxelLevel
+            // call ran without, so its bounding box is what changes once
+            // this lands. buildGrass()/buildFlowers() have to follow for
+            // the same reason: grass scattered against the pre-terrain
+            // build is now at the wrong world Y relative to the platform's
+            // new position.
+            if (currentLevel === 'local_voxel') { 
+                await buildVoxelLevel(); 
+                buildGrass(); 
+                buildFlowers(); 
+            }
         }, undefined, () => {
             console.warn(VOXEL_GROUND_URL + ' not found - the platform will have nothing under it');
             voxelGroundScene = false;
         });
     }
 
-    function loadVoxelLevel() {
-        voxelLevelLoader.load(VOXEL_LEVEL_URL, (gltf) => {
-            voxelLevelScene = gltf.scene;
-            if (pendingVoxelLevelBuild) {
-                pendingVoxelLevelBuild = false;
-                buildVoxelLevel();
-                // ...and the ground cover with it. This retry calls the level
-                // builder directly rather than buildLevel, which is what
-                // normally runs the scatters afterwards - so without this the
-                // grass would be the one scattered before the geometry
-                // existed, i.e. none of it on the structure.
-                if (window.rebuildGrass) window.rebuildGrass();
-                if (window.rebuildFlowers) window.rebuildFlowers();
-            }
-        }, undefined, () => {
-            // Expected until a level has been exported - this is an authoring
-            // pipeline, not a shipped asset, so a miss is not an error.
-            console.warn(VOXEL_LEVEL_URL + ' not found - export one from voxel_roundcube_pro.html');
-            voxelLevelScene = false;   // false = tried and missing, vs null = not tried
-            if (pendingVoxelLevelBuild) { pendingVoxelLevelBuild = false; buildVoxelLevel(); }
-        });
-    }
-
-    function buildVoxelLevel() {
+    async function buildVoxelLevel() {
+        if (voxelWaterPlane) { voxelWaterPlane.geometry.dispose(); voxelWaterPlane.material.dispose(); voxelWaterPlane = null; }
         while (levelGroup.children.length > 0) levelGroup.remove(levelGroup.children[0]);
         shooters.forEach(sh => scene.remove(sh.mesh)); shooters.length = 0;
         projectiles.forEach(pr => scene.remove(pr.mesh)); projectiles.length = 0;
@@ -13081,7 +13192,15 @@ export function startGame(CharacterClass) {
         debugHelpers.forEach(h => scene.remove(h)); debugHelpers.length = 0;
         collidables.length = 0;
         _voxelDecor = [];
-        window._cubesLoaded = true;
+        window._cubesLoaded = false;  // Set to false during generation
+        // Arriving here through the forest's cave portal carries over
+        // whatever the forest left these at - local_forest_linear turns jump
+        // (and punch) off entirely (see startForestStory), and nothing ever
+        // turned them back on for this level since buildVoxelLevel never
+        // touched them before. Dig/climb here want both.
+        window.jumpButtonEnabled = true;
+        window.punchButtonEnabled = true;
+        setBuildButtonShown(true);
         // NO shared ground plane. The platform is an island in open space and
         // walking off it is meant to drop you - what you land on is the
         // terrain model below (see VOXEL_GROUND_DROP), not an infinite floor.
@@ -13089,43 +13208,35 @@ export function startGame(CharacterClass) {
         star.visible = false;
         if (voxelGroundScene === null) loadVoxelGround();
 
-        if (voxelLevelScene === null || voxelLevelScene === false) {
-            // Nothing to stand on yet - the geometry is still downloading, or
-            // was never exported. Leave the shared plane in as a temporary
-            // floor (hidden, but collidable) so the character waits somewhere
-            // instead of accelerating downward through empty space for the
-            // whole load. Removed by the real build the moment it runs.
-            collidables.push(ground);
-            if (voxelLevelScene === null) { pendingVoxelLevelBuild = true; loadVoxelLevel(); }
-            return;
+        // Generate + build exactly ONCE (see _voxelArchipelagoData). The
+        // tree-model and ground-GLB retries re-enter here only to re-place
+        // decor on the mesh this first pass already built - rebuilding the
+        // whole island on each was the load-time stall. The live mesh is
+        // module singleton state in voxelMeshBuilder, so getMesh() below
+        // returns the same object whether or not build() ran this call.
+        
+        // Use async generation (non-blocking) if worker available, fallback to sync
+        if (!_voxelArchipelagoData) {
+            console.time('archipelago: generate terrain (async)');
+            try {
+                _voxelArchipelagoData = await generateArchipelagoAsync({ seed: 73310 });
+                console.timeEnd('archipelago: generate terrain (async)');
+            } catch (err) {
+                console.error('[Voxel] Terrain generation failed:', err);
+                console.warn('[Voxel] Falling back to sync generation');
+                _voxelArchipelagoData = voxelMeshBuilder.generateArchipelagoVoxelData({ seed: 73310 });
+            }
         }
-
-        if (!voxelLevelMat) {
-            // DOUBLE-SIDED, and this is a collision decision rather than a
-            // visual one. Mesh.raycast honours material.side, so a front-side
-            // material means any triangle whose winding came out reversed is
-            // invisible to every ray - and you fall straight through it. The
-            // voxel tool previews with DoubleSide, so nothing there ever
-            // reveals an inconsistent winding; exporting as front-side is what
-            // turned that into a hole in the floor.
-            //
-            // The usual objection to double-sided collision - a ray inside a
-            // solid reporting the far inner wall - does not bite here: the
-            // ground scan starts above the surface, so the first hit is the
-            // top face either way.
-            voxelLevelMat = new THREE.MeshToonMaterial({
-                gradientMap: threeTone, side: THREE.DoubleSide,
-            });
-            applyTriplanarGrass(voxelLevelMat, { vertexMask: true });
-            // AFTER the grass, so the two onBeforeCompile handlers chain in
-            // the same order makeLevelOccluder uses. Applied to the shared
-            // material directly rather than through makeLevelOccluder, which
-            // clones - and a clone does not carry an onBeforeCompile, so the
-            // triplanar projection would be lost.
-            makeDitherable(voxelLevelMat);
+        
+        if (!voxelMeshBuilder.getMesh()) {
+            console.time('archipelago: build mesh');
+            voxelMeshBuilder.build(_voxelArchipelagoData);
+            console.timeEnd('archipelago: build mesh');
+            window._cubesLoaded = true;  // Set to true after build completes
         }
-        const root = voxelLevelScene.clone(true);
-        root.scale.setScalar(VOXEL_LEVEL_SCALE);
+        const liveVoxelMesh = voxelMeshBuilder.getMesh();
+        const root = new THREE.Group();
+        root.add(liveVoxelMesh);
         root.updateMatrixWorld(true);
         // The MESH is the collision surface - no box stand-in. Standing on the
         // real geometry is the point: a lattice collider fills the corners the
@@ -13135,35 +13246,44 @@ export function startGame(CharacterClass) {
         // What made the bevel unwalkable was not the mesh, it was the ground
         // scan sampling narrower than the bevel is wide - see
         // groundSampleSpread below.
-        root.traverse(o => {
-            if (!o.isMesh) return;
-            o.material = voxelLevelMat;
-            o.castShadow = true;
-            o.receiveShadow = true;
-            // Wide enough for the five ground rays to straddle a bevel and
-            // reach the flat either side, so the plane fit can overrule the
-            // rounded facet instead of agreeing with it.
-            o.userData.groundSampleSpread = VOXEL_GROUND_SPREAD;
-            // Exempt from the bounding-box clearance tests: the level is ONE
-            // merged mesh, so its Box3 is the entire structure, and every
-            // box-based check (ledge clearance, carry drop spots, grass
-            // placement) would read it as a single solid brick. Raycasts -
-            // what ground, wall and ledge detection actually use - are
-            // unaffected.
-            o.userData.softObstacle = true;
-            // ...and it IS the ground here, which is what lets the grass and
-            // tree scatters stand things on it. See isGroundSlab.
-            o.userData.isGroundSlab = true;
-            collidables.push(o);
-            // Dissolve when it stands between the camera and the player, like
-            // the level blocks everywhere else - but tested by RAYCAST, not by
-            // bounding box. The box is the whole structure, so the box test
-            // would report the camera as permanently inside it and the level
-            // would sit dithered all the time. See ditherByRay.
-            o.userData.ditherByRay = true;
-            ditherOccluders.push(o);
-        });
+        //
+        // Material is left as this mesh's OWN triplanar ShaderMaterial
+        // (built in voxel_mesh_builder.js) rather than overwritten with
+        // voxelLevelMat the way the old baked GLB path did - swapping it
+        // for the vertex-colour-mask approximation would throw away exactly
+        // the texture fidelity keeping this level live was for. One
+        // consequence: this material isn't registered with makeDitherable
+        // (that patches onBeforeCompile on a MeshToonMaterial-shaped
+        // material; this one is a from-scratch ShaderMaterial with no such
+        // chunks to patch), so unlike every other level this one won't
+        // visually dissolve when it stands between the camera and the
+        // player - a known gap, not attempted here.
+        liveVoxelMesh.castShadow = true;
+        liveVoxelMesh.receiveShadow = true;
+        // Wide enough for the five ground rays to straddle a bevel and
+        // reach the flat either side, so the plane fit can overrule the
+        // rounded facet instead of agreeing with it.
+        liveVoxelMesh.userData.groundSampleSpread = VOXEL_GROUND_SPREAD;
+        // Exempt from the bounding-box clearance tests: the level is ONE
+        // mesh, so its Box3 is the entire structure, and every box-based
+        // check (ledge clearance, carry drop spots, grass placement) would
+        // read it as a single solid brick. Raycasts - what ground, wall and
+        // ledge detection actually use - are unaffected.
+        liveVoxelMesh.userData.softObstacle = true;
+        // ...and it IS the ground here, which is what lets the grass and
+        // tree scatters stand things on it. See isGroundSlab.
+        liveVoxelMesh.userData.isGroundSlab = true;
+        // What the dig-targeting raycast further down aims at specifically,
+        // rather than every collidable in the level.
+        liveVoxelMesh.userData.isVoxelDigMesh = true;
+        collidables.push(liveVoxelMesh);
         levelGroup.add(root);
+        // TEMP: dig isn't visibly/physically doing anything despite
+        // removeVoxel's own log completing cleanly - this proves or rules
+        // out "the scene is holding a different mesh than the one being
+        // mutated" by naming exactly which mesh got built here.
+        window._voxelMeshBuiltThisCall = liveVoxelMesh;
+        console.log('buildVoxelLevel: mesh built, in levelGroup:', levelGroup.children.includes(root), 'tris:', liveVoxelMesh.geometry.index.count / 3);
         // No gold here. This is the level the forest's cave portal opens into,
         // and the forest itself was stripped of coins - the two read as one
         // run, so a sudden crown of gold on every peak here broke that. The
@@ -13210,11 +13330,22 @@ export function startGame(CharacterClass) {
         // "floor at 0" puts something below the map, where it is obvious,
         // instead of leaving it standing convincingly in mid-air.
         //
-        // Measured from the assembled result rather than hardcoded, so it
-        // still lands correctly whatever shape was authored and however deep
-        // the terrain under it is.
+        // Measured from the PLATFORM alone, deliberately NOT unioned with the
+        // ground terrain below it. The ground loads asynchronously, so on the
+        // first (synchronous) build it is absent and on the ground-GLB retry
+        // it is present - if the lift tracked the union, the platform's final
+        // world height would JUMP between those two builds (the ground extends
+        // far down, dragging whole.min.y with it and lifting the platform to
+        // compensate). The player, standing where the first build put the
+        // platform, was then left inside/under it when the second build moved
+        // it - the "I fell into the level" bug. The platform mesh is identical
+        // every build (it's cached now - see _voxelArchipelagoData), so keying
+        // the lift to it alone makes the platform land at exactly
+        // VOXEL_LEVEL_BASE every time. The ground is positioned relative to the
+        // platform and gets the same lift below, so it still follows correctly;
+        // only the "keep the whole terrain above y=0" nicety is given up, which
+        // never mattered to anything the player can tell.
         const whole = new THREE.Box3().setFromObject(root);
-        if (groundRoot) whole.union(new THREE.Box3().setFromObject(groundRoot));
         const lift = VOXEL_LEVEL_BASE - whole.min.y;
         root.position.y += lift;
         root.updateMatrixWorld(true);
@@ -13222,6 +13353,26 @@ export function startGame(CharacterClass) {
             groundRoot.position.y += lift;
             groundRoot.updateMatrixWorld(true);
         }
+
+        // A flat, translucent disc at sea level - reads as both the open
+        // ocean around the shore AND any lake/basin dipping below
+        // WATER_LEVEL, exactly like the editor's addIslandWaterPlane:
+        // land taller than the waterline simply occludes it (ordinary
+        // depth-tested rendering), so one disc sized past the island's
+        // farthest point covers the whole coastline without being shaped
+        // to it. root's local (x,z)=(0,0) is the generator's own origin,
+        // so the world centre is just (0, waterY, 0) with the same lift
+        // applied to the platform above.
+        const waterRadius = (archipelagoData.maxIslandDist + 6) * voxelMeshBuilder.cubeSize;
+        const waterGeo = new THREE.CircleGeometry(waterRadius, 48);
+        const waterMat = new THREE.MeshStandardMaterial({
+            color: 0x2a6f97, transparent: true, opacity: 0.68,
+            roughness: 0.15, metalness: 0.1, side: THREE.DoubleSide,
+        });
+        voxelWaterPlane = new THREE.Mesh(waterGeo, waterMat);
+        voxelWaterPlane.rotation.x = -Math.PI / 2;
+        voxelWaterPlane.position.set(0, voxelMeshBuilder.WATER_LEVEL * voxelMeshBuilder.cubeSize + lift, 0);
+        levelGroup.add(voxelWaterPlane);
 
         // Re-measured after the lift, since these are compared against world
         // positions: the exclusion footprint below, and the bounce tree's
@@ -18991,8 +19142,8 @@ export function startGame(CharacterClass) {
     // surface because they ARE one material, and the hole is cut per pixel by
     // the only part of this that knows about pixels.
     //
-    // Not cloned, deliberately - the same call voxelLevelMat above makes and
-    // for the same reason. ground.material carries the forest's tint shader
+    // Not cloned, deliberately - the voxel level's own voxelGroundMat makes
+    // the same call for the same reason. ground.material carries the forest's tint shader
     // and _forestBorderMat is shared by the wall and the stairs;
     // Material.clone() drops onBeforeCompile, so cloning either would quietly
     // strip what makes it look like itself. makeDitherable chains onto the
@@ -19855,7 +20006,7 @@ export function startGame(CharacterClass) {
         else if (currentLevel === "local_village") buildVillageLevel();
         else if (currentLevel === "local_forest" || currentLevel === "local_forest_free"
                  || currentLevel === "local_forest_linear") buildForestLevel();
-        else if (currentLevel === "local_voxel") buildVoxelLevel();
+        else if (currentLevel === "local_voxel") await buildVoxelLevel();
         else {
             try {
                 if (currentLevel.endsWith('.js')) {
@@ -20694,6 +20845,11 @@ export function startGame(CharacterClass) {
     const carryBtn = document.getElementById('carry-btn');
     const dropBtn = document.getElementById('drop-btn');
     const throwBtn = document.getElementById('throw-btn');
+    // Digging a soil/rock voxel out of the live 'local_voxel' level - see
+    // voxelMeshBuilder.removeVoxel and the aim-raycast further down (same
+    // shape as carryBtn: a per-frame forward ray sets digTargetVoxel, this
+    // button fires the action).
+    const digBtn = document.getElementById('dig-btn');
     // Punch's own click/charge handling lives in ClimbGame.html (tied to
     // the Character class), but its on-screen visibility is driven from
     // here since that's where isLedgeGrabbing/isCarryingObj are already
@@ -21197,6 +21353,28 @@ export function startGame(CharacterClass) {
             }
             carryBtn.style.display = 'none';
             char.playCarryStart();
+        }
+    });
+
+    // Dig is instantaneous - no pickup animation/state machine like carry's,
+    // just remove the targeted voxel and let the per-frame raycast above
+    // re-settle digTargetVoxel/digBtn next frame against whatever is now
+    // exposed.
+    digBtn.addEventListener('pointerdown', () => {
+        if (digTargetVoxel) {
+            voxelMeshBuilder.removeVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
+            digTargetVoxel = null;
+            digBtn.style.display = 'none';
+            // TEMP: removeVoxel's own log shows it ran, but nothing visible
+            // or physical changes - this checks whether the mesh actually in
+            // the scene/collidables is the SAME object removeVoxel just
+            // mutated, and whether the GPU-facing attributes actually moved.
+            const liveMesh = voxelMeshBuilder.getMesh();
+            console.log('dig identity check: sceneHasSameMesh=', liveMesh === window._voxelMeshBuiltThisCall,
+                'inCollidables=', collidables.includes(liveMesh),
+                'needsUpdate(position)=', liveMesh.geometry.attributes.position.needsUpdate,
+                'tris=', liveMesh.geometry.index.count / 3,
+                'boundsTree=', !!liveMesh.geometry.boundsTree);
         }
     });
 
@@ -23177,6 +23355,7 @@ export function startGame(CharacterClass) {
     // jump, snapped back to 1.0 whenever grounded.
     let airControlMult = 1.0;
     let carryTargetObj = null;
+    let digTargetVoxel = null; // {x,y,z} grid coords, or null - see the dig-targeting raycast
     // carry-tick probe scratch - see the block that writes window.carryTickReport
     const _ctLocal = new THREE.Vector3(), _ctPrevLocal = new THREE.Vector3();
     const _ctPrevGroup = new THREE.Vector3(), _ctGroupV = new THREE.Vector3();
@@ -27826,9 +28005,36 @@ export function startGame(CharacterClass) {
                         carryBtn.style.display = 'none'; carryTargetObj = null; lockedCarry = null;
                     }
                 }
+
+                // Digging: same forward ray (still set from the carry cast
+                // above, unchanged since), aimed at the live voxel level
+                // mesh specifically (userData.isVoxelDigMesh, set once in
+                // buildVoxelLevel) rather than solidCollidables - there is
+                // only ever one such mesh, so filtering an array buys
+                // nothing. hit.faceIndex maps straight back to a voxel
+                // via voxelAtTriangle (see that function's own comment for
+                // why that mapping holds through the BVH-accelerated
+                // raycast), and only soil/rock are offered - sand and
+                // every other level's geometry are never dig targets.
+                if (currentLevel === 'local_voxel' && voxelMeshBuilder.getMesh()) {
+                    const digHits = rayFwd.intersectObject(voxelMeshBuilder.getMesh(), false);
+                    const dv = (digHits.length > 0 && digHits[0].distance < 2.5 && digHits[0].faceIndex !== undefined)
+                        ? voxelMeshBuilder.voxelAtTriangle(digHits[0].faceIndex) : null;
+                    if (dv && voxelMeshBuilder.isDestructible(dv.x, dv.y, dv.z)) {
+                        digBtn.style.display = 'flex';
+                        digTargetVoxel = dv;
+                    } else {
+                        digBtn.style.display = 'none';
+                        digTargetVoxel = null;
+                    }
+                } else if (digTargetVoxel || digBtn.style.display !== 'none') {
+                    digBtn.style.display = 'none';
+                    digTargetVoxel = null;
+                }
             } else if (isHoldingMovable || window.isCarryingObj || window.isCarryStarting || window.isCarryDropping) {
                 holdBtn.style.display = isHoldingMovable ? 'flex' : 'none';
                 carryBtn.style.display = 'none';
+                digBtn.style.display = 'none'; digTargetVoxel = null;
             }
             // Here, not earlier: carryTargetObj has just been settled for this
             // frame by the targeting above, and that is the whole input.

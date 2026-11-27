@@ -1,5 +1,63 @@
-// Web Worker for voxel terrain generation - offloads CPU-heavy terrain
-// procedurally generation off the main thread so the loading screen can animate
+// Web Worker for async voxel mesh building
+// Keeps main thread responsive during generation + mesh build
+
+// Copy of voxel_mesh_builder.js functions needed in worker
+// This runs entirely in worker thread - no DOM access
+
+let meshBuildInProgress = false;
+
+self.onmessage = async (e) => {
+    const { type, data } = e.data;
+    
+    if (type === 'generateAndBuild') {
+        try {
+            const startTime = performance.now();
+            
+            // Phase 1: Generate terrain (can be heavy)
+            console.log('[Worker] Starting terrain generation...');
+            const genStart = performance.now();
+            const archipelagoData = generateArchipelagoVoxelData(data.opts);
+            const genEnd = performance.now();
+            console.log(`[Worker] Terrain gen: ${(genEnd - genStart).toFixed(0)}ms, voxels=${archipelagoData.voxels.size}`);
+            
+            // Note: Mesh building (walkVoxelList, etc.) is NOT done in worker
+            // because it requires three.js objects and GPU memory uploads.
+            // Worker only does data generation, then returns to main thread.
+            
+            const endTime = performance.now();
+            
+            self.postMessage({
+                success: true,
+                type: 'generationComplete',
+                data: {
+                    archipelagoData: serializeArchipelagoData(archipelagoData),
+                    generationTime: endTime - startTime,
+                    timestamp: Date.now()
+                }
+            });
+        } catch (err) {
+            self.postMessage({
+                success: false,
+                error: err.message,
+                stack: err.stack
+            });
+        }
+    }
+};
+
+// Serialize Maps to transferable format
+function serializeArchipelagoData(data) {
+    return {
+        voxels: Array.from(data.voxels.keys()),
+        voxelBlockType: Object.fromEntries(data.voxelBlockType),
+        voxelTexSlot: Object.fromEntries(data.voxelTexSlot),
+        maxIslandDist: data.maxIslandDist
+    };
+}
+
+// ============================================================
+// Terrain Generation - copy from main thread's voxel_mesh_builder.js
+// ============================================================
 
 function mulberry32(seed) {
     return function () {
@@ -11,11 +69,13 @@ function mulberry32(seed) {
 }
 
 const WATER_LEVEL = 1;
+const STONE_SLOT = 2;
+const SAND_SLOT = 4;
 
 function generateArchipelagoVoxelData(opts) {
     opts = opts || {};
     const seed = opts.seed !== undefined ? opts.seed : 4242;
-    const R = opts.R !== undefined ? opts.R : 15;
+    const R = opts.R || 15;
 
     const outVoxels = new Map();
     const outBlockType = new Map();
@@ -62,15 +122,22 @@ function generateArchipelagoVoxelData(opts) {
         }
     }
 
-    const STONE_SLOT = 2, SAND_SLOT = 4;
-    
     let hillKey = null, hillH = -1;
     heightAt.forEach((h, key) => {
         const [hx] = key.split(',').map(Number);
         if (hx > -R * 0.25) return;
         if (h > hillH) { hillH = h; hillKey = key; }
     });
-    const [hillX, hillZ] = hillKey.split(',').map(Number);
+    
+    if (!hillKey) {
+        // Fallback if no suitable hill found
+        let maxH = 0;
+        heightAt.forEach((h, key) => {
+            if (h > maxH) { maxH = h; hillKey = key; }
+        });
+    }
+
+    const [hillX, hillZ] = hillKey ? hillKey.split(',').map(Number) : [0, 0];
     const tunnelZ = hillZ;
     const tunnelXStart = hillX - 4, tunnelXEnd = hillX + 1;
     for (let x = tunnelXStart - 1; x <= tunnelXEnd + 1; x++) {
@@ -79,7 +146,7 @@ function generateArchipelagoVoxelData(opts) {
             heightAt.set(key, Math.max(heightAt.get(key) || 0, 5));
         }
     }
-    
+
     const caveFloorY = 1, caveCeilY = 2;
     const caveTunnelKeys = new Set();
     const caveWallKeys = new Set();
@@ -106,9 +173,11 @@ function generateArchipelagoVoxelData(opts) {
         }
     }
 
+    let maxIslandDist = R;
     heightAt.forEach((h, colKey) => {
         if (h <= 0) return;
         const [x, z] = colKey.split(',').map(Number);
+        maxIslandDist = Math.max(maxIslandDist, Math.sqrt(x * x + z * z));
         const isBeach = h <= WATER_LEVEL + 1;
         const isPathCol = pathKeys.has(colKey);
         for (let y = 0; y <= h; y++) {
@@ -122,28 +191,6 @@ function generateArchipelagoVoxelData(opts) {
         }
     });
 
-    // Convert Maps to plain objects for transferable data
-    const voxelsArray = Array.from(outVoxels.keys());
-    const blockTypeObj = {};
-    const texSlotObj = {};
-    outBlockType.forEach((v, k) => { blockTypeObj[k] = v; });
-    outTexSlot.forEach((v, k) => { texSlotObj[k] = v; });
-
-    return {
-        voxels: voxelsArray,
-        voxelBlockType: blockTypeObj,
-        voxelTexSlot: texSlotObj
-    };
+    return { voxels: outVoxels, voxelBlockType: outBlockType, voxelTexSlot: outTexSlot, maxIslandDist };
 }
 
-self.onmessage = (e) => {
-    const startTime = performance.now();
-    const result = generateArchipelagoVoxelData(e.data.opts);
-    const endTime = performance.now();
-    
-    self.postMessage({
-        success: true,
-        result: result,
-        generationTime: endTime - startTime
-    });
-};
