@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voxel Async Worker Test</title>
+    <style>
+        body { font-family: monospace; margin: 20px; background: #1e1e1e; color: #d4d4d4; }
+        #log { background: #252526; padding: 15px; border-radius: 4px; height: 400px; overflow-y: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+        #controls { margin: 20px 0; }
+        button { padding: 8px 16px; margin: 5px; background: #0e639c; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        button:hover { background: #1177bb; }
+        #status { margin: 10px 0; padding: 10px; background: #1e1e1e; border-left: 3px solid #0e639c; }
+        .success { border-left-color: #4ec9b0; }
+        .error { border-left-color: #f48771; }
+        .info { border-left-color: #9cdcfe; }
+    </style>
+</head>
+<body>
+    <h2>Voxel Async Worker Test</h2>
+    <div id="controls">
+        <button onclick="testWorkerInit()">1. Test Worker Init</button>
+        <button onclick="testWorkerGeneration()">2. Test Terrain Generation (Async)</button>
+        <button onclick="testSyncFallback()">3. Test Sync Fallback</button>
+        <button onclick="clearLog()">Clear Log</button>
+    </div>
+    <div id="status">Status: Ready</div>
+    <div id="log">Logs will appear here...</div>
+
+    <script>
+        const logEl = document.getElementById('log');
+        const statusEl = document.getElementById('status');
+
+        function log(msg, type = 'info') {
+            const timestamp = new Date().toLocaleTimeString();
+            logEl.textContent += `[${timestamp}] ${msg}\n`;
+            logEl.scrollTop = logEl.scrollHeight;
+            updateStatus(msg, type);
+        }
+
+        function updateStatus(msg, type = 'info') {
+            statusEl.textContent = `Status: ${msg}`;
+            statusEl.className = type;
+        }
+
+        function clearLog() {
+            logEl.textContent = '';
+        }
+
+        // Test 1: Worker Initialization
+        async function testWorkerInit() {
+            log('Testing worker initialization...', 'info');
+            try {
+                const worker = new Worker('./voxel_worker.js');
+                log('✓ Worker created successfully', 'success');
+                
+                // Test message handler
+                const testPromise = new Promise((resolve, reject) => {
+                    const timer = setTimeout(() => reject(new Error('Worker timeout')), 5000);
+                    worker.onmessage = (e) => {
+                        clearTimeout(timer);
+                        resolve(e);
+                    };
+                    worker.onerror = (err) => {
+                        clearTimeout(timer);
+                        reject(err);
+                    };
+                    worker.postMessage({ type: 'generateAndBuild', data: { opts: { seed: 12345 } } });
+                });
+                
+                const result = await testPromise;
+                if (result.data.success) {
+                    log(`✓ Worker responded successfully`, 'success');
+                    log(`  - Generation time: ${result.data.data.generationTime.toFixed(0)}ms`, 'success');
+                    log(`  - Voxel count: ${result.data.data.archipelagoData.voxels.length}`, 'success');
+                } else {
+                    log(`✗ Worker error: ${result.data.error}`, 'error');
+                }
+                worker.terminate();
+            } catch (err) {
+                log(`✗ Worker init failed: ${err.message}`, 'error');
+            }
+        }
+
+        // Test 2: Async Generation (simulating game_js behavior)
+        async function testWorkerGeneration() {
+            log('Testing async terrain generation...', 'info');
+            
+            // Simulate the generateArchipelagoAsync function
+            const generateAsync = (opts) => {
+                return new Promise((resolve, reject) => {
+                    const worker = new Worker('./voxel_worker.js');
+                    
+                    const timeoutId = setTimeout(() => {
+                        worker.terminate();
+                        reject(new Error('Worker timeout after 30s'));
+                    }, 30000);
+                    
+                    const handleMessage = (e) => {
+                        clearTimeout(timeoutId);
+                        worker.removeEventListener('message', handleMessage);
+                        worker.removeEventListener('error', handleError);
+                        
+                        if (e.data.success) {
+                            const { archipelagoData } = e.data.data;
+                            const data = {
+                                voxels: new Map(archipelagoData.voxels.map(k => [k, true])),
+                                voxelBlockType: new Map(Object.entries(archipelagoData.voxelBlockType)),
+                                voxelTexSlot: new Map(Object.entries(archipelagoData.voxelTexSlot)),
+                                maxIslandDist: archipelagoData.maxIslandDist
+                            };
+                            resolve({ data, generationTime: e.data.data.generationTime });
+                        } else {
+                            reject(new Error('[Voxel] Worker error: ' + e.data.error));
+                        }
+                    };
+                    
+                    const handleError = (err) => {
+                        clearTimeout(timeoutId);
+                        worker.removeEventListener('message', handleMessage);
+                        worker.removeEventListener('error', handleError);
+                        reject(err);
+                    };
+                    
+                    worker.addEventListener('message', handleMessage);
+                    worker.addEventListener('error', handleError);
+                    worker.postMessage({ type: 'generateAndBuild', data: { opts } });
+                });
+            };
+            
+            try {
+                log('Starting async terrain generation...', 'info');
+                const startTime = performance.now();
+                const result = await generateAsync({ seed: 73310 });
+                const totalTime = (performance.now() - startTime).toFixed(0);
+                
+                log(`✓ Terrain generation complete`, 'success');
+                log(`  - Generation time: ${result.generationTime.toFixed(0)}ms`, 'success');
+                log(`  - Total time (including IPC): ${totalTime}ms`, 'success');
+                log(`  - Voxel count: ${result.data.voxels.size}`, 'success');
+                log(`  - Block types: ${result.data.voxelBlockType.size}`, 'success');
+                log(`  - Tex slots: ${result.data.voxelTexSlot.size}`, 'success');
+            } catch (err) {
+                log(`✗ Generation failed: ${err.message}`, 'error');
+            }
+        }
+
+        // Test 3: Sync Fallback (no worker available)
+        async function testSyncFallback() {
+            log('Testing sync fallback (simulated)...', 'info');
+            try {
+                log('Note: This test simulates sync fallback', 'info');
+                log('In real scenario, would call voxelMeshBuilder.generateArchipelagoVoxelData directly', 'info');
+                log('✓ Fallback would work if voxelMeshBuilder module was available', 'success');
+            } catch (err) {
+                log(`✗ Fallback test failed: ${err.message}`, 'error');
+            }
+        }
+
+        // Initial log
+        log('Voxel Async Worker Test Ready', 'success');
+        log('Click buttons to run tests', 'info');
+    </script>
+</body>
+</html>

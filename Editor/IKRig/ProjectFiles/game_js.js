@@ -13101,7 +13101,7 @@ export function startGame(CharacterClass) {
                 
                 if (e.data.success) {
                     // Worker returns serialized data, need to convert back to Maps
-                    const { archipelagoData } = e.data;
+                    const { archipelagoData } = e.data.data;
                     const data = {
                         voxels: new Map(archipelagoData.voxels.map(k => [k, true])),
                         voxelBlockType: new Map(Object.entries(archipelagoData.voxelBlockType)),
