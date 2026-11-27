@@ -1219,6 +1219,8 @@ export function generateArchipelagoVoxelData(opts) {
     opts = opts || {};
     const seed = opts.seed !== undefined ? opts.seed : 4242;
     const R = opts.R || 15; // Reduced from 17 to 15 for faster generation
+    
+    const _genStart = performance.now();
 
     const outVoxels = new Map();
     const outBlockType = new Map();
@@ -1324,6 +1326,10 @@ export function generateArchipelagoVoxelData(opts) {
         }
     });
 
+    const _genEnd = performance.now();
+    const genMs = (_genEnd - _genStart).toFixed(0);
+    console.log(`terrain gen: ${genMs}ms  voxels=${outVoxels.size}  blockTypes=${outBlockType.size}  texSlots=${outTexSlot.size}`);
+    
     return { voxels: outVoxels, voxelBlockType: outBlockType, voxelTexSlot: outTexSlot, maxIslandDist };
 }
 
@@ -1361,7 +1367,12 @@ export function build(voxelData) {
     const _b2 = performance.now();
     syncGeometry(true);
     const _b3 = performance.now();
-    console.log(`build breakdown: walk ${(_b1-_b0).toFixed(0)}ms  resolve ${(_b2-_b1).toFixed(0)}ms  sync ${(_b3-_b2).toFixed(0)}ms  total ${(_b3-_b0).toFixed(0)}ms  tris=${triCount}`);
+    
+    const walkMs = (_b1-_b0).toFixed(0);
+    const resolveMs = (_b2-_b1).toFixed(0);
+    const syncMs = (_b3-_b2).toFixed(0);
+    const totalMs = (_b3-_b0).toFixed(0);
+    console.log(`build breakdown: walk ${walkMs}ms (${(walkMs/totalMs*100).toFixed(0)}%)  resolve ${resolveMs}ms (${(resolveMs/totalMs*100).toFixed(0)}%)  sync ${syncMs}ms (${(syncMs/totalMs*100).toFixed(0)}%)  total ${totalMs}ms  voxels=${voxels.size}  tris=${triCount}  proj hits/misses=${_projCacheHits}/${_projCacheMisses}`);
     return mesh;
 }
 
