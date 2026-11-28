@@ -18,6 +18,7 @@ import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-
 import { ASSET_BASE, ASSET_BASE_REMOTE } from './asset_base.js';
 import * as voxelMeshBuilder from './voxel_mesh_builder.js';
 import { createInfiniteWorld } from './voxel_infinite.js';
+import { drawVoxelMap } from './voxel_map.js';
 
 // ---- Accelerated raycasting ----
 // Measured, not assumed: the readout showed a 144fps spot and an 85fps spot
@@ -734,8 +735,7 @@ export function startGame(CharacterClass) {
         vertexShader: `
             varying vec3 vWorldPosition;
             void main() {
-                vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-                vWorldPosition = worldPosition.xyz;
+                vWorldPosition = position; // dome-local: it moves
                 gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
             }
         `,
@@ -752,7 +752,16 @@ export function startGame(CharacterClass) {
         `,
         side: THREE.BackSide
     });
-    scene.add(new THREE.Mesh(skyGeo, skyMat));
+    // The dome travels with the camera (x/z only, so the horizon stays put).
+    // Pinned at the origin, walking more than 500 units out left it behind and
+    // the sky turned black - which the stage and endless voxel levels do.
+    const skyMesh = new THREE.Mesh(skyGeo, skyMat);
+    skyMesh.frustumCulled = false;
+    skyMesh.onBeforeRender = (renderer, scn, cam) => {
+        skyMesh.position.set(cam.position.x, 0, cam.position.z);
+        skyMesh.updateMatrixWorld();
+    };
+    scene.add(skyMesh);
     const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
     window.gameCamera = camera;
     // Camera has to be in the scene graph for anything parented to it (the
@@ -13774,9 +13783,181 @@ export function startGame(CharacterClass) {
         local_voxel_inf: 4, local_voxel_stages: 6,
         local_voxel_big_s: 8, local_voxel_big_m: 12, local_voxel_big_l: 16,
     };
-    const STAGE_SPACING = 56;         // columns between stages, outwards = higher
     function isGridVoxelLevel() { return currentLevel in GRID_VOXEL_TILES; }
-    let _stageIndex = 0, _stagePortal = null;
+    // Stages are strips of the same terrain laid west to east. The one after
+    // yours is streamed in a tile every few frames; two back is dropped.
+    const STAGE_STREAM_EVERY = 3;     // frames per tile
+    let _stage = 0, _stageNewest = 0, _stageGate = null, _streamQueue = [], _streamFrame = 0, _grassDirty = false, _grassTile = '';
+    function queueStage(n) {
+        const r = _infWorld.radius, mid = n * (2 * r + 1);
+        for (let tx = mid - r; tx <= mid + r; tx++) {
+            const column = [];
+            for (let tz = -r; tz <= r; tz++) column.push({ tx, tz, load: true });
+            column.sort((a, b) => Math.abs(a.tz) - Math.abs(b.tz));
+            _streamQueue.push(...column);
+        }
+        _stageNewest = n;
+    }
+    // The gate marks where your current stage ends; the compass points at it.
+    function placeStageGate() {
+        const r = _infWorld.radius, col = _stage * (2 * r + 1) * 4 + (r + 1) * 4;
+        const y = (Math.max(_infWorld.height(col, 0), voxelMeshBuilder.WATER_LEVEL) + 0.5) * INF_CUBE
+            + VOXEL_LEVEL_BASE + 0.5 * INF_CUBE;
+        _stageGate.position.set((col - 0.5) * INF_CUBE, y + 1.8, 0);
+        window.compassTarget = _stageGate.position;
+    }
+    function tickStages(dt) {
+        const w = 2 * _infWorld.radius + 1;
+        const here = Math.max(0, Math.floor((Math.round(char.group.position.x / INF_CUBE) / 4 + _infWorld.radius) / w));
+        if (here > _stage) {
+            _stage = here;
+            placeStageGate();
+            // Whatever is two stages back goes, one tile at a time too.
+            _infWorld.loaded.forEach(t => {
+                if (t.tx < (_stage - 1) * w - _infWorld.radius) _streamQueue.push({ tx: t.tx, tz: t.tz, load: false });
+            });
+            const msg = document.getElementById('msg-overlay');
+            if (msg) {
+                msg.textContent = 'STAGE ' + (_stage + 1);
+                msg.style.display = 'block';
+                setTimeout(() => { msg.style.display = 'none'; }, 1500);
+            }
+        }
+        if (_stageNewest <= _stage) queueStage(_stageNewest + 1);
+        _stageGate.rotation.z += dt * 1.5;
+        if (!_streamQueue.length || ++_streamFrame % STAGE_STREAM_EVERY) return;
+        const op = _streamQueue.shift();
+        const has = _infWorld.loaded.has(op.tx + ',' + op.tz);
+        if (op.load === has) return;
+        _infWorld.stream(op.load ? [op] : [], op.load ? [] : [op]);
+        syncInfiniteTrees();
+        if (!_streamQueue.length || _streamQueue.length % 12 === 0) _grassDirty = true;
+    }
+
+    // ---- Trees on the grid levels ----
+    // At most one per 10x10 patch of columns, decided by the patch itself, so
+    // a tree is in the same place every time its tile comes back.
+    const TREE_PATCH = 10;
+    const _infTrees = new Map();      // "tx,tz" -> [{ col, tree, spheres }]
+    function patchHash(a, b, n) {
+        let h = Math.imul(a, 374761393) ^ Math.imul(b, 668265263) ^ Math.imul(n + 1, 2246822519);
+        h = Math.imul(h ^ (h >>> 13), 1274126177);
+        return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    }
+    function removeInfiniteTree(entry) {
+        entry.tree.traverse(c => {
+            const i = collidables.indexOf(c);
+            if (i >= 0) collidables.splice(i, 1);
+        });
+        entry.spheres.forEach(s => { const i = ditherProbeSpheres.indexOf(s); if (i >= 0) ditherProbeSpheres.splice(i, 1); });
+        levelGroup.remove(entry.tree);
+    }
+    function syncInfiniteTrees() {
+        if (!_infWorld) return;
+        _infTrees.forEach((list, key) => {
+            if (_infWorld.loaded.has(key)) return;
+            list.forEach(removeInfiniteTree);
+            _infTrees.delete(key);
+        });
+        if (!treeModel) return; // still loading; the tick calls again
+        const lift = VOXEL_LEVEL_BASE + 0.5 * INF_CUBE;
+        _infWorld.loaded.forEach((t, key) => {
+            if (_infTrees.has(key)) return;
+            const list = [];
+            _infTrees.set(key, list);
+            _infWorld.tileColumns(t.tx, t.tz, (x, z) => {
+                const px = Math.floor(x / TREE_PATCH), pz = Math.floor(z / TREE_PATCH);
+                if (x !== px * TREE_PATCH + 2 + Math.floor(patchHash(px, pz, 0) * (TREE_PATCH - 4))) return;
+                if (z !== pz * TREE_PATCH + 2 + Math.floor(patchHash(px, pz, 1) * (TREE_PATCH - 4))) return;
+                if (patchHash(px, pz, 2) > 0.7) return;
+                const y = _infWorld.topOf(x, z);
+                const top = (y + 0.5) * INF_CUBE + lift;
+                if (y < 0 || voxelMeshBuilder.surfaceKind(`${x},${y},${z}`) !== 'soil' || top < window._voxelWaterY + 0.1) return;
+                const wx = x * INF_CUBE, wz = z * INF_CUBE;
+                if (Math.hypot(wx - char.group.position.x, wz - char.group.position.z) < 4) return;
+                const before = ditherProbeSpheres.length;
+                const scale = THREE.MathUtils.lerp(window.forestMinScale, window.forestMaxScale, patchHash(px, pz, 3));
+                const tree = spawnStandaloneTree(wx, wz, patchHash(px, pz, 4) * Math.PI * 2, scale, top);
+                if (tree) list.push({ col: x + ',' + z, tree, spheres: ditherProbeSpheres.slice(before) });
+            });
+        });
+    }
+    // A dig or a placed block under or into a tree takes the tree with it.
+    function clearInfiniteTreeAt(x, z) {
+        _infTrees.forEach(list => {
+            for (let i = list.length - 1; i >= 0; i--) {
+                if (list[i].col === x + ',' + z) { removeInfiniteTree(list[i]); list.splice(i, 1); }
+            }
+        });
+    }
+
+    // ---- Pixel map (voxel_map.js) ----
+    const mapBtn = document.getElementById('map-btn');
+    const mapBox = document.getElementById('voxel-map');
+    const mapCanvas = document.getElementById('voxel-map-canvas');
+    let _mapOpen = false, _mapTimer = 0;
+    const _mapCentre = new THREE.Vector3(), _mapSize = new THREE.Vector3();
+    function drawMapNow() {
+        const mesh = voxelMeshBuilder.getMesh();
+        if (!mesh || !mesh.parent) return;
+        const cs = voxelMeshBuilder.cubeSize, off = mesh.parent.position;
+        // The canopy chunks you can stand on (not the base mass or the leaf
+        // fringe), measured off each tree so size and turn come out right.
+        const domes = [];
+        // From straight above the top chunk covers the other three, so only
+        // those three are drawn, nudged apart: a trefoil reads as "tree".
+        const addTree = tree => {
+            const chunks = [];
+            tree.traverse(c => {
+            if (!c.isMesh || !c.name.startsWith('TreeLeaveBunch') || isTreeVisualOnly(c)) return;
+            if (!c.geometry.boundingBox) c.geometry.computeBoundingBox();
+            const bb = c.geometry.boundingBox;
+            bb.getCenter(_mapCentre).applyMatrix4(c.matrixWorld);
+            bb.getSize(_mapSize);
+            chunks.push({
+                x: (_mapCentre.x - off.x) / cs, z: (_mapCentre.z - off.z) / cs, y: _mapCentre.y,
+                r: (_mapSize.x + _mapSize.z) * 0.25 * c.matrixWorld.getMaxScaleOnAxis() / cs,
+            });
+            });
+            chunks.sort((a, b) => a.y - b.y);
+            const three = chunks.slice(0, 3);
+            const mx = three.reduce((s, d) => s + d.x, 0) / three.length, mz = three.reduce((s, d) => s + d.z, 0) / three.length;
+            three.forEach(d => { d.x = mx + (d.x - mx) * 1.35; d.z = mz + (d.z - mz) * 1.35; domes.push(d); });
+        };
+        if (_infWorld) _infTrees.forEach(list => list.forEach(e => addTree(e.tree)));
+        else _voxelDecor.forEach(addTree);
+        domes.sort((a, b) => a.y - b.y);
+        // Stages point the compass at their gate; the authored level has its exit ring.
+        const goal = window.compassTarget
+            || (_waterExitPortal && _waterExitPortal.parent && _waterExitPortal.visible ? _waterExitPortal.position : null);
+        drawVoxelMap(mapCanvas, {
+            voxels: voxelMeshBuilder.voxels,
+            kindOf: voxelMeshBuilder.surfaceKind,
+            isBare: key => voxelMeshBuilder.grassGrowth.has(key),
+            waterLayer: window._voxelWaterY != null ? (window._voxelWaterY - off.y) / cs - 0.5 : 0,
+            domes,
+            target: goal ? { x: (goal.x - off.x) / cs, z: (goal.z - off.z) / cs } : null,
+            player: { x: (char.group.position.x - off.x) / cs, z: (char.group.position.z - off.z) / cs, heading: Math.atan2(_tempVec1.set(0, 0, 1).applyQuaternion(char.group.quaternion).x, _tempVec1.z) },
+        });
+        const fit = Math.min(window.innerWidth * 0.92 / mapCanvas.width, window.innerHeight * 0.86 / mapCanvas.height);
+        mapCanvas.style.width = mapCanvas.width * fit + 'px';
+        mapCanvas.style.height = mapCanvas.height * fit + 'px';
+    }
+    function setMapOpen(on) {
+        _mapOpen = on;
+        mapBox.style.display = on ? 'flex' : 'none';
+        if (on) { _mapTimer = 0; drawMapNow(); }
+    }
+    mapBtn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); setMapOpen(!_mapOpen); });
+    mapBox.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); setMapOpen(false); });
+    function tickVoxelMap(dt) {
+        const on = currentLevel === 'local_voxel' || isGridVoxelLevel();
+        mapBtn.style.display = on ? 'flex' : 'none';
+        if (!_mapOpen) return;
+        if (!on) { setMapOpen(false); return; }
+        _mapTimer += dt;
+        if (_mapTimer > 0.3) { _mapTimer = 0; drawMapNow(); }
+    }
 
     function applyVoxelFoam() {
         const vmat = voxelMeshBuilder.triplanarMaterial;
@@ -13803,6 +13984,9 @@ export function startGame(CharacterClass) {
     function releaseVoxelBuilder() {
         if (_infWorld) {
             _infWorld = null;
+            _infTrees.clear(); // levelGroup and collidables are wiped by buildLevel
+            _streamQueue = [];
+            _stageGate = null;
             voxelMeshBuilder.disposeMesh();
             voxelMeshBuilder.grassGrowth.clear();
             if (_infSavedRadii) _infSavedRadii.forEach((v, k) => voxelMeshBuilder.radiusFeatureRadii.set(k, v));
@@ -13846,7 +14030,7 @@ export function startGame(CharacterClass) {
         voxelMeshBuilder.setBevelDetail(1); // streaming can't afford subdivision
         voxelMeshBuilder.disposeMesh();
         _infWorld = createInfiniteWorld(voxelMeshBuilder, { radius: tiles });
-        const ox = level === 'local_voxel_stages' ? _stageIndex * STAGE_SPACING : 0;
+        const ox = 0;
 
         // Spawn on the first grassy column spiralling out from the origin.
         // A stage is crossed west to east, so it starts near the west edge.
@@ -13912,18 +14096,18 @@ export function startGame(CharacterClass) {
         followInfiniteWater();
         _infSeabed.updateMatrixWorld(true);
 
-        _stagePortal = null;
+        _stage = _stageNewest = _streamFrame = 0;
+        _streamQueue = [];
+        _grassTile = '';
         if (level === 'local_voxel_stages') {
-            // Near the far (+x) edge: walking to it is the level.
-            const px = ox + tiles * 4 - 4;
-            const y = (Math.max(_infWorld.topOf(px, 0), voxelMeshBuilder.WATER_LEVEL) + 0.5) * INF_CUBE + lift;
-            _stagePortal = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.25, 8, 32), new THREE.MeshBasicMaterial({ color: 0xffd24a }));
-            _stagePortal.position.set(px * INF_CUBE, y + 1.8, 0);
-            _stagePortal.rotation.y = Math.PI / 2;
-            _stagePortal.raycast = () => {};
-            levelGroup.add(_stagePortal);
-            window.compassTarget = _stagePortal.position;
+            _stageGate = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.25, 8, 32), new THREE.MeshBasicMaterial({ color: 0xffd24a }));
+            _stageGate.rotation.y = Math.PI / 2;
+            _stageGate.raycast = () => {};
+            levelGroup.add(_stageGate);
+            placeStageGate();
+            queueStage(1);
         }
+        syncInfiniteTrees();
         if (overlay) overlay.classList.add('hidden');
         window._voxelStats = {
             voxels: voxelMeshBuilder.voxels.size, tris: mesh.geometry.drawRange.count / 3,
@@ -13953,9 +14137,8 @@ export function startGame(CharacterClass) {
         if (!toggle || toggle.checked) {
             const cs = INF_CUBE, lift = VOXEL_LEVEL_BASE + 0.5 * cs;
             const inset = 0.5 - Math.min(0.45, (window.voxelBevelRadius || 0.75) / cs + 0.05);
-            const columns = _infWorld.loaded.size * _infWorld.TILE * _infWorld.TILE;
-            const tufts = Math.max(1, Math.min(INF_TUFTS, Math.floor(14000 / columns)));
-            _infWorld.loaded.forEach(t => _infWorld.tileColumns(t.tx, t.tz, (x, z) => {
+            const ptx = Math.floor(char.group.position.x / cs / 4), ptz = Math.floor(char.group.position.z / cs / 4);
+            _infWorld.loaded.forEach(t => (Math.abs(t.tx - ptx) <= 6 && Math.abs(t.tz - ptz) <= 6) && _infWorld.tileColumns(t.tx, t.tz, (x, z) => {
                 const y = _infWorld.topOf(x, z);
                 if (y < 0) return;
                 const key = `${x},${y},${z}`;
@@ -13964,7 +14147,7 @@ export function startGame(CharacterClass) {
                 if (kind === 'stone' || top < window._voxelWaterY + 0.1 || voxelMeshBuilder.grassGrowth.has(key)) return;
                 let seed = (Math.imul(x, 73856093) ^ Math.imul(z, 19349663)) >>> 0;
                 const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-                for (let k = 0; k < tufts; k++) {
+                for (let k = 0; k < INF_TUFTS; k++) {
                     const ox = (rand() * 2 - 1) * inset, oz = (rand() * 2 - 1) * inset;
                     const mi = Math.floor(rand() * _infGrass.length), rot = rand() * Math.PI * 2;
                     const size = window.grassSize * (0.65 + rand() * 0.7);
@@ -13987,17 +14170,14 @@ export function startGame(CharacterClass) {
         const cs = INF_CUBE;
         const moved = currentLevel === 'local_voxel_inf'
             && _infWorld.update(Math.round(char.group.position.x / cs), Math.round(char.group.position.z / cs));
-        if (_stagePortal) {
-            _stagePortal.rotation.z += dt * 1.5;
-            if (char.group.position.distanceTo(_stagePortal.position) < 3) {
-                _stagePortal = null;
-                _stageIndex++;
-                buildLevel();
-                return;
-            }
-        }
+        if (_stageGate) tickStages(dt);
+        if (treeModel && _infTrees.size < _infWorld.loaded.size) syncInfiniteTrees();
+        if (moved) syncInfiniteTrees();
+        // The grass covers only the tiles near the player, so follow them.
+        const tileNow = Math.floor(char.group.position.x / cs / 4) + ',' + Math.floor(char.group.position.z / cs / 4);
+        if (tileNow !== _grassTile) { _grassTile = tileNow; _grassDirty = true; }
         const sprouted = voxelMeshBuilder.tickGrassGrowth(dt, window.voxelGrassRegrowSeconds);
-        if (moved || sprouted) rebuildInfiniteGrass();
+        if (moved || sprouted || _grassDirty) { _grassDirty = false; rebuildInfiniteGrass(); }
         followInfiniteWater();
     }
 
@@ -21988,6 +22168,7 @@ export function startGame(CharacterClass) {
             clearDecorAroundVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
             if (_infWorld) {
                 _infWorld.recordEdit(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z, null);
+                clearInfiniteTreeAt(digTargetVoxel.x, digTargetVoxel.z);
                 rebuildInfiniteGrass();
             }
             // In mine mode the cube stays in place and the animate loop refreshes
@@ -22005,7 +22186,7 @@ export function startGame(CharacterClass) {
             const pv = placeTargetVoxel;
             voxelMeshBuilder.addVoxel(pv.x, pv.y, pv.z, 'soil', undefined);
             clearDecorAroundVoxel(pv.x, pv.y, pv.z);
-            if (_infWorld) { _infWorld.recordEdit(pv.x, pv.y, pv.z, 'soil'); rebuildInfiniteGrass(); }
+            if (_infWorld) { _infWorld.recordEdit(pv.x, pv.y, pv.z, 'soil'); clearInfiniteTreeAt(pv.x, pv.z); rebuildInfiniteGrass(); }
             // In mine mode buttons stay up; animate loop refreshes opacity next frame.
             if (!voxelEditMode) {
                 placeTargetVoxel = null;
@@ -26002,6 +26183,7 @@ export function startGame(CharacterClass) {
         if (isForestLevel()) updateForestLakeSurfaces();
         if (currentLevel === 'local_voxel') tickVoxelRegrowth(delta);
         else if (isGridVoxelLevel()) tickInfiniteVoxel(delta);
+        tickVoxelMap(delta);
         waterBodies.forEach(wb => {
             wb.uniforms.uTime.value = clock.elapsedTime;
             // These aren't part of the shared foam `uniforms` object (only

@@ -435,6 +435,10 @@
         /* Mine-mode toggle — always visible on the voxel level (shown/hidden
            by the animate loop), lights up green when active. */
         #mine-btn { position: absolute; bottom: 310px; right: 195px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 20px; touch-action: none; cursor: pointer; z-index: 10; background: rgba(80, 80, 180, 0.8); }
+        #map-btn { position: absolute; top: 28px; left: 10px; width: 48px; height: 30px; border-radius: 6px; border: 1.5px solid rgba(255,255,255,0.5); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 12px; touch-action: none; cursor: pointer; z-index: 31; background: rgba(30, 40, 60, 0.75); }
+        /* Pixel map overlay - tap anywhere on it to close. */
+        #voxel-map { position: absolute; inset: 0; display: none; justify-content: center; align-items: center; background: rgba(10, 14, 22, 0.8); z-index: 30; touch-action: none; }
+        #voxel-map canvas { image-rendering: pixelated; border: 2px solid #fff; }
         #mine-btn.active { background: rgba(60, 180, 60, 0.9); border-color: rgba(255, 255, 255, 0.8); box-shadow: 0 0 8px rgba(100, 255, 100, 0.6); }
         #dig-btn { position: absolute; bottom: 200px; right: 195px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 12px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); touch-action: none; cursor: pointer; z-index: 10; background: rgba(150, 110, 60, 0.8); }
         #place-btn { position: absolute; bottom: 255px; right: 195px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 11px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); touch-action: none; cursor: pointer; z-index: 10; background: rgba(80, 160, 80, 0.8); }
@@ -2022,6 +2026,8 @@
     </div>
     <div id="drop-btn">DROP</div>
     <div id="throw-btn">THROW</div>
+    <div id="map-btn">MAP</div>
+    <div id="voxel-map"><canvas id="voxel-map-canvas"></canvas></div>
     <div id="mine-btn">⛏</div>
     <div id="dig-btn">DIG</div>
     <div id="place-btn">PLACE</div>

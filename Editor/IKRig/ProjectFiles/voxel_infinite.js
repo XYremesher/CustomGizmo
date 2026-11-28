@@ -142,6 +142,8 @@ export function createInfiniteWorld(builder, opts = {}) {
             }
             builder.build(data);
         },
+        // Load and/or drop specific tiles, for callers that stream themselves.
+        stream: apply,
         // Remember a dig (kind null) or a placed block.
         recordEdit(x, y, z, kind) {
             const k = `${x},${z}`;
