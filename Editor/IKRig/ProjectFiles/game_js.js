@@ -1204,7 +1204,8 @@ export function startGame(CharacterClass) {
     // What is genuinely given up: beyond shadowRange from the player there
     // is no shadow at all, where the old far light reached 200 units. That
     // edge is a cliff rather than a seam.
-    scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(ambientLight);
     const dirLight = new THREE.DirectionalLight(0xffffff, 1.55);
     dirLight.position.set(0.1, 40, 0.1);
     dirLight.castShadow = true;
@@ -1247,6 +1248,45 @@ export function startGame(CharacterClass) {
     fillLight.position.set(-25, 15, -20);
     fillLight.castShadow = false;
     scene.add(fillLight); scene.add(fillLight.target);
+
+    // ---- Sunny look (voxel levels) ----
+    // The default is a white light from straight overhead, which leaves block
+    // sides and shadows nearly unreadable. This swaps in a warm, tilted sun,
+    // bluish shade and a bluer sky, and puts everything back on the way out.
+    // window.setVoxelSunny(false) turns it off for comparison.
+    window.voxelSunny = true;
+    const SUN_DIR = new THREE.Vector3(0.5, 0.72, 0.48).normalize();
+    // The shadow camera's own axes for a light along SUN_DIR.
+    const SUN_RIGHT = new THREE.Vector3(0, 1, 0).cross(SUN_DIR).normalize();
+    const SUN_UP = SUN_DIR.clone().cross(SUN_RIGHT);
+    let _sunnySaved = null;
+    function setSunnyLook(on) {
+        if (on === !!_sunnySaved) return;
+        const colours = [ambientLight.color, dirLight.color, fillLight.color,
+            skyMat.uniforms.topColor.value, skyMat.uniforms.bottomColor.value, scene.fog.color];
+        const lights = [ambientLight, dirLight, fillLight];
+        if (on) {
+            _sunnySaved = { colours: colours.map(c => c.clone()), power: lights.map(l => l.intensity), fog: scene.fog.density };
+            [0xd2e2ff, 0xfff1d4, 0xffe2b4, 0x2386e6, 0xd6efff, 0xd6efff].forEach((hex, i) => colours[i].setHex(hex));
+            [0.8, 2.45, 0.35].forEach((v, i) => { lights[i].intensity = v; });
+            scene.fog.density = 0.0028;
+        } else {
+            _sunnySaved.colours.forEach((c, i) => colours[i].copy(c));
+            _sunnySaved.power.forEach((v, i) => { lights[i].intensity = v; });
+            scene.fog.density = _sunnySaved.fog;
+            _sunnySaved = null;
+        }
+    }
+    // Follow the player with the tilted sun, snapping across the shadow map's
+    // own axes so shadow edges don't crawl (same reason as the overhead path).
+    const _sunAt = new THREE.Vector3();
+    function placeSun(track, texel) {
+        const a = Math.round(track.dot(SUN_RIGHT) / texel) * texel;
+        const b = Math.round(track.dot(SUN_UP) / texel) * texel;
+        _sunAt.copy(SUN_DIR).multiplyScalar(track.dot(SUN_DIR)).addScaledVector(SUN_RIGHT, a).addScaledVector(SUN_UP, b);
+        dirLight.target.position.copy(_sunAt);
+        dirLight.position.copy(_sunAt).addScaledVector(SUN_DIR, 80);
+    }
 
     const collidables = [];
     // Whether this level has an authored key route at all - the surfaces
@@ -20683,8 +20723,14 @@ export function startGame(CharacterClass) {
         star.visible = true;
     }
 
+    window.setVoxelSunny = on => {
+        window.voxelSunny = on;
+        setSunnyLook(on && (currentLevel === 'local_voxel' || isGridVoxelLevel()));
+    };
     async function buildLevel() {
         releaseVoxelBuilder();
+        // Before the level builders, so ones that recolour the sky still win.
+        window.setVoxelSunny(window.voxelSunny);
         while(levelGroup.children.length > 0) levelGroup.remove(levelGroup.children[0]);
         // Both lists hold per-level objects that levelGroup's wipe above just
         // detached. Deliberately NOT ditherAlwaysOnMats: the tree materials in
@@ -27332,8 +27378,11 @@ export function startGame(CharacterClass) {
         const dirTexel = (window.shadowRange * 2) / dirLight.shadow.mapSize.width;
         const dirSnapX = Math.round(lightTrack.x / dirTexel) * dirTexel;
         const dirSnapZ = Math.round(lightTrack.z / dirTexel) * dirTexel;
-        dirLight.position.set(dirSnapX, lightTrack.y + 40, dirSnapZ);
-        dirLight.target.position.set(dirSnapX, lightTrack.y, dirSnapZ);
+        if (_sunnySaved) placeSun(lightTrack, dirTexel);
+        else {
+            dirLight.position.set(dirSnapX, lightTrack.y + 40, dirSnapZ);
+            dirLight.target.position.set(dirSnapX, lightTrack.y, dirSnapZ);
+        }
 
         // window.dialogueInputLocked (see the village NPC dialogue) forces
         // both raw axes to 0 regardless of source - one gate here covers
