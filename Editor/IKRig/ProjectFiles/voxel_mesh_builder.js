@@ -131,6 +131,35 @@ function inheritMissingRadii(regionKeys, nearKeys) {
 }
 export const radiusFeatureRadii = new Map();
 
+// Radius by PLACE instead of per feature: smooth noise over world position,
+// between min and max, so some areas come out sharp and others round. Being a
+// pure function it needs no storage and gives a dig, a streamed tile and a
+// full build the same answer. While it is set, radiusFeatureRadii is unused.
+let radiusRange = null;      // { min, max } in world units
+let radiusSeed = 1;
+export function setRadiusRange(min, max, seed) {
+    radiusRange = min === undefined ? null : { min: Math.min(min, max), max: Math.max(min, max) };
+    if (seed !== undefined) radiusSeed = seed | 0;
+}
+function lattice(x, y, z) {
+    let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 1440662683) ^ Math.imul(radiusSeed, 2246822519);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+const RADIUS_PATCH = 5;      // cubes across one sharp or round area
+function fieldRadius(p) {
+    const s = cubeSize * RADIUS_PATCH;
+    const f = [p.x / s, p.y / s, p.z / s], i = f.map(Math.floor);
+    const [u, v, w] = f.map((q, k) => { const t = q - i[k]; return t * t * (3 - 2 * t); });
+    const mix = (a, b, t) => a + (b - a) * t;
+    const at = (dx, dy, dz) => lattice(i[0] + dx, i[1] + dy, i[2] + dz);
+    const n = mix(mix(mix(at(0, 0, 0), at(1, 0, 0), u), mix(at(0, 1, 0), at(1, 1, 0), u), v),
+                  mix(mix(at(0, 0, 1), at(1, 0, 1), u), mix(at(0, 1, 1), at(1, 1, 1), u), v), w);
+    // Averaged noise bunches around the middle; stretch it so both ends occur.
+    const t = Math.min(1, Math.max(0, (n - 0.5) * 2.2 + 0.5));
+    return radiusRange.min + (radiusRange.max - radiusRange.min) * t;
+}
+
 const _vk32 = new Float32Array(3);
 function vertKey(x, y, z) {
     _vk32[0] = x; _vk32[1] = y; _vk32[2] = z;
@@ -157,14 +186,15 @@ export function resetRadii() {
 // owned by these voxels are evaluated - wide enough to include every feature
 // that can share a vertex with the region, so the averages match a full build.
 function applyRadiusFeatureTransform(regionKeys, nearKeys) {
-    if (radiusFeatureRadii.size === 0) return;
+    if (!radiusRange && radiusFeatureRadii.size === 0) return;
     const transformedPoints = new Map();
     let featuresApplied = 0;
     radiusFeatureCatalog.forEach(feature => {
-        if (!radiusFeatureRadii.has(feature.key)) return;
+        const radius = radiusRange ? fieldRadius(feature.center) : radiusFeatureRadii.get(feature.key);
+        if (radius === undefined) return;
         if (nearKeys && !nearKeys.has(feature.owner)) return;
         featuresApplied++;
-        const scale = radiusFeatureRadii.get(feature.key) / bevelRadius;
+        const scale = radius / bevelRadius;
         feature.vertexKeys.forEach(key => {
             const coords = key.split(',').map(Number);
             const point = new THREE.Vector3(coords[0], coords[1], coords[2]);
@@ -1409,9 +1439,9 @@ function remeshAround(x, y, z, editVoxel) {
     _walkOwnerFilter = regionKeys;
     try { walkVoxelList(bevelDetail > 1 ? neighborhood(x, y, z, 3) : region); }
     finally { _walkOwnerFilter = null; }
-    if (radiusFeatureRadii.size) {
+    if (radiusRange || radiusFeatureRadii.size) {
         const nearKeys = new Set(neighborhood(x, y, z, 4).map(c => `${c.x},${c.y},${c.z}`));
-        inheritMissingRadii(regionKeys, nearKeys);
+        if (!radiusRange) inheritMissingRadii(regionKeys, nearKeys);
         applyRadiusFeatureTransform(regionKeys, nearKeys);
     }
     resolveDirtyGroups();
@@ -1611,14 +1641,20 @@ export function build(voxelData) {
 // Many voxels at once (terrain streaming): same strip-and-re-emit as
 // remeshAround, over the union of every changed cell's neighbourhood.
 export function updateVoxels(removes, adds) {
-    const changed = removes.concat(adds);
+    // The changes arrive as one compact patch (a tile, or a strip of tiles), so
+    // their bounding box stands in for the union of every neighbourhood -
+    // building that union cost a quarter of a streamed tile. Call separately
+    // for patches that are far apart, or the box swallows what lies between.
+    const lo = { x: Infinity, y: Infinity, z: Infinity }, hi = { x: -Infinity, y: -Infinity, z: -Infinity };
+    for (const list of [removes, adds]) {
+        for (const c of list) {
+            for (const a of ['x', 'y', 'z']) { if (c[a] < lo[a]) lo[a] = c[a]; if (c[a] > hi[a]) hi[a] = c[a]; }
+        }
+    }
     const cellsWithin = (r) => {
         const out = new Map();
-        for (const c of changed) {
-            for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) {
-                const k = `${c.x + dx},${c.y + dy},${c.z + dz}`;
-                if (!out.has(k)) out.set(k, { x: c.x + dx, y: c.y + dy, z: c.z + dz });
-            }
+        for (let x = lo.x - r; x <= hi.x + r; x++) for (let y = lo.y - r; y <= hi.y + r; y++) for (let z = lo.z - r; z <= hi.z + r; z++) {
+            out.set(`${x},${y},${z}`, { x, y, z });
         }
         return out;
     };
@@ -1638,6 +1674,7 @@ export function updateVoxels(removes, adds) {
     _walkOwnerFilter = regionKeys;
     try { walkVoxelList(Array.from((bevelDetail > 1 ? cellsWithin(3) : region).values())); }
     finally { _walkOwnerFilter = null; }
+    if (radiusRange) applyRadiusFeatureTransform(regionKeys, new Set(cellsWithin(4).keys()));
     resolveDirtyGroups();
     // Frees the old GPU buffers; syncGeometry makes new attributes every
     // time, and streaming does this over and over.
@@ -1695,6 +1732,7 @@ export function isDestructible(x, y, z) {
 // owns 3 never-reused vertex slots - see the module header), faceIndex*3
 // is exactly the global vertex index of that triangle's first corner,
 // i.e. faceIndex IS the triangle slot.
+export function grassTexture() { return texturePalette[GRASS_SLOT]; }
 export function surfaceKind(key) {
     const slot = voxelTexSlot.get(key);
     return slot === SAND_SLOT ? 'sand' : slot === STONE_SLOT ? 'stone' : 'soil';

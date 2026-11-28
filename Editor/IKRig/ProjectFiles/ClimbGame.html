@@ -435,7 +435,9 @@
         /* Mine-mode toggle — always visible on the voxel level (shown/hidden
            by the animate loop), lights up green when active. */
         #mine-btn { position: absolute; bottom: 310px; right: 195px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 20px; touch-action: none; cursor: pointer; z-index: 10; background: rgba(80, 80, 180, 0.8); }
-        #map-btn { position: absolute; top: 28px; left: 10px; width: 48px; height: 30px; border-radius: 6px; border: 1.5px solid rgba(255,255,255,0.5); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 12px; touch-action: none; cursor: pointer; z-index: 31; background: rgba(30, 40, 60, 0.75); }
+        #map-btn { position: absolute; top: 28px; left: 10px; width: 48px; height: 30px; border-radius: 6px; border: 1.5px solid rgba(255,255,255,0.5); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 12px; touch-action: none; cursor: pointer; z-index: 31; background: rgba(30, 40, 60, 0.75); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+        /* Small map under the button; lets touches through to the camera. */
+        #voxel-minimap { position: absolute; top: 66px; left: 10px; width: min(150px, 36vh); height: min(150px, 36vh); display: none; pointer-events: none; z-index: 29; image-rendering: pixelated; border: 2px solid rgba(255,255,255,0.85); border-radius: 4px; }
         /* Pixel map overlay - tap anywhere on it to close. */
         #voxel-map { position: absolute; inset: 0; display: none; justify-content: center; align-items: center; background: rgba(10, 14, 22, 0.8); z-index: 30; touch-action: none; }
         #voxel-map canvas { image-rendering: pixelated; border: 2px solid #fff; }
@@ -1971,10 +1973,17 @@
                         <div style="font-size:9px;opacity:0.45;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Geometry Settings</div>
                         <div style="margin-bottom:6px;">
                             <div style="display:flex;justify-content:space-between;font-size:10px;margin-bottom:2px;">
-                                <span style="opacity:0.7;">Bevel Radius</span>
-                                <span id="voxel-bevel-val" style="color:#38bdf8;font-family:monospace;font-size:11px;">0.75</span>
+                                <span style="opacity:0.7;">Radius Min</span>
+                                <span id="voxel-rmin-val" style="color:#38bdf8;font-family:monospace;font-size:11px;">0.15</span>
                             </div>
-                            <input type="range" id="voxel-bevel-slider" min="0.1" max="1.3" step="0.01" value="0.75" style="width:100%;">
+                            <input type="range" id="voxel-rmin-slider" min="0.05" max="1.3" step="0.01" value="0.15" style="width:100%;">
+                        </div>
+                        <div style="margin-bottom:6px;">
+                            <div style="display:flex;justify-content:space-between;font-size:10px;margin-bottom:2px;">
+                                <span style="opacity:0.7;">Radius Max</span>
+                                <span id="voxel-rmax-val" style="color:#38bdf8;font-family:monospace;font-size:11px;">1.10</span>
+                            </div>
+                            <input type="range" id="voxel-rmax-slider" min="0.05" max="1.3" step="0.01" value="1.10" style="width:100%;">
                         </div>
                         <div>
                             <div style="display:flex;justify-content:space-between;font-size:10px;margin-bottom:2px;">
@@ -2027,6 +2036,7 @@
     <div id="drop-btn">DROP</div>
     <div id="throw-btn">THROW</div>
     <div id="map-btn">MAP</div>
+    <canvas id="voxel-minimap"></canvas>
     <div id="voxel-map"><canvas id="voxel-map-canvas"></canvas></div>
     <div id="mine-btn">⛏</div>
     <div id="dig-btn">DIG</div>
@@ -6583,8 +6593,9 @@ import { startGame } from './game_js.js';
         // Voxel terrain panel — Geometry Settings + Edge/Corner Radius.
         // All changes auto-rebuild mesh on slider release (no manual button).
         {
-            const bevelSlider  = document.getElementById('voxel-bevel-slider');
-            const bevelVal     = document.getElementById('voxel-bevel-val');
+            const ranges = [['voxel-rmin', 'voxelRadiusMin', 0.15], ['voxel-rmax', 'voxelRadiusMax', 1.1]]
+                .map(([id, key, fallback]) => ({ key, fallback,
+                    slider: document.getElementById(id + '-slider'), val: document.getElementById(id + '-val') }));
             const detailSlider = document.getElementById('voxel-detail-slider');
             const detailVal    = document.getElementById('voxel-detail-val');
             const randomBtn    = document.getElementById('voxel-random-radii-btn');
@@ -6593,24 +6604,27 @@ import { startGame } from './game_js.js';
             const DETAIL_LABELS = { 1: '1 (Low)', 2: '2 (Medium)', 3: '3 (High)' };
 
             function syncVoxelPanel() {
-                const r = window.voxelBevelRadius || 0.75;
-                if (bevelSlider) bevelSlider.value = r;
-                if (bevelVal)    bevelVal.textContent = r.toFixed(2);
-                const d = window.voxelBevelDetail || 1;
+                ranges.forEach(r => {
+                    const v = window[r.key] ?? r.fallback;
+                    if (r.slider) r.slider.value = v;
+                    if (r.val) r.val.textContent = v.toFixed(2);
+                });
+                const d = window.voxelBevelDetail || 2;
                 if (detailSlider) detailSlider.value = d;
                 if (detailVal)    detailVal.textContent = DETAIL_LABELS[d] || d;
             }
             requestAnimationFrame(syncVoxelPanel);
 
-            if (bevelSlider) {
-                bevelSlider.addEventListener('input', () => {
-                    window.voxelBevelRadius = parseFloat(bevelSlider.value);
-                    if (bevelVal) bevelVal.textContent = window.voxelBevelRadius.toFixed(2);
+            ranges.forEach(r => {
+                if (!r.slider) return;
+                r.slider.addEventListener('input', () => {
+                    window[r.key] = parseFloat(r.slider.value);
+                    if (r.val) r.val.textContent = window[r.key].toFixed(2);
                 });
-                bevelSlider.addEventListener('change', () => {
+                r.slider.addEventListener('change', () => {
                     if (window.rebuildVoxelMeshOnly) window.rebuildVoxelMeshOnly();
                 });
-            }
+            });
             if (detailSlider) {
                 detailSlider.addEventListener('input', () => {
                     window.voxelBevelDetail = parseInt(detailSlider.value);
@@ -6626,6 +6640,7 @@ import { startGame } from './game_js.js';
             });
             if (resetBtn) resetBtn.addEventListener('click', () => {
                 if (window.voxelResetRadii) window.voxelResetRadii();
+                syncVoxelPanel();
                 if (window.rebuildVoxelMeshOnly) window.rebuildVoxelMeshOnly();
             });
         }

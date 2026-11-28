@@ -1250,15 +1250,11 @@ export function startGame(CharacterClass) {
     scene.add(fillLight); scene.add(fillLight.target);
 
     // ---- Sunny look (voxel levels) ----
-    // The default is a white light from straight overhead, which leaves block
-    // sides and shadows nearly unreadable. This swaps in a warm, tilted sun,
-    // bluish shade and a bluer sky, and puts everything back on the way out.
+    // Warm sun, bluish shade and a bluer sky, put back on the way out. The sun
+    // stays STRAIGHT OVERHEAD: the shadow right under the character is how you
+    // read a jump.
     // window.setVoxelSunny(false) turns it off for comparison.
     window.voxelSunny = true;
-    const SUN_DIR = new THREE.Vector3(0.5, 0.72, 0.48).normalize();
-    // The shadow camera's own axes for a light along SUN_DIR.
-    const SUN_RIGHT = new THREE.Vector3(0, 1, 0).cross(SUN_DIR).normalize();
-    const SUN_UP = SUN_DIR.clone().cross(SUN_RIGHT);
     let _sunnySaved = null;
     function setSunnyLook(on) {
         if (on === !!_sunnySaved) return;
@@ -1268,7 +1264,7 @@ export function startGame(CharacterClass) {
         if (on) {
             _sunnySaved = { colours: colours.map(c => c.clone()), power: lights.map(l => l.intensity), fog: scene.fog.density };
             [0xd2e2ff, 0xfff1d4, 0xffe2b4, 0x2386e6, 0xd6efff, 0xd6efff].forEach((hex, i) => colours[i].setHex(hex));
-            [0.8, 2.45, 0.35].forEach((v, i) => { lights[i].intensity = v; });
+            [0.8, 1.75, 0.35].forEach((v, i) => { lights[i].intensity = v; });
             scene.fog.density = 0.0028;
         } else {
             _sunnySaved.colours.forEach((c, i) => colours[i].copy(c));
@@ -1276,16 +1272,6 @@ export function startGame(CharacterClass) {
             scene.fog.density = _sunnySaved.fog;
             _sunnySaved = null;
         }
-    }
-    // Follow the player with the tilted sun, snapping across the shadow map's
-    // own axes so shadow edges don't crawl (same reason as the overhead path).
-    const _sunAt = new THREE.Vector3();
-    function placeSun(track, texel) {
-        const a = Math.round(track.dot(SUN_RIGHT) / texel) * texel;
-        const b = Math.round(track.dot(SUN_UP) / texel) * texel;
-        _sunAt.copy(SUN_DIR).multiplyScalar(track.dot(SUN_DIR)).addScaledVector(SUN_RIGHT, a).addScaledVector(SUN_UP, b);
-        dirLight.target.position.copy(_sunAt);
-        dirLight.position.copy(_sunAt).addScaledVector(SUN_DIR, 80);
     }
 
     const collidables = [];
@@ -9754,6 +9740,10 @@ export function startGame(CharacterClass) {
         // toward green and one standing over the forest's worn tan path
         // blends toward that instead, matching whatever is actually under it.
         uTreeGroundTex: { value: groundTex },
+        // How far the trunk node sits above its tree's base, in node units.
+        // 0 keeps the old reference (the node's own origin).
+        uTreeNodeLift: { value: 0 },
+        uTreeGroundLight: { value: 1 },
         uForestMask: _groundTintUniforms.uForestMask,
         uForestArea: _groundTintUniforms.uForestArea,
         uForestTintOn: _groundTintUniforms.uForestTintOn,
@@ -9873,6 +9863,8 @@ export function startGame(CharacterClass) {
                         shader.uniforms.uTreeGroundDarkAmt = _treeGroundUniforms.uTreeGroundDarkAmt;
                         shader.uniforms.uTreeGroundDarkPower = _treeGroundUniforms.uTreeGroundDarkPower;
                         shader.uniforms.uTreeGroundTex = _treeGroundUniforms.uTreeGroundTex;
+                        shader.uniforms.uTreeNodeLift = _treeGroundUniforms.uTreeNodeLift;
+                        shader.uniforms.uTreeGroundLight = _treeGroundUniforms.uTreeGroundLight;
                         shader.uniforms.uForestMask = _treeGroundUniforms.uForestMask;
                         shader.uniforms.uForestArea = _treeGroundUniforms.uForestArea;
                         shader.uniforms.uForestTintOn = _treeGroundUniforms.uForestTintOn;
@@ -9883,6 +9875,7 @@ export function startGame(CharacterClass) {
                                 #ifdef USE_INSTANCING
                                 attribute float aTreeGroundY;
                                 #endif
+                                uniform float uTreeNodeLift;
                                 varying float vTreeBaseY;
                                 varying vec3 vTreeWorld;`)
                             // World position has to account for instancing
@@ -9920,7 +9913,7 @@ export function startGame(CharacterClass) {
                                 #ifdef USE_INSTANCING
                                     vTreeBaseY = vTreeWorld.y - aTreeGroundY;
                                 #else
-                                    vTreeBaseY = vTreeWorld.y - modelMatrix[3].y;
+                                    vTreeBaseY = vTreeWorld.y - (modelMatrix[3].y - uTreeNodeLift * length(modelMatrix[1].xyz));
                                 #endif`);
                         shader.fragmentShader = shader.fragmentShader
                             .replace('#include <common>', `#include <common>
@@ -9932,6 +9925,7 @@ export function startGame(CharacterClass) {
                                 uniform float uTreeGroundDarkAmt;
                                 uniform float uTreeGroundDarkPower;
                                 uniform sampler2D uTreeGroundTex;
+                                uniform float uTreeGroundLight;
                                 uniform sampler2D uForestMask;
                                 uniform float uForestTintOn;
                                 uniform vec2 uForestArea;
@@ -9988,7 +9982,7 @@ export function startGame(CharacterClass) {
                                 // reads whatever is actually under this
                                 // specific tree (green grass, or the tan path)
                                 // instead of one fixed color everywhere.
-                                vec3 _localGround = texture2D(uTreeGroundTex, vTreeWorld.xz * 0.15).rgb;
+                                vec3 _localGround = texture2D(uTreeGroundTex, vTreeWorld.xz * 0.15).rgb * uTreeGroundLight;
                                 // Hoisted out of the if-block below (was
                                 // block-scoped there) - also needed for the
                                 // per-ground-type height just past it. 0 =
@@ -13278,8 +13272,20 @@ export function startGame(CharacterClass) {
     // Voxel terrain parameters — read by buildVoxelLevel each call.
     if (!window.voxelSubdiv) window.voxelSubdiv = 1;
     // Random bevel radius once per session (0.3–1.2 world units).
-    if (!window.voxelBevelRadius) window.voxelBevelRadius = +(0.3 + Math.random() * 0.9).toFixed(2);
-    if (!window.voxelBevelDetail) window.voxelBevelDetail = 1;
+    // Radius is a range spread over the terrain (see setRadiusRange), with a
+    // new layout each session. voxelBevelRadius is its midpoint, which is
+    // what the grass margins work from.
+    if (window.voxelRadiusMin === undefined) window.voxelRadiusMin = 0.15;
+    if (window.voxelRadiusMax === undefined) window.voxelRadiusMax = 1.1;
+    if (!window.voxelRadiusSeed) window.voxelRadiusSeed = 1 + Math.floor(Math.random() * 100000);
+    window.voxelBevelRadius = (window.voxelRadiusMin + window.voxelRadiusMax) / 2;
+    if (!window.voxelBevelDetail) window.voxelBevelDetail = 2;
+    function applyVoxelShape() {
+        window.voxelBevelRadius = (window.voxelRadiusMin + window.voxelRadiusMax) / 2;
+        voxelMeshBuilder.setBevelRadius(window.voxelBevelRadius);
+        voxelMeshBuilder.setRadiusRange(window.voxelRadiusMin, window.voxelRadiusMax, window.voxelRadiusSeed);
+        voxelMeshBuilder.setBevelDetail(window.voxelBevelDetail);
+    }
     
     // Initialize voxel worker for async terrain generation
     // This keeps the main thread responsive during the heavy computations
@@ -13454,8 +13460,7 @@ export function startGame(CharacterClass) {
             if (overlay) { overlay.classList.remove('hidden'); }
             await new Promise(r => requestAnimationFrame(r));
             voxelMeshBuilder.setCubeSize(3.0 / (window.voxelSubdiv || 1));
-            voxelMeshBuilder.setBevelRadius(window.voxelBevelRadius || 0.75);
-            voxelMeshBuilder.setBevelDetail(window.voxelBevelDetail || 1);
+            applyVoxelShape();
             console.time('archipelago: build mesh');
             voxelMeshBuilder.build(_voxelArchipelagoData);
             console.timeEnd('archipelago: build mesh');
@@ -13754,7 +13759,7 @@ export function startGame(CharacterClass) {
     // buildVoxelLevel's own scene-setup code path so the mesh, collidables,
     // decor and dig indicator all wire up correctly.
     window.rebuildVoxelMeshOnly = async function() {
-        if (_infWorld) return; // these controls belong to the authored level
+        if (_infWorld) { refreshGridMesh(); return; }
         if (!_voxelArchipelagoData) { await window.rebuildVoxelTerrain(); return; }
         if (_voxelRebuilding) return;
         _voxelRebuilding = true;
@@ -13784,10 +13789,10 @@ export function startGame(CharacterClass) {
     };
 
     window.voxelRandomizeRadii = function() {
-        if (!_infWorld) voxelMeshBuilder.randomizeRadii();
+        window.voxelRadiusSeed = 1 + Math.floor(Math.random() * 100000);
     };
     window.voxelResetRadii = function() {
-        if (!_infWorld) voxelMeshBuilder.resetRadii();
+        window.voxelRadiusMin = window.voxelRadiusMax = 0.75;
     };
 
     // Full terrain regeneration (seed + subdiv change).
@@ -13824,19 +13829,26 @@ export function startGame(CharacterClass) {
         local_voxel_big_s: 8, local_voxel_big_m: 12, local_voxel_big_l: 16,
     };
     function isGridVoxelLevel() { return currentLevel in GRID_VOXEL_TILES; }
-    // Stages are strips of the same terrain laid west to east. The one after
-    // yours is streamed in a tile every few frames; two back is dropped.
-    const STAGE_STREAM_EVERY = 3;     // frames per tile
-    let _stage = 0, _stageNewest = 0, _stageGate = null, _streamQueue = [], _streamFrame = 0, _grassDirty = false, _grassTile = '';
-    function queueStage(n) {
+    // Stages are strips of the same terrain laid west to east. A whole stage
+    // is added at once, one ahead of yours, and two back is dropped. Feeding
+    // it in a tile at a time froze every third frame for seconds, which read
+    // as the character shaking; one short pause at the gate does not.
+    let _stage = 0, _stageGate = null, _stageBusy = false, _grassDirty = false, _grassTile = '';
+    function addStage(n) {
         const r = _infWorld.radius, mid = n * (2 * r + 1);
+        const tiles = [];
         for (let tx = mid - r; tx <= mid + r; tx++) {
-            const column = [];
-            for (let tz = -r; tz <= r; tz++) column.push({ tx, tz, load: true });
-            column.sort((a, b) => Math.abs(a.tz) - Math.abs(b.tz));
-            _streamQueue.push(...column);
+            for (let tz = -r; tz <= r; tz++) {
+                if (!_infWorld.loaded.has(tx + ',' + tz)) tiles.push({ tx, tz });
+            }
         }
-        _stageNewest = n;
+        if (tiles.length) _infWorld.stream(tiles, []);
+    }
+    function dropStagesBefore(n) {
+        const r = _infWorld.radius, first = n * (2 * r + 1) - r;
+        const tiles = [..._infWorld.loaded.values()].filter(t => t.tx < first);
+        // A call of its own: it is far from what addStage touches.
+        if (tiles.length) _infWorld.stream([], tiles);
     }
     // The gate marks where your current stage ends; the compass points at it.
     function placeStageGate() {
@@ -13849,29 +13861,29 @@ export function startGame(CharacterClass) {
     function tickStages(dt) {
         const w = 2 * _infWorld.radius + 1;
         const here = Math.max(0, Math.floor((Math.round(char.group.position.x / INF_CUBE) / 4 + _infWorld.radius) / w));
-        if (here > _stage) {
-            _stage = here;
-            placeStageGate();
-            // Whatever is two stages back goes, one tile at a time too.
-            _infWorld.loaded.forEach(t => {
-                if (t.tx < (_stage - 1) * w - _infWorld.radius) _streamQueue.push({ tx: t.tx, tz: t.tz, load: false });
-            });
-            const msg = document.getElementById('msg-overlay');
-            if (msg) {
-                msg.textContent = 'STAGE ' + (_stage + 1);
-                msg.style.display = 'block';
-                setTimeout(() => { msg.style.display = 'none'; }, 1500);
-            }
-        }
-        if (_stageNewest <= _stage) queueStage(_stageNewest + 1);
         _stageGate.rotation.z += dt * 1.5;
-        if (!_streamQueue.length || ++_streamFrame % STAGE_STREAM_EVERY) return;
-        const op = _streamQueue.shift();
-        const has = _infWorld.loaded.has(op.tx + ',' + op.tz);
-        if (op.load === has) return;
-        _infWorld.stream(op.load ? [op] : [], op.load ? [] : [op]);
-        syncInfiniteTrees();
-        if (!_streamQueue.length || _streamQueue.length % 12 === 0) _grassDirty = true;
+        if (here <= _stage || _stageBusy) return;
+        _stage = here;
+        _stageBusy = true;
+        placeStageGate();
+        const msg = document.getElementById('msg-overlay');
+        if (msg) {
+            msg.textContent = 'STAGE ' + (_stage + 1);
+            msg.style.display = 'block';
+        }
+        const world = _infWorld;
+        // Two frames, so the message is on screen before the work blocks.
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (_infWorld === world) {
+                dropStagesBefore(_stage - 1);
+                addStage(_stage + 1);
+                syncInfiniteTrees();
+                voxelMeshBuilder.getMesh().geometry.computeBoundsTree();
+                _grassDirty = true;
+                _stageBusy = false;
+            }
+            if (msg) setTimeout(() => { msg.style.display = 'none'; }, 1200);
+        }));
     }
 
     // ---- Trees on the grid levels ----
@@ -13935,9 +13947,11 @@ export function startGame(CharacterClass) {
     const mapBtn = document.getElementById('map-btn');
     const mapBox = document.getElementById('voxel-map');
     const mapCanvas = document.getElementById('voxel-map-canvas');
-    let _mapOpen = false, _mapTimer = 0;
+    const miniCanvas = document.getElementById('voxel-minimap');
+    let _mapOpen = false, _mapTimer = 0, _miniOn = false, _mapRead = 0;
+    const MINI_SPAN = 40;             // columns across the small map
     const _mapCentre = new THREE.Vector3(), _mapSize = new THREE.Vector3();
-    function drawMapNow() {
+    function drawMapNow(canvas, span) {
         const mesh = voxelMeshBuilder.getMesh();
         if (!mesh || !mesh.parent) return;
         const cs = voxelMeshBuilder.cubeSize, off = mesh.parent.position;
@@ -13970,7 +13984,12 @@ export function startGame(CharacterClass) {
         // Stages point the compass at their gate; the authored level has its exit ring.
         const goal = window.compassTarget
             || (_waterExitPortal && _waterExitPortal.parent && _waterExitPortal.visible ? _waterExitPortal.position : null);
-        drawVoxelMap(mapCanvas, {
+        drawVoxelMap(canvas, {
+            span,
+            eastUp: currentLevel === 'local_voxel_stages',
+            // Re-read the columns when the count changes, and now and then
+            // anyway (a dig plus a placed block leaves the count the same).
+            version: currentLevel + voxelMeshBuilder.voxels.size + ':' + _mapRead,
             voxels: voxelMeshBuilder.voxels,
             kindOf: voxelMeshBuilder.surfaceKind,
             isBare: key => voxelMeshBuilder.grassGrowth.has(key),
@@ -13979,6 +13998,7 @@ export function startGame(CharacterClass) {
             target: goal ? { x: (goal.x - off.x) / cs, z: (goal.z - off.z) / cs } : null,
             player: { x: (char.group.position.x - off.x) / cs, z: (char.group.position.z - off.z) / cs, heading: Math.atan2(_tempVec1.set(0, 0, 1).applyQuaternion(char.group.quaternion).x, _tempVec1.z) },
         });
+        if (canvas !== mapCanvas) return; // the small one is sized by CSS
         const fit = Math.min(window.innerWidth * 0.92 / mapCanvas.width, window.innerHeight * 0.86 / mapCanvas.height);
         mapCanvas.style.width = mapCanvas.width * fit + 'px';
         mapCanvas.style.height = mapCanvas.height * fit + 'px';
@@ -13986,19 +14006,80 @@ export function startGame(CharacterClass) {
     function setMapOpen(on) {
         _mapOpen = on;
         mapBox.style.display = on ? 'flex' : 'none';
-        if (on) { _mapTimer = 0; drawMapNow(); }
+        if (on) { _mapTimer = 0; _mapRead++; drawMapNow(mapCanvas, 0); }
     }
-    mapBtn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); setMapOpen(!_mapOpen); });
+    function setMiniMap(on) {
+        _miniOn = on;
+        miniCanvas.style.display = on ? 'block' : 'none';
+        if (on) { _mapTimer = 0; _mapRead++; drawMapNow(miniCanvas, MINI_SPAN); }
+    }
+    // A tap opens the big map; holding toggles the small one in the corner.
+    const MAP_HOLD_MS = 400;
+    let _mapHold = null, _mapHeld = false;
+    const endHold = () => { clearTimeout(_mapHold); _mapHold = null; };
+    mapBtn.addEventListener('pointerdown', e => {
+        e.preventDefault(); e.stopPropagation();
+        mapBtn.setPointerCapture(e.pointerId);
+        _mapHeld = false;
+        endHold();
+        _mapHold = setTimeout(() => {
+            _mapHeld = true;
+            setMapOpen(false);
+            setMiniMap(!_miniOn);
+        }, MAP_HOLD_MS);
+    });
+    mapBtn.addEventListener('pointerup', e => {
+        e.stopPropagation();
+        if (_mapHold === null) return;
+        endHold();
+        if (!_mapHeld) setMapOpen(!_mapOpen);
+    });
+    mapBtn.addEventListener('pointercancel', endHold);
+    mapBtn.addEventListener('contextmenu', e => e.preventDefault());
     mapBox.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); setMapOpen(false); });
+    let _mapAge = 0;
     function tickVoxelMap(dt) {
         const on = currentLevel === 'local_voxel' || isGridVoxelLevel();
         mapBtn.style.display = on ? 'flex' : 'none';
-        if (!_mapOpen) return;
-        if (!on) { setMapOpen(false); return; }
+        if (!on) {
+            if (_mapOpen) setMapOpen(false);
+            miniCanvas.style.display = 'none'; // remembered for the next voxel level
+            return;
+        }
+        if (_miniOn) miniCanvas.style.display = _mapOpen ? 'none' : 'block';
+        if (!_mapOpen && !_miniOn) return;
         _mapTimer += dt;
-        if (_mapTimer > 0.3) { _mapTimer = 0; drawMapNow(); }
+        _mapAge += dt;
+        if (_mapAge > 3) { _mapAge = 0; _mapRead++; }
+        if (_mapTimer < 0.3) return;
+        _mapTimer = 0;
+        if (_mapOpen) drawMapNow(mapCanvas, 0);
+        else drawMapNow(miniCanvas, MINI_SPAN);
     }
 
+    function refreshGridMesh() {
+        const old = voxelMeshBuilder.getMesh();
+        if (!old || !old.parent) return;
+        const root = old.parent;
+        const data = {
+            voxels: new Map(voxelMeshBuilder.voxels),
+            voxelBlockType: new Map(voxelMeshBuilder.voxelBlockType),
+            voxelTexSlot: new Map(voxelMeshBuilder.voxelTexSlot),
+        };
+        const at = collidables.indexOf(old);
+        voxelMeshBuilder.disposeMesh();
+        applyVoxelShape();
+        voxelMeshBuilder.build(data);
+        const mesh = voxelMeshBuilder.getMesh();
+        mesh.geometry.computeBoundsTree();
+        Object.assign(mesh.userData, old.userData);
+        mesh.castShadow = mesh.receiveShadow = true;
+        root.add(mesh);
+        root.updateMatrixWorld(true);
+        if (at >= 0) collidables[at] = mesh;
+        attachDigIndicator(mesh);
+        rebuildInfiniteGrass();
+    }
     function applyVoxelFoam() {
         const vmat = voxelMeshBuilder.triplanarMaterial;
         if (vmat.userData.hasShorelineFoam) return;
@@ -14025,8 +14106,8 @@ export function startGame(CharacterClass) {
         if (_infWorld) {
             _infWorld = null;
             _infTrees.clear(); // levelGroup and collidables are wiped by buildLevel
-            _streamQueue = [];
             _stageGate = null;
+            _stageBusy = false;
             voxelMeshBuilder.disposeMesh();
             voxelMeshBuilder.grassGrowth.clear();
             if (_infSavedRadii) _infSavedRadii.forEach((v, k) => voxelMeshBuilder.radiusFeatureRadii.set(k, v));
@@ -14066,8 +14147,7 @@ export function startGame(CharacterClass) {
         _infSavedRadii = new Map(voxelMeshBuilder.radiusFeatureRadii);
         voxelMeshBuilder.radiusFeatureRadii.clear();
         voxelMeshBuilder.setCubeSize(INF_CUBE);
-        voxelMeshBuilder.setBevelRadius(window.voxelBevelRadius || 0.75);
-        voxelMeshBuilder.setBevelDetail(1); // streaming can't afford subdivision
+        applyVoxelShape();
         voxelMeshBuilder.disposeMesh();
         _infWorld = createInfiniteWorld(voxelMeshBuilder, { radius: tiles });
         const ox = 0;
@@ -14084,7 +14164,6 @@ export function startGame(CharacterClass) {
         _infWorld.fill(ox, 0);
 
         const mesh = voxelMeshBuilder.getMesh();
-        mesh.geometry.computeBoundsTree();
         applyVoxelFoam();
         if (char.bodyMaterials) char.bodyMaterials.forEach(mat => applyShorelineFoam(mat, { objScale: window.charFoamScale, trackGlobal: 'charFoamScale' }));
         attachDigIndicator(mesh);
@@ -14136,8 +14215,8 @@ export function startGame(CharacterClass) {
         followInfiniteWater();
         _infSeabed.updateMatrixWorld(true);
 
-        _stage = _stageNewest = _streamFrame = 0;
-        _streamQueue = [];
+        _stage = 0;
+        _stageBusy = false;
         _grassTile = '';
         if (level === 'local_voxel_stages') {
             _stageGate = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.25, 8, 32), new THREE.MeshBasicMaterial({ color: 0xffd24a }));
@@ -14145,9 +14224,10 @@ export function startGame(CharacterClass) {
             _stageGate.raycast = () => {};
             levelGroup.add(_stageGate);
             placeStageGate();
-            queueStage(1);
+            addStage(1); // behind the loading screen
         }
         syncInfiniteTrees();
+        mesh.geometry.computeBoundsTree(); // after stage 1, which rewrites the mesh
         if (overlay) overlay.classList.add('hidden');
         window._voxelStats = {
             voxels: voxelMeshBuilder.voxels.size, tris: mesh.geometry.drawRange.count / 3,
@@ -20723,6 +20803,26 @@ export function startGame(CharacterClass) {
         star.visible = true;
     }
 
+    // Standalone trees on voxels stand at any height, so the trunk gradient has
+    // to measure from the tree's base (not the trunk node's own origin, 2.8
+    // above it) and blend toward the voxel grass. Checked every frame because
+    // Tree.glb can arrive after the level is built.
+    let _treeTrunkNode = null;
+    // Stronger than elsewhere to read at all on voxels, and dimmed because the
+    // foot of a trunk sits in its own canopy's shade while this tint is unlit.
+    window.voxelTreeBlendAmt = 0.75;
+    window.voxelTreeBlendLight = 0.7;
+    function updateTreeGroundReference() {
+        const voxelLevel = currentLevel === 'local_voxel' || isGridVoxelLevel();
+        if (voxelLevel && !_treeTrunkNode && treeModel) {
+            treeModel.traverse(c => { if (c.isMesh && c.name.startsWith('TreeBody')) _treeTrunkNode = c; });
+        }
+        _treeGroundUniforms.uTreeNodeLift.value = voxelLevel && _treeTrunkNode
+            ? _treeTrunkNode.position.y / _treeTrunkNode.scale.y : 0;
+        _treeGroundUniforms.uTreeGroundTex.value = voxelLevel ? voxelMeshBuilder.grassTexture() : groundTex;
+        _treeGroundUniforms.uTreeGroundLight.value = voxelLevel ? window.voxelTreeBlendLight : 1;
+        if (voxelLevel) _treeGroundUniforms.uTreeGroundAmt.value = window.voxelTreeBlendAmt;
+    }
     window.setVoxelSunny = on => {
         window.voxelSunny = on;
         setSunnyLook(on && (currentLevel === 'local_voxel' || isGridVoxelLevel()));
@@ -26219,6 +26319,7 @@ export function startGame(CharacterClass) {
         _treeGroundUniforms.uTreeGroundDarkThreshold.value = window.treeGroundDarkThreshold;
         _treeGroundUniforms.uTreeGroundDarkAmt.value = window.treeGroundDarkAmt;
         _treeGroundUniforms.uTreeGroundDarkPower.value = window.treeGroundDarkPower;
+        updateTreeGroundReference();
         _grassWindUniforms.uGrassWindOn.value = window.grassWindEnabled ? 1 : 0;
         _grassWindUniforms.uGrassWindStrength.value = window.grassWindStrength;
         _grassWindUniforms.uGrassWindScale.value = window.grassWindScale;
@@ -27378,11 +27479,8 @@ export function startGame(CharacterClass) {
         const dirTexel = (window.shadowRange * 2) / dirLight.shadow.mapSize.width;
         const dirSnapX = Math.round(lightTrack.x / dirTexel) * dirTexel;
         const dirSnapZ = Math.round(lightTrack.z / dirTexel) * dirTexel;
-        if (_sunnySaved) placeSun(lightTrack, dirTexel);
-        else {
-            dirLight.position.set(dirSnapX, lightTrack.y + 40, dirSnapZ);
-            dirLight.target.position.set(dirSnapX, lightTrack.y, dirSnapZ);
-        }
+        dirLight.position.set(dirSnapX, lightTrack.y + 40, dirSnapZ);
+        dirLight.target.position.set(dirSnapX, lightTrack.y, dirSnapZ);
 
         // window.dialogueInputLocked (see the village NPC dialogue) forces
         // both raw axes to 0 regardless of source - one gate here covers
