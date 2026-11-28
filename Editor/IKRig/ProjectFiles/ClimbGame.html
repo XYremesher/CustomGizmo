@@ -365,7 +365,9 @@
         body.hide-game-controls #carry-btn,
         body.hide-game-controls #drop-btn,
         body.hide-game-controls #throw-btn,
+        body.hide-game-controls #mine-btn,
         body.hide-game-controls #dig-btn,
+        body.hide-game-controls #place-btn,
         body.hide-game-controls #punch-btn { display: none !important; }
 
         .joystick-base { position: absolute; bottom: 30px; width: 120px; height: 120px; background: rgba(255, 255, 255, 0.1); border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.3); display: flex; justify-content: center; align-items: center; touch-action: none; z-index: 10; }
@@ -430,7 +432,12 @@
         /* Stacked directly above drop-btn (same right offset, clear gap) -
            only ever shown on the live voxel level, aimed at a soil/rock
            block - see the dig-targeting raycast in game_js.js. */
+        /* Mine-mode toggle — always visible on the voxel level (shown/hidden
+           by the animate loop), lights up green when active. */
+        #mine-btn { position: absolute; bottom: 310px; right: 195px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 20px; touch-action: none; cursor: pointer; z-index: 10; background: rgba(80, 80, 180, 0.8); }
+        #mine-btn.active { background: rgba(60, 180, 60, 0.9); border-color: rgba(255, 255, 255, 0.8); box-shadow: 0 0 8px rgba(100, 255, 100, 0.6); }
         #dig-btn { position: absolute; bottom: 200px; right: 195px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 12px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); touch-action: none; cursor: pointer; z-index: 10; background: rgba(150, 110, 60, 0.8); }
+        #place-btn { position: absolute; bottom: 255px; right: 195px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 11px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); touch-action: none; cursor: pointer; z-index: 10; background: rgba(80, 160, 80, 0.8); }
         #throw-btn { position: absolute; bottom: 100px; right: 155px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 13px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); touch-action: none; cursor: pointer; z-index: 10; background: rgba(255, 50, 50, 0.8); }
         #reset-cam-btn { position: absolute; bottom: 180px; left: 45px; width: 24px; height: 24px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.3); touch-action: none; cursor: pointer; z-index: 10; background: rgba(100, 100, 255, 0.15); }
         /* Hidden by default (see window.punchButtonEnabled in game_js.js,
@@ -578,6 +585,12 @@
         body.ui-alt #carry-btn { bottom: 150px; right: 155px; width: 42px; height: 42px; }
         body.ui-alt #throw-btn { bottom: 165px; right: 75px; width: 38px; height: 38px; }
         body.ui-alt #drop-btn  { bottom: 192px; right: 140px; width: 38px; height: 38px; }
+        /* Voxel edit buttons. Their base right:195px is the middle of a phone
+           screen, so here they hug the right edge: pickaxe above jump,
+           dig/place just inward of it. */
+        body.ui-alt #mine-btn  { bottom: 290px; right: 27px; }
+        body.ui-alt #dig-btn   { bottom: 235px; right: 90px; }
+        body.ui-alt #place-btn { bottom: 290px; right: 90px; }
 
         /* Landscape mode: right thumb position is lower. Centre the move stick
            and position the buttons where the thumb naturally falls. */
@@ -604,8 +617,13 @@
             body.ui-alt #carry-btn { bottom: 175px; right: 115px; width: 42px; height: 42px; }
             body.ui-alt #throw-btn { bottom: 190px; right: 75px; width: 38px; height: 38px; }
             body.ui-alt #drop-btn  { bottom: 214.5px; right: calc(25% - 161px); width: 38px; height: 38px; }
+            /* One row under the camera-lock button and above punch - a short
+               screen has no room to stack them. */
+            body.ui-alt #mine-btn  { bottom: 245px; right: 20px; }
+            body.ui-alt #dig-btn   { bottom: 245px; right: 75px; }
+            body.ui-alt #place-btn { bottom: 245px; right: 130px; }
         }
-        #punch-btn:active, #jump-btn:active, #reset-cam-btn:active, #build-btn:active, #hold-btn:active, #carry-btn:active, #drop-btn:active, #throw-btn:active, #dig-btn:active { opacity: 0.8; transform: scale(0.95); }
+        #punch-btn:active, #jump-btn:active, #reset-cam-btn:active, #build-btn:active, #hold-btn:active, #carry-btn:active, #drop-btn:active, #throw-btn:active, #mine-btn:active, #dig-btn:active, #place-btn:active { opacity: 0.8; transform: scale(0.95); }
 
         .ledge-hint-container { position: absolute; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity 0.2s; border-radius: 50%; overflow: hidden; }
         .ledge-hint-line { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: rgba(255, 0, 0, 0.2); transform: translateX(-50%); }
@@ -1941,6 +1959,38 @@
                     <div id="mp-status" style="margin-top: 6px; opacity: 0.8;">disconnected</div>
                 </div>
             </div>
+
+            <div class="category">
+                <div class="category-header">Voxel Terrain</div>
+                <div class="category-content">
+                    <div style="margin-bottom:8px;">
+                        <div style="font-size:9px;opacity:0.45;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Geometry Settings</div>
+                        <div style="margin-bottom:6px;">
+                            <div style="display:flex;justify-content:space-between;font-size:10px;margin-bottom:2px;">
+                                <span style="opacity:0.7;">Bevel Radius</span>
+                                <span id="voxel-bevel-val" style="color:#38bdf8;font-family:monospace;font-size:11px;">0.75</span>
+                            </div>
+                            <input type="range" id="voxel-bevel-slider" min="0.1" max="1.3" step="0.01" value="0.75" style="width:100%;">
+                        </div>
+                        <div>
+                            <div style="display:flex;justify-content:space-between;font-size:10px;margin-bottom:2px;">
+                                <span style="opacity:0.7;">Bevel Detail</span>
+                                <span id="voxel-detail-val" style="color:#38bdf8;font-family:monospace;font-size:11px;">1 (Low)</span>
+                            </div>
+                            <input type="range" id="voxel-detail-slider" min="1" max="3" step="1" value="1" style="width:100%;">
+                        </div>
+                    </div>
+                    <div style="border-top:1px solid rgba(255,255,255,0.1);padding-top:6px;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                            <span style="font-size:9px;opacity:0.45;text-transform:uppercase;letter-spacing:1px;">Edge / Corner Radius</span>
+                        </div>
+                        <div style="display:flex;gap:4px;margin-bottom:4px;">
+                            <button id="voxel-random-radii-btn" style="flex:1;padding:5px 0;font-size:10px;">🎲 Random Radii</button>
+                            <button id="voxel-reset-radius-btn" style="flex:1;padding:5px 0;font-size:10px;">Reset Radius</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
     
@@ -1972,7 +2022,9 @@
     </div>
     <div id="drop-btn">DROP</div>
     <div id="throw-btn">THROW</div>
+    <div id="mine-btn">⛏</div>
     <div id="dig-btn">DIG</div>
+    <div id="place-btn">PLACE</div>
     <!-- Camera lock, ALWAYS on screen (not buried in the utility drawer): a
          small standalone toggle so it is a tap away, which is what was asked
          for. Shares the .lock-btn look (lights red via .on when active) and
@@ -6522,6 +6574,56 @@ import { startGame } from './game_js.js';
                 setTimeout(() => window.scrollTo(0, 0), 600);
             });
         }
+        // Voxel terrain panel — Geometry Settings + Edge/Corner Radius.
+        // All changes auto-rebuild mesh on slider release (no manual button).
+        {
+            const bevelSlider  = document.getElementById('voxel-bevel-slider');
+            const bevelVal     = document.getElementById('voxel-bevel-val');
+            const detailSlider = document.getElementById('voxel-detail-slider');
+            const detailVal    = document.getElementById('voxel-detail-val');
+            const randomBtn    = document.getElementById('voxel-random-radii-btn');
+            const resetBtn     = document.getElementById('voxel-reset-radius-btn');
+
+            const DETAIL_LABELS = { 1: '1 (Low)', 2: '2 (Medium)', 3: '3 (High)' };
+
+            function syncVoxelPanel() {
+                const r = window.voxelBevelRadius || 0.75;
+                if (bevelSlider) bevelSlider.value = r;
+                if (bevelVal)    bevelVal.textContent = r.toFixed(2);
+                const d = window.voxelBevelDetail || 1;
+                if (detailSlider) detailSlider.value = d;
+                if (detailVal)    detailVal.textContent = DETAIL_LABELS[d] || d;
+            }
+            requestAnimationFrame(syncVoxelPanel);
+
+            if (bevelSlider) {
+                bevelSlider.addEventListener('input', () => {
+                    window.voxelBevelRadius = parseFloat(bevelSlider.value);
+                    if (bevelVal) bevelVal.textContent = window.voxelBevelRadius.toFixed(2);
+                });
+                bevelSlider.addEventListener('change', () => {
+                    if (window.rebuildVoxelMeshOnly) window.rebuildVoxelMeshOnly();
+                });
+            }
+            if (detailSlider) {
+                detailSlider.addEventListener('input', () => {
+                    window.voxelBevelDetail = parseInt(detailSlider.value);
+                    if (detailVal) detailVal.textContent = DETAIL_LABELS[window.voxelBevelDetail] || window.voxelBevelDetail;
+                });
+                detailSlider.addEventListener('change', () => {
+                    if (window.rebuildVoxelMeshOnly) window.rebuildVoxelMeshOnly();
+                });
+            }
+            if (randomBtn) randomBtn.addEventListener('click', () => {
+                if (window.voxelRandomizeRadii) window.voxelRandomizeRadii();
+                if (window.rebuildVoxelMeshOnly) window.rebuildVoxelMeshOnly();
+            });
+            if (resetBtn) resetBtn.addEventListener('click', () => {
+                if (window.voxelResetRadii) window.voxelResetRadii();
+                if (window.rebuildVoxelMeshOnly) window.rebuildVoxelMeshOnly();
+            });
+        }
+
         const mpStatus = document.getElementById('mp-status');
         const hudConnectBtn = document.getElementById('hud-connect-btn');
         const hudConnectIcon = document.getElementById('hud-connect-icon');

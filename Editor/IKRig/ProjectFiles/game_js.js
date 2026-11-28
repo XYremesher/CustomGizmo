@@ -17,6 +17,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { ASSET_BASE, ASSET_BASE_REMOTE } from './asset_base.js';
 import * as voxelMeshBuilder from './voxel_mesh_builder.js';
+import { createInfiniteWorld } from './voxel_infinite.js';
 
 // ---- Accelerated raycasting ----
 // Measured, not assumed: the readout showed a 144fps spot and an 85fps spot
@@ -1791,9 +1792,16 @@ export function startGame(CharacterClass) {
     // so this is a little past 45 degrees.
     const GRASS_MIN_UP = 0.72;
     const _grassHitNormal = new THREE.Vector3();
+    // Tufts regrowing on dug/placed soil: one pooled InstancedMesh per grass
+    // material, appended to as voxels sprout. Pool meshes live in grassMeshes,
+    // so clearGrass and the dig cleanup treat them like any other tuft.
+    const _regrowPool = [];
+    const _regrowSprouts = [];
     function clearGrass() {
         grassMeshes.forEach(m => { scene.remove(m); m.dispose && m.dispose(); });
         grassMeshes.length = 0;
+        _regrowPool.length = 0;
+        _regrowSprouts.length = 0;
     }
     // Scatters tufts on open ground: a downward ray finds whatever's
     // directly above a candidate spot, then checks that hit's own Box3 to
@@ -1808,6 +1816,39 @@ export function startGame(CharacterClass) {
     const _grassQuat = new THREE.Quaternion();
     const _grassPos = new THREE.Vector3();
     const _grassScale = new THREE.Vector3();
+    // Voxel level: nothing grows underwater, and dug/placed soil stays bare
+    // until its regrowth sprouts it (see tickVoxelRegrowth).
+    function voxelGroundBare(hit, y) {
+        if (window._voxelWaterY != null && y < window._voxelWaterY + 0.1) return true;
+        if (!hit.object.userData.isVoxelDigMesh || hit.faceIndex == null) return false;
+        // Slot from the vertex index, not hit.faceIndex: building the BVH
+        // reorders the index buffer, vertices stay where they are.
+        const v = voxelMeshBuilder.voxelAtTriangle(Math.floor(hit.face.a / 3));
+        if (!v) return false;
+        const key = `${v.x},${v.y},${v.z}`;
+        if (voxelMeshBuilder.grassGrowth.has(key)) return true;
+        const kind = voxelMeshBuilder.surfaceKind(key);
+        return kind === 'stone' || (kind === 'sand' && Math.random() > window.voxelSandGrass);
+    }
+    window.voxelSandGrass = 0.25; // share of tufts sand keeps
+    function voxelSolidAt(x, y, z) {
+        const m = voxelMeshBuilder.getMesh();
+        if (!m) return false;
+        const cs = voxelMeshBuilder.cubeSize, p = m.parent ? m.parent.position : { x: 0, y: 0, z: 0 };
+        return voxelMeshBuilder.voxels.has(`${Math.round((x - p.x) / cs)},${Math.round((y - p.y) / cs)},${Math.round((z - p.z) / cs)}`);
+    }
+    // A ledge-top ray that starts inside a stacked cube sees no outer face
+    // (the voxel mesh is one-sided) and reports some surface INSIDE the level.
+    // The grid knows better: everything from just above the "ledge" up to
+    // where the ray began has to be empty.
+    function voxelLedgeBlocked(point, probeY) {
+        if (currentLevel !== 'local_voxel' && currentLevel !== 'local_voxel_inf') return false;
+        const step = voxelMeshBuilder.cubeSize * 0.5;
+        for (let y = point.y + step; ; y += step) {
+            if (voxelSolidAt(point.x, Math.min(y, probeY), point.z)) return true;
+            if (y >= probeY) return false;
+        }
+    }
     function buildGrass() {
         // The level is built synchronously in one go and buildGrass() runs at
         // the tail end of that, before any frame has ever rendered. A mesh's
@@ -1823,6 +1864,7 @@ export function startGame(CharacterClass) {
         clearGrass();
         const toggle = document.getElementById('toggle-grass');
         if (toggle && !toggle.checked) return;
+        if (currentLevel === 'local_voxel_inf') { rebuildInfiniteGrass(); return; }
         const total = Math.max(0, Math.round(window.grassCount));
         if (!total) return;
         // Square by default. On a forest level it also has to REACH the wood:
@@ -2041,6 +2083,7 @@ export function startGame(CharacterClass) {
                     // voxel edge does, which is the point.
                     if (_grassHitNormal.y < GRASS_MIN_UP) continue;
                 }
+                if (voxelGroundBare(groundHit, placeY)) continue;
             }
             const ringSize = collarRing ? collarRing.size : 1;
             const sizeLo = (collarTree ? window.grassTreeCardMin : 0.65) * ringSize;
@@ -2195,6 +2238,7 @@ export function startGame(CharacterClass) {
         if (!flowerTemplates[0] || !flowerTemplates[1]) { pendingFlowerBuild = true; return; }
         const toggle = document.getElementById('toggle-grass');
         if (toggle && !toggle.checked) return;
+        if (currentLevel === 'local_voxel_inf') { clearFlowers(); return; }
         const total = Math.max(0, Math.round(window.flowerCount));
         if (!total) return;
         // Square by default. On a forest level it also has to REACH the wood:
@@ -2239,6 +2283,7 @@ export function startGame(CharacterClass) {
                             .transformDirection(fGround.object.matrixWorld);
                         if (_grassHitNormal.y < GRASS_MIN_UP) continue;
                     }
+                    if (voxelGroundBare(fGround, flowerY)) continue;
                 }
             }
             const s = window.flowerSize * (0.8 + Math.random() * 0.5);
@@ -2264,6 +2309,125 @@ export function startGame(CharacterClass) {
         });
     }
     window.rebuildFlowers = buildFlowers;
+
+    // ---- Voxel level: grass follows digging ----
+    const REGROW_POOL_CAP = 2048;
+    const REGROW_TUFTS_PER_VOXEL = 5;
+    window.voxelGrassRegrowSeconds = 45;
+    const _hideMat = new THREE.Matrix4().makeScale(0, 0, 0);
+    const _dcM = new THREE.Matrix4(), _dcInv = new THREE.Matrix4(), _dcP = new THREE.Vector3();
+    // Hides tufts/flowers an edit left without ground: support dug out, buried
+    // by a placed block, or now on a bevel the edit exposed (the scatter
+    // refuses those slopes too). Decided from the voxel grid, not by
+    // raycasting - the edit just invalidated the BVH, and a brute-force ray per
+    // tuft against the whole level would stall the dig.
+    function clearDecorAroundVoxel(gx, gy, gz) {
+        const vm = voxelMeshBuilder.getMesh();
+        if (!vm) return;
+        const REACH = 2;
+        const cs = voxelMeshBuilder.cubeSize;
+        const margin = Math.min(0.5, (window.voxelBevelRadius || 0.75) / cs);
+        const has = (x, y, z) => voxelMeshBuilder.voxels.has(`${x},${y},${z}`);
+        const edgeOpen = (x, y, z) => !has(x, y, z) || has(x, y + 1, z);
+        vm.updateMatrixWorld(true);
+        _dcInv.copy(vm.matrixWorld).invert();
+        const sink = window.grassBaseSink || 0;
+        const sweep = (inst, isGrass) => {
+            let changed = false;
+            for (let i = 0; i < inst.count; i++) {
+                inst.getMatrixAt(i, _dcM);
+                const e = _dcM.elements;
+                const sy = Math.hypot(e[4], e[5], e[6]);
+                if (sy === 0) continue;
+                _dcP.set(e[12], e[13] + (isGrass ? sy * sink : 0), e[14]).applyMatrix4(_dcInv);
+                const fx = _dcP.x / cs, fz = _dcP.z / cs;
+                const cx = Math.round(fx), cz = Math.round(fz);
+                if (Math.abs(cx - gx) > REACH || Math.abs(cz - gz) > REACH) continue;
+                const vy = Math.round(_dcP.y / cs - 0.5);
+                // The ground GLB under the island shares x/z with these cells.
+                if (Math.abs(vy - gy) > REACH + 1) continue;
+                let bare = !has(cx, vy, cz) || has(cx, vy + 1, cz);
+                if (!bare) {
+                    const ox = fx - cx, oz = fz - cz;
+                    bare = (ox > 0.5 - margin && edgeOpen(cx + 1, vy, cz)) || (ox < margin - 0.5 && edgeOpen(cx - 1, vy, cz))
+                        || (oz > 0.5 - margin && edgeOpen(cx, vy, cz + 1)) || (oz < margin - 0.5 && edgeOpen(cx, vy, cz - 1));
+                }
+                if (bare) { inst.setMatrixAt(i, _hideMat); changed = true; }
+            }
+            if (changed) inst.instanceMatrix.needsUpdate = true;
+        };
+        grassMeshes.forEach(m => sweep(m, true));
+        flowerMeshes.forEach(m => sweep(m, false));
+    }
+    window.clearDecorAroundVoxel = clearDecorAroundVoxel;
+
+    const _rgPos = new THREE.Vector3(), _rgQuat = new THREE.Quaternion(), _rgScale = new THREE.Vector3(), _rgM = new THREE.Matrix4();
+    function regrowPoolFor(i) {
+        if (_regrowPool[i]) return _regrowPool[i];
+        const m = new THREE.InstancedMesh(grassCrossGeo, grassMats[i], REGROW_POOL_CAP);
+        m.count = 0;
+        m.castShadow = false;
+        m.receiveShadow = true;
+        m.raycast = () => {};
+        m.frustumCulled = false;
+        m.userData.isGrass = true;
+        scene.add(m);
+        grassMeshes.push(m);
+        _regrowPool[i] = m;
+        return m;
+    }
+    function writeSprout(sp, k) {
+        k = Math.max(0.05, k);
+        _rgQuat.setFromAxisAngle(_upVec, sp.rot);
+        _rgScale.set(sp.s * k, sp.h * k, sp.s * k);
+        _rgPos.set(sp.x, sp.y - sp.h * k * window.grassBaseSink, sp.z);
+        sp.mesh.setMatrixAt(sp.idx, _rgM.compose(_rgPos, _rgQuat, _rgScale));
+        sp.mesh.instanceMatrix.needsUpdate = true;
+    }
+    function sproutVoxel(key) {
+        const toggle = document.getElementById('toggle-grass');
+        if (toggle && !toggle.checked) return;
+        const vm = voxelMeshBuilder.getMesh();
+        if (!vm || !grassMats.length) return;
+        const [x, y, z] = key.split(',').map(Number);
+        if (voxelMeshBuilder.voxels.has(`${x},${y + 1},${z}`)) return;
+        const cs = voxelMeshBuilder.cubeSize;
+        // Kept off the bevels, where the scatter would not grow either.
+        const inset = 0.5 - Math.min(0.45, (window.voxelBevelRadius || 0.75) / cs + 0.05);
+        vm.updateMatrixWorld(true);
+        for (let k = 0; k < REGROW_TUFTS_PER_VOXEL; k++) {
+            const pool = regrowPoolFor(Math.floor(Math.random() * grassMats.length));
+            if (pool.count >= REGROW_POOL_CAP) return;
+            _rgPos.set((x + (Math.random() * 2 - 1) * inset) * cs, (y + 0.5) * cs, (z + (Math.random() * 2 - 1) * inset) * cs);
+            vm.localToWorld(_rgPos);
+            if (window._voxelWaterY != null && _rgPos.y < window._voxelWaterY + 0.1) return;
+            const s = window.grassSize * (0.65 + Math.random() * 0.7);
+            const sp = {
+                mesh: pool, idx: pool.count++, x: _rgPos.x, y: _rgPos.y, z: _rgPos.z,
+                rot: Math.random() * Math.PI * 2, s, h: s * window.grassHeight * (0.8 + Math.random() * 0.5), t: 0,
+            };
+            writeSprout(sp, 0);
+            _regrowSprouts.push(sp);
+        }
+    }
+    // Soil greens over voxelGrassRegrowSeconds; blades sprout halfway and
+    // grow to full size over the second half.
+    function tickVoxelRegrowth(dt) {
+        const sprouted = voxelMeshBuilder.tickGrassGrowth(dt, window.voxelGrassRegrowSeconds);
+        if (sprouted) sprouted.forEach(sproutVoxel);
+        if (!_regrowSprouts.length) return;
+        const dur = Math.max(0.1, window.voxelGrassRegrowSeconds * 0.5);
+        for (let i = _regrowSprouts.length - 1; i >= 0; i--) {
+            const sp = _regrowSprouts[i];
+            sp.mesh.getMatrixAt(sp.idx, _rgM);
+            // Hidden by a later dig - leave it hidden.
+            if (_rgM.elements[5] === 0) { _regrowSprouts.splice(i, 1); continue; }
+            sp.t += dt;
+            const f = Math.min(1, sp.t / dur);
+            writeSprout(sp, f * f * (3 - 2 * f));
+            if (f >= 1) _regrowSprouts.splice(i, 1);
+        }
+    }
 
     // ---- Grass wireframe helper (Editor Wireframe toggle) ----
     // Grass tufts don't go through the level editor's own per-mesh wireframe
@@ -13061,19 +13225,29 @@ export function startGame(CharacterClass) {
     // first has to pay for build().
     let _voxelArchipelagoData = null;
     let _voxelWorker = null;
+
+    // Voxel terrain parameters — read by buildVoxelLevel each call.
+    if (!window.voxelSubdiv) window.voxelSubdiv = 1;
+    // Random bevel radius once per session (0.3–1.2 world units).
+    if (!window.voxelBevelRadius) window.voxelBevelRadius = +(0.3 + Math.random() * 0.9).toFixed(2);
+    if (!window.voxelBevelDetail) window.voxelBevelDetail = 1;
     
     // Initialize voxel worker for async terrain generation
     // This keeps the main thread responsive during the heavy computations
     function initVoxelWorker() {
         if (_voxelWorker) return _voxelWorker;
         try {
-            console.log('[Voxel] Attempting to create worker from ./voxel_worker.js');
+            console.log('[Voxel] Attempting to create worker');
+            // Try creating worker from current directory (same as game_js.js)
             _voxelWorker = new Worker('./voxel_worker.js');
             console.log('[Voxel] Worker initialized successfully');
+            window._voxelWorkerReady = true;
             return _voxelWorker;
         } catch (err) {
-            console.error('[Voxel] Worker init failed:', err.name, err.message);
+            console.error('[Voxel] Worker init failed:', err.name, err.message, err.stack);
             console.warn('[Voxel] Falling back to sync generation on main thread');
+            window._voxelWorkerFailed = err.message;
+            window._voxelWorkerReady = false;
             return null;
         }
     }
@@ -13141,6 +13315,11 @@ export function startGame(CharacterClass) {
     // Nothing ever added the game-side equivalent, which is why the level
     // had sand beaches and no actual sea.
     let voxelWaterPlane = null;
+    window.voxelWaterOffset = -0.15;
+    // The floor under the voxels: without it, digging through the bottom
+    // layer (or looking down through the sea) opens straight onto the sky.
+    let voxelSeabed = null;
+    let voxelSeabedMat = null;
     // Everything scattered ON the authored level - its trees, and the ground
     // cover. Hidden while the camera is inside the mesh: the interior renders
     // black, but grass and trunks are separate objects with their own
@@ -13187,13 +13366,13 @@ export function startGame(CharacterClass) {
 
     async function buildVoxelLevel() {
         console.log('[Voxel] buildVoxelLevel START - _voxelTerrainGenInProgress=' + _voxelTerrainGenInProgress);
-        
+
         // Skip if terrain generation is already in progress (prevents re-entrance from GLB loader)
         if (_voxelTerrainGenInProgress) {
             console.log('[Voxel] buildVoxelLevel: skipping re-entrant call during terrain generation');
             return;
         }
-        
+
         // If terrain is already built and we're just re-scattering decor, skip generation
         if (_voxelArchipelagoData && voxelMeshBuilder.getMesh()) {
             console.log('[Voxel] buildVoxelLevel: terrain already built, only re-scattering decor');
@@ -13201,8 +13380,52 @@ export function startGame(CharacterClass) {
         } else {
             _voxelTerrainGenInProgress = true;
         }
-        
-        if (voxelWaterPlane) { voxelWaterPlane.geometry.dispose(); voxelWaterPlane.material.dispose(); voxelWaterPlane = null; }
+
+        // Generate terrain data and build mesh BEFORE clearing the old
+        // level.  The await yields to the event loop, so the animate loop
+        // keeps running — if we cleared collidables first the player would
+        // have no floor and fall into the void during the wait.
+        if (!_voxelArchipelagoData) {
+            const subdiv  = window.voxelSubdiv || 1;
+            const genOpts = { seed: 73310, R: 15 * subdiv };
+            voxelMeshBuilder.setCubeSize(3.0 / subdiv);
+            console.time('archipelago: generate terrain (async)');
+            try {
+                _voxelArchipelagoData = await generateArchipelagoAsync(genOpts);
+                console.timeEnd('archipelago: generate terrain (async)');
+            } catch (err) {
+                console.error('[Voxel] Terrain generation failed:', err);
+                console.warn('[Voxel] Falling back to sync generation');
+                _voxelArchipelagoData = voxelMeshBuilder.generateArchipelagoVoxelData(genOpts);
+            }
+        }
+
+        if (!voxelMeshBuilder.getMesh()) {
+            const overlay = document.getElementById('loading-overlay');
+            if (overlay) { overlay.classList.remove('hidden'); }
+            await new Promise(r => requestAnimationFrame(r));
+            voxelMeshBuilder.setCubeSize(3.0 / (window.voxelSubdiv || 1));
+            voxelMeshBuilder.setBevelRadius(window.voxelBevelRadius || 0.75);
+            voxelMeshBuilder.setBevelDetail(window.voxelBevelDetail || 1);
+            console.time('archipelago: build mesh');
+            voxelMeshBuilder.build(_voxelArchipelagoData);
+            console.timeEnd('archipelago: build mesh');
+            if (overlay) { overlay.classList.add('hidden'); }
+        }
+
+        _voxelTerrainGenInProgress = false;
+
+        // --- From here on everything is synchronous: the old level is torn
+        // down and the new one wired up in a single frame. ---
+
+        if (voxelWaterPlane) {
+            // Its foam entry goes with it. A rebuild doesn't pass through
+            // buildLevel's reset, and the stale first entry won every tie, so
+            // the line stayed at the OLD sea height.
+            const wi = waterMeshSyncs.findIndex(s => s.mesh === voxelWaterPlane);
+            if (wi >= 0) waterMeshSyncs.splice(wi, 1);
+            voxelWaterPlane.geometry.dispose(); voxelWaterPlane = null;
+        }
         while (levelGroup.children.length > 0) levelGroup.remove(levelGroup.children[0]);
         shooters.forEach(sh => scene.remove(sh.mesh)); shooters.length = 0;
         projectiles.forEach(pr => scene.remove(pr.mesh)); projectiles.length = 0;
@@ -13212,7 +13435,7 @@ export function startGame(CharacterClass) {
         debugHelpers.forEach(h => scene.remove(h)); debugHelpers.length = 0;
         collidables.length = 0;
         _voxelDecor = [];
-        window._cubesLoaded = false;  // Set to false during generation
+        window._cubesLoaded = true;
         // Arriving here through the forest's cave portal carries over
         // whatever the forest left these at - local_forest_linear turns jump
         // (and punch) off entirely (see startForestStory), and nothing ever
@@ -13221,44 +13444,24 @@ export function startGame(CharacterClass) {
         window.jumpButtonEnabled = true;
         window.punchButtonEnabled = true;
         setBuildButtonShown(true);
+        if (char.bodyMaterials) char.bodyMaterials.forEach(mat => applyShorelineFoam(mat, { objScale: window.charFoamScale, trackGlobal: 'charFoamScale' }));
+        // The waterline band on the voxel terrain itself. The material pins
+        // its program cache key, so a version compiled before the foam was
+        // chained on would be reused without it - hence the new key.
+        applyVoxelFoam();
         // NO shared ground plane. The platform is an island in open space and
         // walking off it is meant to drop you - what you land on is the
         // terrain model below (see VOXEL_GROUND_DROP), not an infinite floor.
         ground.visible = false;
         star.visible = false;
         if (voxelGroundScene === null) loadVoxelGround();
-
-        // Generate + build exactly ONCE (see _voxelArchipelagoData). The
-        // tree-model and ground-GLB retries re-enter here only to re-place
-        // decor on the mesh this first pass already built - rebuilding the
-        // whole island on each was the load-time stall. The live mesh is
-        // module singleton state in voxelMeshBuilder, so getMesh() below
-        // returns the same object whether or not build() ran this call.
-        
-        // Use async generation (non-blocking) if worker available, fallback to sync
-        if (!_voxelArchipelagoData) {
-            console.time('archipelago: generate terrain (async)');
-            try {
-                _voxelArchipelagoData = await generateArchipelagoAsync({ seed: 73310 });
-                console.timeEnd('archipelago: generate terrain (async)');
-            } catch (err) {
-                console.error('[Voxel] Terrain generation failed:', err);
-                console.warn('[Voxel] Falling back to sync generation');
-                _voxelArchipelagoData = voxelMeshBuilder.generateArchipelagoVoxelData({ seed: 73310 });
-            }
-        }
-        
-        if (!voxelMeshBuilder.getMesh()) {
-            console.time('archipelago: build mesh');
-            voxelMeshBuilder.build(_voxelArchipelagoData);
-            console.timeEnd('archipelago: build mesh');
-            window._cubesLoaded = true;  // Set to true after build completes
-        }
-        
-        _voxelTerrainGenInProgress = false; // Generation complete, allow re-entrance again
         const liveVoxelMesh = voxelMeshBuilder.getMesh();
         const root = new THREE.Group();
         root.add(liveVoxelMesh);
+        // Wireframe dig indicator — lives as a child of the voxel mesh so its
+        // local space IS the voxel grid (1 unit = cubeSize world units). Created
+        // once, reused on level revisits.
+        attachDigIndicator(liveVoxelMesh);
         root.updateMatrixWorld(true);
         // The MESH is the collision surface - no box stand-in. Standing on the
         // real geometry is the point: a lattice collider fills the corners the
@@ -13280,6 +13483,10 @@ export function startGame(CharacterClass) {
         // chunks to patch), so unlike every other level this one won't
         // visually dissolve when it stands between the camera and the
         // player - a known gap, not attempted here.
+        // Built now rather than by ensureBoundsTrees a few frames later: the
+        // grass and tree scatters raycast this mesh before any frame runs,
+        // and brute force there cost seconds (24s of rays at subdiv 2).
+        if (!liveVoxelMesh.geometry.boundsTree) liveVoxelMesh.geometry.computeBoundsTree();
         liveVoxelMesh.castShadow = true;
         liveVoxelMesh.receiveShadow = true;
         // Wide enough for the five ground rays to straddle a bevel and
@@ -13328,6 +13535,7 @@ export function startGame(CharacterClass) {
             if (!voxelGroundMat) {
                 voxelGroundMat = new THREE.MeshToonMaterial({ color: 0x8fa06a, gradientMap: threeTone });
                 applyTriplanarGrass(voxelGroundMat);
+                applyShorelineFoam(voxelGroundMat);
             }
             groundRoot.traverse(o => {
                 if (!o.isMesh) return;
@@ -13376,25 +13584,40 @@ export function startGame(CharacterClass) {
             groundRoot.updateMatrixWorld(true);
         }
 
-        // A flat, translucent disc at sea level - reads as both the open
-        // ocean around the shore AND any lake/basin dipping below
-        // WATER_LEVEL, exactly like the editor's addIslandWaterPlane:
-        // land taller than the waterline simply occludes it (ordinary
-        // depth-tested rendering), so one disc sized past the island's
-        // farthest point covers the whole coastline without being shaped
-        // to it. root's local (x,z)=(0,0) is the generator's own origin,
-        // so the world centre is just (0, waterY, 0) with the same lift
-        // applied to the platform above.
+        // Stylized water surface at sea level — same shader as every other
+        // level's ocean (createStylizedWaterMaterial via defaultWaterBody).
+        // DoubleSide so digging below the waterline shows the surface from
+        // underneath. Sized past the island's farthest point so one disc
+        // covers the whole coastline.
+        defaultWaterBody.uniforms.uFoamEnabled.value = 1;
         const waterRadius = (_voxelArchipelagoData.maxIslandDist + 6) * voxelMeshBuilder.cubeSize;
-        const waterGeo = new THREE.CircleGeometry(waterRadius, 48);
-        const waterMat = new THREE.MeshStandardMaterial({
-            color: 0x2a6f97, transparent: true, opacity: 0.68,
-            roughness: 0.15, metalness: 0.1, side: THREE.DoubleSide,
-        });
-        voxelWaterPlane = new THREE.Mesh(waterGeo, waterMat);
+        const waterGeo = new THREE.PlaneGeometry(waterRadius * 2, waterRadius * 2);
+        voxelWaterPlane = new THREE.Mesh(waterGeo, defaultWaterBody.waterMaterial);
         voxelWaterPlane.rotation.x = -Math.PI / 2;
-        voxelWaterPlane.position.set(0, voxelMeshBuilder.WATER_LEVEL * voxelMeshBuilder.cubeSize + lift, 0);
+        // In cubes above layer WATER_LEVEL's centre. The lowest land column
+        // tops out at +0.5 and beaches at +1.5, so -0.15 sits the sea a little
+        // under the lowest shore.
+        const waterY = (voxelMeshBuilder.WATER_LEVEL + window.voxelWaterOffset) * voxelMeshBuilder.cubeSize + lift;
+        voxelWaterPlane.position.set(0, waterY, 0);
+        window._voxelWaterY = waterY;
         levelGroup.add(voxelWaterPlane);
+        linkWaterMeshToBody(voxelWaterPlane, defaultWaterBody);
+
+        // Seabed, as wide as the sea. Its height comes from the voxel grid
+        // (underside of layer 0), not the mesh bounds, so digging can't move
+        // it; the 0.02 keeps it off the bottom faces. softObstacle because a
+        // box test would read the whole sheet as solid. Not isGroundSlab -
+        // the grass and tree scatters have no business down here.
+        if (voxelSeabed) voxelSeabed.geometry.dispose();
+        if (!voxelSeabedMat) voxelSeabedMat = new THREE.MeshToonMaterial({ color: 0xc9b27c, gradientMap: threeTone });
+        voxelSeabed = new THREE.Mesh(new THREE.PlaneGeometry(waterRadius * 2, waterRadius * 2), voxelSeabedMat);
+        voxelSeabed.rotation.x = -Math.PI / 2;
+        voxelSeabed.position.set(0, lift - 0.5 * voxelMeshBuilder.cubeSize - 0.02, 0);
+        voxelSeabed.receiveShadow = true;
+        voxelSeabed.userData.softObstacle = true;
+        voxelSeabed.updateMatrixWorld(true);
+        collidables.push(voxelSeabed);
+        levelGroup.add(voxelSeabed);
 
         // Re-measured after the lift, since these are compared against world
         // positions: the exclusion footprint below, and the bounce tree's
@@ -13425,6 +13648,9 @@ export function startGame(CharacterClass) {
         // nearest the middle.
         const bounds = new THREE.Box3().setFromObject(root);
         const cx = (bounds.min.x + bounds.max.x) * 0.5, cz = (bounds.min.z + bounds.max.z) * 0.5;
+        // Read before the spawn code below moves the player (the portal is
+        // still placed from that spawn, then the player is put back).
+        const kept = _voxelKeepPlayer ? { pos: char.group.position.clone(), rotY: char.group.rotation.y } : null;
         let best = null, bestD = Infinity;
         for (let gx = 0; gx <= VOXEL_SPAWN_SAMPLES; gx++) {
             for (let gz = 0; gz <= VOXEL_SPAWN_SAMPLES; gz++) {
@@ -13458,8 +13684,269 @@ export function startGame(CharacterClass) {
             const surfY = pHits.length ? pHits[0].point.y : sp.y - 1.0;
             placeWaterExitPortal(ox, surfY + 1.3, oz);
         }
+        if (kept) {
+            // If the new shape has a cube where the body is, lift out of it.
+            while (voxelSolidAt(kept.pos.x, kept.pos.y + 1.0, kept.pos.z)) kept.pos.y += voxelMeshBuilder.cubeSize * 0.5;
+            char.group.position.copy(kept.pos);
+            char.group.rotation.y = kept.rotY;
+            if (window.resetPlayerMomentum) window.resetPlayerMomentum();
+        }
         
         return; // Async function must complete to resolve promise
+    }
+
+    // Guard: prevents add/removeVoxel during an async rebuild.
+    let _voxelRebuilding = false;
+    let _voxelKeepPlayer = false; // set while a shape reload is running
+    window._isVoxelRebuilding = () => _voxelRebuilding;
+
+    // Mesh-only rebuild: snapshots current voxel state (preserving user
+    // edits), then rebuilds the full level from that snapshot. Uses
+    // buildVoxelLevel's own scene-setup code path so the mesh, collidables,
+    // decor and dig indicator all wire up correctly.
+    window.rebuildVoxelMeshOnly = async function() {
+        if (_infWorld) return; // these controls belong to the authored level
+        if (!_voxelArchipelagoData) { await window.rebuildVoxelTerrain(); return; }
+        if (_voxelRebuilding) return;
+        _voxelRebuilding = true;
+        _voxelKeepPlayer = true;
+        try {
+            const snapshot = {
+                voxels:         new Map(voxelMeshBuilder.voxels),
+                voxelBlockType: new Map(voxelMeshBuilder.voxelBlockType),
+                voxelTexSlot:   new Map(voxelMeshBuilder.voxelTexSlot),
+                // buildVoxelLevel sizes the water disc from this - without it
+                // the radius came out NaN and the sea vanished on every rebuild.
+                maxIslandDist:  _voxelArchipelagoData.maxIslandDist,
+            };
+            const savedData = _voxelArchipelagoData;
+            _voxelArchipelagoData = snapshot;
+            voxelMeshBuilder.disposeMesh();
+            if (currentLevel === 'local_voxel') {
+                await buildVoxelLevel();
+                buildGrass();
+                buildFlowers();
+            }
+            _voxelArchipelagoData = savedData;
+        } finally {
+            _voxelRebuilding = false;
+            _voxelKeepPlayer = false;
+        }
+    };
+
+    window.voxelRandomizeRadii = function() {
+        if (!_infWorld) voxelMeshBuilder.randomizeRadii();
+    };
+    window.voxelResetRadii = function() {
+        if (!_infWorld) voxelMeshBuilder.resetRadii();
+    };
+
+    // Full terrain regeneration (seed + subdiv change).
+    window.rebuildVoxelTerrain = async function() {
+        if (_infWorld || _voxelRebuilding) return;
+        _voxelRebuilding = true;
+        _voxelKeepPlayer = true;
+        try {
+            _voxelArchipelagoData = null;
+            voxelMeshBuilder.disposeMesh();
+            if (currentLevel === 'local_voxel') {
+                await buildVoxelLevel();
+                buildGrass();
+                buildFlowers();
+            }
+        } finally {
+            _voxelRebuilding = false;
+            _voxelKeepPlayer = false;
+        }
+    };
+
+    // ---- Endless voxel level (terrain and streaming: voxel_infinite.js) ----
+    const INF_CUBE = 3.0;
+    const INF_TUFTS = 9;              // per soil column
+    const INF_GRASS_CAP = 8000;       // per grass texture
+    const INF_WATER_SIZE = 240;
+    let _infWorld = null;
+    let _infWater = null, _infSeabed = null, _infGrass = [], _infSavedRadii = null;
+
+    function applyVoxelFoam() {
+        const vmat = voxelMeshBuilder.triplanarMaterial;
+        if (vmat.userData.hasShorelineFoam) return;
+        applyShorelineFoam(vmat);
+        vmat.customProgramCacheKey = () => 'voxelTriplanarFoam';
+        vmat.needsUpdate = true;
+    }
+    function attachDigIndicator(mesh) {
+        if (!_digIndicator) {
+            _digIndicator = new THREE.Mesh(new THREE.BoxGeometry(1.04, 1.04, 1.04),
+                new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, depthTest: false, transparent: true, opacity: 0.7 }));
+            _digIndicator.renderOrder = 999;
+            _digIndicator.raycast = () => {}; // invisible to all raycasts — no physics/climb hits
+        }
+        _digIndicator.scale.setScalar(voxelMeshBuilder.cubeSize);
+        _digIndicator.visible = false;
+        mesh.add(_digIndicator);
+    }
+
+    // Both voxel levels share the one mesh builder, so leaving either has to
+    // hand it over clean: keep the authored level's edits, and don't let the
+    // endless one inherit its radii or regrowth keys (and vice versa).
+    function releaseVoxelBuilder() {
+        if (_infWorld) {
+            _infWorld = null;
+            voxelMeshBuilder.disposeMesh();
+            voxelMeshBuilder.grassGrowth.clear();
+            if (_infSavedRadii) _infSavedRadii.forEach((v, k) => voxelMeshBuilder.radiusFeatureRadii.set(k, v));
+            _infSavedRadii = null;
+            [_infWater, _infSeabed].forEach(m => { if (m) m.geometry.dispose(); });
+            _infGrass.forEach(m => m.dispose());
+            _infWater = _infSeabed = null; _infGrass = [];
+        } else if (currentLevel === 'local_voxel_inf' && voxelMeshBuilder.getMesh() && _voxelArchipelagoData) {
+            _voxelArchipelagoData = {
+                voxels: new Map(voxelMeshBuilder.voxels),
+                voxelBlockType: new Map(voxelMeshBuilder.voxelBlockType),
+                voxelTexSlot: new Map(voxelMeshBuilder.voxelTexSlot),
+                maxIslandDist: _voxelArchipelagoData.maxIslandDist,
+            };
+            voxelMeshBuilder.disposeMesh();
+            voxelMeshBuilder.grassGrowth.clear();
+        }
+    }
+
+    function buildInfiniteVoxelLevel() {
+        window.jumpButtonEnabled = true;
+        window.punchButtonEnabled = true;
+        setBuildButtonShown(true);
+        ground.visible = false;
+        star.visible = false;
+        window._cubesLoaded = true;
+        _voxelDecor = [];
+
+        _infSavedRadii = new Map(voxelMeshBuilder.radiusFeatureRadii);
+        voxelMeshBuilder.radiusFeatureRadii.clear();
+        voxelMeshBuilder.setCubeSize(INF_CUBE);
+        voxelMeshBuilder.setBevelRadius(window.voxelBevelRadius || 0.75);
+        voxelMeshBuilder.setBevelDetail(1); // streaming can't afford subdivision
+        voxelMeshBuilder.build({ voxels: new Map(), voxelBlockType: new Map(), voxelTexSlot: new Map() });
+        _infWorld = createInfiniteWorld(voxelMeshBuilder);
+
+        // Spawn on the first grassy column spiralling out from the origin.
+        let sx = 0, sz = 0;
+        for (let r = 0; r < 40; r++) {
+            const a = r * 2.4, x = Math.round(Math.cos(a) * r), z = Math.round(Math.sin(a) * r);
+            const h = _infWorld.height(x, z);
+            if (h >= 3 && h < 6) { sx = x; sz = z; break; }
+        }
+        _infWorld.update(sx, sz, true);
+
+        const mesh = voxelMeshBuilder.getMesh();
+        mesh.geometry.computeBoundsTree();
+        applyVoxelFoam();
+        if (char.bodyMaterials) char.bodyMaterials.forEach(mat => applyShorelineFoam(mat, { objScale: window.charFoamScale, trackGlobal: 'charFoamScale' }));
+        attachDigIndicator(mesh);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        Object.assign(mesh.userData, { groundSampleSpread: VOXEL_GROUND_SPREAD, softObstacle: true, isGroundSlab: true, isVoxelDigMesh: true });
+        const root = new THREE.Group();
+        root.add(mesh);
+        const lift = VOXEL_LEVEL_BASE + 0.5 * INF_CUBE; // underside of layer 0
+        root.position.y = lift;
+        root.updateMatrixWorld(true);
+        collidables.push(mesh);
+        levelGroup.add(root);
+
+        defaultWaterBody.uniforms.uFoamEnabled.value = 1;
+        _infWater = new THREE.Mesh(new THREE.PlaneGeometry(INF_WATER_SIZE, INF_WATER_SIZE), defaultWaterBody.waterMaterial);
+        _infWater.rotation.x = -Math.PI / 2;
+        _infWater.userData.baseUv = _infWater.geometry.attributes.uv.array.slice();
+        window._voxelWaterY = (voxelMeshBuilder.WATER_LEVEL + window.voxelWaterOffset) * INF_CUBE + lift;
+        _infWater.position.y = window._voxelWaterY;
+        levelGroup.add(_infWater);
+        linkWaterMeshToBody(_infWater, defaultWaterBody);
+
+        if (!voxelSeabedMat) voxelSeabedMat = new THREE.MeshToonMaterial({ color: 0xc9b27c, gradientMap: threeTone });
+        _infSeabed = new THREE.Mesh(new THREE.PlaneGeometry(INF_WATER_SIZE, INF_WATER_SIZE), voxelSeabedMat);
+        _infSeabed.rotation.x = -Math.PI / 2;
+        _infSeabed.position.y = VOXEL_LEVEL_BASE - 0.02;
+        _infSeabed.receiveShadow = true;
+        _infSeabed.userData.softObstacle = true;
+        collidables.push(_infSeabed);
+        levelGroup.add(_infSeabed);
+
+        _infGrass = grassMats.map(mat => {
+            const m = new THREE.InstancedMesh(grassCrossGeo, mat, INF_GRASS_CAP);
+            m.count = 0;
+            m.castShadow = false;
+            m.receiveShadow = true;
+            m.raycast = () => {};
+            m.frustumCulled = false;
+            m.userData.isGrass = true;
+            levelGroup.add(m);
+            return m;
+        });
+
+        char.group.position.set(sx * INF_CUBE, (_infWorld.topOf(sx, sz) + 0.5) * INF_CUBE + lift + 1.0, sz * INF_CUBE);
+        char.group.rotation.y = 0;
+        if (window.resetPlayerMomentum) window.resetPlayerMomentum();
+        window.compassTarget = null;
+        followInfiniteWater();
+        _infSeabed.updateMatrixWorld(true);
+    }
+
+    // The sea is one fixed-size sheet that travels with the player; sliding the
+    // UVs the opposite way keeps its pattern pinned to the world.
+    function followInfiniteWater() {
+        const px = char.group.position.x, pz = char.group.position.z;
+        _infSeabed.position.x = _infWater.position.x = px;
+        _infSeabed.position.z = _infWater.position.z = pz;
+        const uv = _infWater.geometry.attributes.uv, base = _infWater.userData.baseUv;
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, base[i * 2] + px / INF_WATER_SIZE, base[i * 2 + 1] - pz / INF_WATER_SIZE);
+        uv.needsUpdate = true;
+    }
+
+    // Placed from the grid, not by raycast, and seeded by the column, so a
+    // tuft stays where it was each time the window moves.
+    const _infM = new THREE.Matrix4(), _infP = new THREE.Vector3(), _infQ = new THREE.Quaternion(), _infS = new THREE.Vector3();
+    function rebuildInfiniteGrass() {
+        if (!_infWorld || !_infGrass.length) return;
+        _infGrass.forEach(m => { m.count = 0; });
+        const toggle = document.getElementById('toggle-grass');
+        if (!toggle || toggle.checked) {
+            const cs = INF_CUBE, lift = VOXEL_LEVEL_BASE + 0.5 * cs;
+            const inset = 0.5 - Math.min(0.45, (window.voxelBevelRadius || 0.75) / cs + 0.05);
+            _infWorld.loaded.forEach(t => _infWorld.tileColumns(t.tx, t.tz, (x, z) => {
+                const y = _infWorld.topOf(x, z);
+                if (y < 0) return;
+                const key = `${x},${y},${z}`;
+                const kind = voxelMeshBuilder.surfaceKind(key);
+                const top = (y + 0.5) * cs + lift;
+                if (kind === 'stone' || top < window._voxelWaterY + 0.1 || voxelMeshBuilder.grassGrowth.has(key)) return;
+                let seed = (Math.imul(x, 73856093) ^ Math.imul(z, 19349663)) >>> 0;
+                const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+                for (let k = 0; k < INF_TUFTS; k++) {
+                    const ox = (rand() * 2 - 1) * inset, oz = (rand() * 2 - 1) * inset;
+                    const mi = Math.floor(rand() * _infGrass.length), rot = rand() * Math.PI * 2;
+                    const size = window.grassSize * (0.65 + rand() * 0.7);
+                    const h = size * window.grassHeight * (0.8 + rand() * 0.5);
+                    if (kind === 'sand' && rand() > window.voxelSandGrass) continue;
+                    const m = _infGrass[mi];
+                    if (m.count >= INF_GRASS_CAP) continue;
+                    _infQ.setFromAxisAngle(_upVec, rot);
+                    _infS.set(size, h, size);
+                    _infP.set((x + ox) * cs, top - h * window.grassBaseSink, (z + oz) * cs);
+                    m.setMatrixAt(m.count++, _infM.compose(_infP, _infQ, _infS));
+                }
+            }));
+        }
+        _infGrass.forEach(m => { m.instanceMatrix.needsUpdate = true; });
+    }
+
+    function tickInfiniteVoxel(dt) {
+        if (!_infWorld) return;
+        const cs = INF_CUBE;
+        const moved = _infWorld.update(Math.round(char.group.position.x / cs), Math.round(char.group.position.z / cs));
+        const sprouted = voxelMeshBuilder.tickGrassGrowth(dt, window.voxelGrassRegrowSeconds);
+        if (moved || sprouted) rebuildInfiniteGrass();
+        followInfiniteWater();
     }
 
     // Drops trees onto the authored geometry: fire rays down over its
@@ -13525,6 +14012,13 @@ export function startGame(CharacterClass) {
             _voxelTreeNormal.copy(hits[0].face.normal).transformDirection(hits[0].object.matrixWorld);
             if (_voxelTreeNormal.y < GRASS_MIN_UP) continue;
             const p = hits[0].point;
+            // No trees on stone; one on sand gets earth underneath. And on a
+            // rebuild, none on top of the player who stayed put.
+            const onVoxel = hits[0].object.userData.isVoxelDigMesh
+                ? voxelMeshBuilder.voxelAtTriangle(Math.floor(hits[0].face.a / 3)) : null;
+            const kind = onVoxel ? voxelMeshBuilder.surfaceKind(`${onVoxel.x},${onVoxel.y},${onVoxel.z}`) : null;
+            if (kind === 'stone') continue;
+            if (_voxelKeepPlayer && Math.hypot(p.x - char.group.position.x, p.z - char.group.position.z) < 3) continue;
             let tooClose = false;
             for (let k = 0; k < placed.length; k++) {
                 if (placed[k].distanceTo(p) < VOXEL_TREE_MIN_GAP) { tooClose = true; break; }
@@ -13532,7 +14026,10 @@ export function startGame(CharacterClass) {
             if (tooClose) continue;
             const scale = THREE.MathUtils.lerp(window.forestMinScale, window.forestMaxScale, Math.random());
             const tree = spawnStandaloneTree(p.x, p.z, Math.random() * Math.PI * 2, scale, p.y);
-            if (tree) { placed.push(p.clone()); _voxelDecor.push(tree); }
+            if (tree) {
+                placed.push(p.clone()); _voxelDecor.push(tree);
+                if (kind === 'sand') voxelMeshBuilder.soilUnder(onVoxel.x, onVoxel.y, onVoxel.z);
+            }
         }
     }
 
@@ -19955,6 +20452,7 @@ export function startGame(CharacterClass) {
     }
 
     async function buildLevel() {
+        releaseVoxelBuilder();
         while(levelGroup.children.length > 0) levelGroup.remove(levelGroup.children[0]);
         // Both lists hold per-level objects that levelGroup's wipe above just
         // detached. Deliberately NOT ditherAlwaysOnMats: the tree materials in
@@ -20003,6 +20501,7 @@ export function startGame(CharacterClass) {
         // stale entries here would otherwise point at Object3Ds this same
         // levelGroup.remove() loop above just detached from the scene.
         waterMeshSyncs.length = 0;
+        window._voxelWaterY = null;
         // Same idea for the village level's NPC/quest/dialogue state -
         // without disposing it, switching away still left villageNpcAvatar
         // (and its group, added directly to `scene` by RemoteAvatar's own
@@ -20031,6 +20530,7 @@ export function startGame(CharacterClass) {
         else if (currentLevel === "local_forest" || currentLevel === "local_forest_free"
                  || currentLevel === "local_forest_linear") buildForestLevel();
         else if (currentLevel === "local_voxel") await buildVoxelLevel();
+        else if (currentLevel === "local_voxel_inf") buildInfiniteVoxelLevel();
         else {
             try {
                 if (currentLevel.endsWith('.js')) {
@@ -20065,7 +20565,7 @@ export function startGame(CharacterClass) {
     async function populateLevelsAndLoad() {
         console.log('[Init] populateLevelsAndLoad called, window.startLevel=' + window.startLevel);
         const select = document.getElementById('level-select');
-        select.innerHTML = '<option value="local_stairs">Level 1 (Stairs)</option><option value="local_glb">Level 2 (Model)</option><option value="local_json">Level 3 (JSON)</option><option value="local_water">Water Test</option><option value="local_village">Village</option><option value="local_forest">Forest</option><option value="local_forest_free">Forest (no story)</option><option value="local_forest_linear">Forest (linear)</option><option value="local_voxel">Voxel (authored)</option><option value="local_blank">Blank (UI screenshots)</option>';
+        select.innerHTML = '<option value="local_stairs">Level 1 (Stairs)</option><option value="local_glb">Level 2 (Model)</option><option value="local_json">Level 3 (JSON)</option><option value="local_water">Water Test</option><option value="local_village">Village</option><option value="local_forest">Forest</option><option value="local_forest_free">Forest (no story)</option><option value="local_forest_linear">Forest (linear)</option><option value="local_voxel">Voxel (authored)</option><option value="local_voxel_inf">Voxel (endless)</option><option value="local_blank">Blank (UI screenshots)</option>';
         try {
             const res = await fetch('https://api.github.com/repos/XYremesher/CustomGizmo/contents/Levels');
             if (res.ok) {
@@ -20085,7 +20585,7 @@ export function startGame(CharacterClass) {
         // window.startLevel overrides this without an edit, and
         // window.forestDebugEnd = true skips ahead to the foot of the stairs
         // with two of them already collected (see forestDebugStartAtEnd).
-        select.value = window.startLevel || 'local_forest_linear'; currentLevel = select.value;
+        select.value = window.startLevel || 'local_voxel'; currentLevel = select.value;
         console.log('[Init] currentLevel set to:', currentLevel);
         buildLevel(); // async, but initial load doesn't need to await
     }
@@ -20875,7 +21375,9 @@ export function startGame(CharacterClass) {
     // voxelMeshBuilder.removeVoxel and the aim-raycast further down (same
     // shape as carryBtn: a per-frame forward ray sets digTargetVoxel, this
     // button fires the action).
+    const mineBtn = document.getElementById('mine-btn');
     const digBtn = document.getElementById('dig-btn');
+    const placeBtn = document.getElementById('place-btn');
     // Punch's own click/charge handling lives in ClimbGame.html (tied to
     // the Character class), but its on-screen visibility is driven from
     // here since that's where isLedgeGrabbing/isCarryingObj are already
@@ -21386,21 +21888,77 @@ export function startGame(CharacterClass) {
     // just remove the targeted voxel and let the per-frame raycast above
     // re-settle digTargetVoxel/digBtn next frame against whatever is now
     // exposed.
+    // Mine button: tap = toggle mode; hold + drag = reposition cube.
+    // Horizontal drag rotates the cube around the character (voxelEditAngle).
+    // Vertical drag moves it up/down one grid step per ~55 px (voxelEditYOffset).
+    // setPointerCapture keeps events coming even if the finger slides off the button.
+    // Mine button: tap = toggle mode; hold + drag up/down = Y offset.
+    // Horizontal rotation is NOT controlled here — the cube follows
+    // char.group.rotation.y live, so turning the camera moves the cube.
+    mineBtn.addEventListener('pointerdown', (e) => {
+        _minePointerDown = true;
+        _minePointerStartY = e.clientY;
+        _mineYAtDrag = voxelEditYOffset;
+        mineBtn.setPointerCapture(e.pointerId);
+    });
+    mineBtn.addEventListener('pointermove', (e) => {
+        if (!_minePointerDown || !voxelEditMode) return;
+        const dy = e.clientY - _minePointerStartY;
+        voxelEditYOffset = _mineYAtDrag - Math.round(dy / 55);
+    });
+    mineBtn.addEventListener('pointerup', (e) => {
+        if (!_minePointerDown) return;
+        _minePointerDown = false;
+        const dy = e.clientY - _minePointerStartY;
+        if (Math.abs(dy) < 8) {
+            // Tap — toggle mode
+            voxelEditMode = !voxelEditMode;
+            mineBtn.classList.toggle('active', voxelEditMode);
+            if (voxelEditMode) {
+                voxelEditYOffset = 0;
+            } else {
+                digBtn.style.display = 'none';
+                digBtn.style.opacity = '';
+                placeBtn.style.display = 'none';
+                placeBtn.style.opacity = '';
+                if (_digIndicator) _digIndicator.visible = false;
+                digTargetVoxel = null;
+                placeTargetVoxel = null;
+            }
+        }
+    });
+    mineBtn.addEventListener('pointercancel', () => { _minePointerDown = false; });
+
     digBtn.addEventListener('pointerdown', () => {
-        if (digTargetVoxel) {
+        if (window._isVoxelRebuilding && window._isVoxelRebuilding()) return;
+        if (digTargetVoxel && voxelMeshBuilder.voxels.has(`${digTargetVoxel.x},${digTargetVoxel.y},${digTargetVoxel.z}`)) {
             voxelMeshBuilder.removeVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
-            digTargetVoxel = null;
-            digBtn.style.display = 'none';
-            // TEMP: removeVoxel's own log shows it ran, but nothing visible
-            // or physical changes - this checks whether the mesh actually in
-            // the scene/collidables is the SAME object removeVoxel just
-            // mutated, and whether the GPU-facing attributes actually moved.
-            const liveMesh = voxelMeshBuilder.getMesh();
-            console.log('dig identity check: sceneHasSameMesh=', liveMesh === window._voxelMeshBuiltThisCall,
-                'inCollidables=', collidables.includes(liveMesh),
-                'needsUpdate(position)=', liveMesh.geometry.attributes.position.needsUpdate,
-                'tris=', liveMesh.geometry.index.count / 3,
-                'boundsTree=', !!liveMesh.geometry.boundsTree);
+            clearDecorAroundVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
+            if (_infWorld) {
+                _infWorld.recordEdit(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z, null);
+                rebuildInfiniteGrass();
+            }
+            // In mine mode the cube stays in place and the animate loop refreshes
+            // button opacity next frame; don't hide the buttons or null the target.
+            if (!voxelEditMode) {
+                digTargetVoxel = null;
+                digBtn.style.display = 'none';
+            }
+        }
+    });
+
+    placeBtn.addEventListener('pointerdown', () => {
+        if (window._isVoxelRebuilding && window._isVoxelRebuilding()) return;
+        if (placeTargetVoxel && !voxelMeshBuilder.voxels.has(`${placeTargetVoxel.x},${placeTargetVoxel.y},${placeTargetVoxel.z}`)) {
+            const pv = placeTargetVoxel;
+            voxelMeshBuilder.addVoxel(pv.x, pv.y, pv.z, 'soil', undefined);
+            clearDecorAroundVoxel(pv.x, pv.y, pv.z);
+            if (_infWorld) { _infWorld.recordEdit(pv.x, pv.y, pv.z, 'soil'); rebuildInfiniteGrass(); }
+            // In mine mode buttons stay up; animate loop refreshes opacity next frame.
+            if (!voxelEditMode) {
+                placeTargetVoxel = null;
+                placeBtn.style.display = 'none';
+            }
         }
     });
 
@@ -23381,7 +23939,15 @@ export function startGame(CharacterClass) {
     // jump, snapped back to 1.0 whenever grounded.
     let airControlMult = 1.0;
     let carryTargetObj = null;
-    let digTargetVoxel = null; // {x,y,z} grid coords, or null - see the dig-targeting raycast
+    let digTargetVoxel = null; // {x,y,z} grid coords, or null
+    let placeTargetVoxel = null; // {x,y,z} grid coords for place action (same pos as dig in mine mode)
+    let _digIndicator = null; // wireframe cube showing the targeted voxel
+    let voxelEditMode = false;   // mine-mode toggle
+    let _mineLayer = null;       // grid layer the mine cube is holding, null = re-measure
+    let voxelEditYOffset = 0;    // vertical offset in grid steps (up/down drag on mine btn)
+    let _minePointerDown = false;
+    let _minePointerStartY = 0;
+    let _mineYAtDrag = 0;
     // carry-tick probe scratch - see the block that writes window.carryTickReport
     const _ctLocal = new THREE.Vector3(), _ctPrevLocal = new THREE.Vector3();
     const _ctPrevGroup = new THREE.Vector3(), _ctGroupV = new THREE.Vector3();
@@ -25382,6 +25948,8 @@ export function startGame(CharacterClass) {
         // uFoamLevel are both read straight off mesh.position.y, so moving the
         // surface afterwards would leave the foam a frame behind it.
         if (isForestLevel()) updateForestLakeSurfaces();
+        if (currentLevel === 'local_voxel') tickVoxelRegrowth(delta);
+        else if (currentLevel === 'local_voxel_inf') tickInfiniteVoxel(delta);
         waterBodies.forEach(wb => {
             wb.uniforms.uTime.value = clock.elapsedTime;
             // These aren't part of the shared foam `uniforms` object (only
@@ -27689,7 +28257,7 @@ export function startGame(CharacterClass) {
                             window._wrapTopRayLine.visible = false;
                         }
                         if (h.length > 0) debugHeightDiff = Math.abs(h[0].point.y - (char.group.position.y + 1.85));
-                        if (h.length > 0 && Math.abs(h[0].point.y - (char.group.position.y + 1.85)) < ledgeGrabTol()) {
+                        if (h.length > 0 && Math.abs(h[0].point.y - (char.group.position.y + 1.85)) < ledgeGrabTol() && !voxelLedgeBlocked(h[0].point, top.y)) {
                             const candX = sH[0].point.x + n.x*ledgeOffset;
                             const candZ = sH[0].point.z + n.z*ledgeOffset;
                             const candGroupY = h[0].point.y - 1.85;
@@ -27758,7 +28326,7 @@ export function startGame(CharacterClass) {
                                 rayDown.set(ledgeTopProbe, _downVec);
                                 const freshLedgeHits = rayDown.intersectObjects(solidCollidables);
                                 rayEnd = freshLedgeHits.length > 0 ? freshLedgeHits[0].point.clone() : ledgeTopProbe.clone().addScaledVector(_downVec, 4.0);
-                                if (freshLedgeHits.length > 0 && Math.abs(freshLedgeHits[0].point.y - (char.group.position.y + 1.85)) < ledgeGrabTol()) {
+                                if (freshLedgeHits.length > 0 && Math.abs(freshLedgeHits[0].point.y - (char.group.position.y + 1.85)) < ledgeGrabTol() && !voxelLedgeBlocked(freshLedgeHits[0].point, ledgeTopProbe.y)) {
                                     validLedgeTop = true;
                                     char.group.position.copy(_tempVec3);
                                     ledgeTarget.copy(freshLedgeHits[0].point);
@@ -27819,7 +28387,7 @@ export function startGame(CharacterClass) {
                                             const retreatLedgeProbe = retreatWallHits[0].point.clone().add(freshFwd.clone().multiplyScalar(0.2)).setY(retreatWallHits[0].point.y + 3.0);
                                             rayDown.set(retreatLedgeProbe, _downVec);
                                             const retreatLedgeHits = rayDown.intersectObjects(solidCollidables);
-                                            if (retreatLedgeHits.length > 0 && Math.abs(retreatLedgeHits[0].point.y - (char.group.position.y + 1.85)) < ledgeGrabTol()) {
+                                            if (retreatLedgeHits.length > 0 && Math.abs(retreatLedgeHits[0].point.y - (char.group.position.y + 1.85)) < ledgeGrabTol() && !voxelLedgeBlocked(retreatLedgeHits[0].point, retreatLedgeProbe.y)) {
                                                 // Eased into over a few frames
                                                 // (below, every frame) instead
                                                 // of snapped instantly - the
@@ -28032,35 +28600,77 @@ export function startGame(CharacterClass) {
                     }
                 }
 
-                // Digging: same forward ray (still set from the carry cast
-                // above, unchanged since), aimed at the live voxel level
-                // mesh specifically (userData.isVoxelDigMesh, set once in
-                // buildVoxelLevel) rather than solidCollidables - there is
-                // only ever one such mesh, so filtering an array buys
-                // nothing. hit.faceIndex maps straight back to a voxel
-                // via voxelAtTriangle (see that function's own comment for
-                // why that mapping holds through the BVH-accelerated
-                // raycast), and only soil/rock are offered - sand and
-                // every other level's geometry are never dig targets.
-                if (currentLevel === 'local_voxel' && voxelMeshBuilder.getMesh()) {
-                    const digHits = rayFwd.intersectObject(voxelMeshBuilder.getMesh(), false);
-                    const dv = (digHits.length > 0 && digHits[0].distance < 2.5 && digHits[0].faceIndex !== undefined)
-                        ? voxelMeshBuilder.voxelAtTriangle(digHits[0].faceIndex) : null;
-                    if (dv && voxelMeshBuilder.isDestructible(dv.x, dv.y, dv.z)) {
+                // Mine mode: the ⛏ button toggles voxelEditMode. While on,
+                // the wireframe cube is fixed 1 voxel in front of the
+                // character (position-based, no raycast), and both DIG and
+                // ADD buttons are always shown. DIG is full-opacity when a
+                // voxel exists at the cube; ADD when the slot is empty.
+                if ((currentLevel === 'local_voxel' || currentLevel === 'local_voxel_inf') && voxelMeshBuilder.getMesh()) {
+                    if (mineBtn) mineBtn.style.display = 'flex';
+                    if (voxelEditMode) {
+                        const cs = voxelMeshBuilder.cubeSize;
+                        const mesh = voxelMeshBuilder.getMesh();
+                        const parentPos = mesh.parent ? mesh.parent.position : { x: 0, y: 0, z: 0 };
+                        // Cube sits 1 voxel away from the character on the far side from
+                        // the camera: direction = normalize(char - camera) on XZ plane.
+                        // Rotating the camera live moves the cube to the opposite face.
+                        // voxelEditYOffset shifts it up/down in grid steps.
+                        const dcx = char.group.position.x - camera.position.x;
+                        const dcz = char.group.position.z - camera.position.z;
+                        const dlen = Math.sqrt(dcx * dcx + dcz * dcz) || 1;
+                        const twx = char.group.position.x + (dcx / dlen) * cs;
+                        const twz = char.group.position.z + (dcz / dlen) * cs;
+                        const gx = Math.round((twx - parentPos.x) / cs);
+                        // Layer the body occupies, measured half a cube above
+                        // the feet: the feet themselves sit exactly on a
+                        // rounding boundary, so any dip on a bevel dropped the
+                        // cube a layer. Held until the height has clearly moved
+                        // on (0.7, not 0.5) so it can't chatter on a slope.
+                        const bodyLayer = (char.group.position.y - parentPos.y) / cs + 0.5;
+                        if (_mineLayer === null || Math.abs(bodyLayer - _mineLayer) > 0.7) _mineLayer = Math.round(bodyLayer);
+                        const gy = _mineLayer + voxelEditYOffset;
+                        const gz = Math.round((twz - parentPos.z) / cs);
+                        digTargetVoxel  = { x: gx, y: gy, z: gz };
+                        placeTargetVoxel = { x: gx, y: gy, z: gz };
+                        if (_digIndicator) {
+                            _digIndicator.position.set(gx * cs, gy * cs, gz * cs);
+                            _digIndicator.visible = true;
+                        }
+                        const hasVoxel = voxelMeshBuilder.voxels.has(`${gx},${gy},${gz}`);
                         digBtn.style.display = 'flex';
-                        digTargetVoxel = dv;
+                        digBtn.style.opacity = hasVoxel ? '1' : '0.35';
+                        placeBtn.style.display = 'flex';
+                        placeBtn.style.opacity = !hasVoxel ? '1' : '0.35';
                     } else {
+                        _mineLayer = null;
                         digBtn.style.display = 'none';
+                        digBtn.style.opacity = '';
+                        placeBtn.style.display = 'none';
+                        placeBtn.style.opacity = '';
                         digTargetVoxel = null;
+                        placeTargetVoxel = null;
+                        if (_digIndicator) _digIndicator.visible = false;
                     }
-                } else if (digTargetVoxel || digBtn.style.display !== 'none') {
-                    digBtn.style.display = 'none';
-                    digTargetVoxel = null;
+                } else {
+                    if (mineBtn && mineBtn.style.display !== 'none') {
+                        mineBtn.style.display = 'none';
+                        mineBtn.classList.remove('active');
+                        voxelEditMode = false;
+                    }
+                    if (digTargetVoxel || digBtn.style.display !== 'none') {
+                        digBtn.style.display = 'none'; digBtn.style.opacity = '';
+                        digTargetVoxel = null;
+                        placeBtn.style.display = 'none'; placeBtn.style.opacity = '';
+                        placeTargetVoxel = null;
+                        if (_digIndicator) _digIndicator.visible = false;
+                    }
                 }
             } else if (isHoldingMovable || window.isCarryingObj || window.isCarryStarting || window.isCarryDropping) {
                 holdBtn.style.display = isHoldingMovable ? 'flex' : 'none';
                 carryBtn.style.display = 'none';
                 digBtn.style.display = 'none'; digTargetVoxel = null;
+                placeBtn.style.display = 'none'; placeTargetVoxel = null;
+                if (_digIndicator) _digIndicator.visible = false;
             }
             // Here, not earlier: carryTargetObj has just been settled for this
             // frame by the targeting above, and that is the whole input.
@@ -29086,7 +29696,7 @@ export function startGame(CharacterClass) {
                     const groundReach = window.grabFromGroundReach !== undefined ? window.grabFromGroundReach : 3.5;
                     const maxLedgeY = char.group.position.y
                         + (grabFromGround ? groundReach : remainingRise + 1.85);
-                    if (lH.length > 0 && lH[0].point.y > char.group.position.y && lH[0].point.y < maxLedgeY) {
+                    if (lH.length > 0 && lH[0].point.y > char.group.position.y && lH[0].point.y < maxLedgeY && !voxelLedgeBlocked(lH[0].point, top.y)) {
                         const hangX = wall.point.x + n.x*ledgeOffset;
                         const hangZ = wall.point.z + n.z*ledgeOffset;
                         const hangGroupY = lH[0].point.y - 1.85;

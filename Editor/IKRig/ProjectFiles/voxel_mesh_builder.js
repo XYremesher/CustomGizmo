@@ -68,7 +68,7 @@ import * as THREE from 'three';
 // (rather than a class with fields) is the honest shape: there is never a
 // second instance to keep separate.
 // ============================================================
-export const cubeSize = 3.0;
+export let cubeSize = 3.0;
 // 0.5 editor units × 1.5 (cubeSize 2.0→3.0 scale) = 0.75 world units.
 // At bevelDetail=1 (no subdivision) the rounded look comes entirely from
 // pushing vertices inward by this radius; a bigger radius = rounder edges
@@ -92,12 +92,130 @@ export const cubeSize = 3.0;
 // at all (hasVoxel sees a neighbour there, so that edge is never beveled),
 // giving a full flat band only at the seam - which is exactly why a single
 // exposed step read as unclimbable while two stacked ones didn't.
-const bevelRadius = 0.5 * 1.5;
+export let bevelRadius = 0.5 * 1.5;
 // 1 = no subdivision at all: faces are flat quads, edges are single quads,
 // corners are base polygons — zero projectToSDF calls, so removeVoxel's
 // walkVoxelList cost is dominated by enumeration, not projection.
-const bevelDetail = 1;
+export let bevelDetail = 1;
 const explodeFactor = 0; // editor-only visualization aid, always off in-game
+
+let radiusFeatureCatalog = new Map();
+let _walkOwnerFilter = null;
+
+// Before an incremental re-walk: drop every feature the region owns. The walk
+// recreates the ones that still exist from current geometry; the ones the
+// edit destroyed must not linger, or their vertex keys can match new geometry
+// at the same spot and drag it with a radius that belongs to nothing.
+function dropRegionFeatures(regionKeys) {
+    radiusFeatureCatalog.forEach((f, k) => { if (regionKeys.has(f.owner)) radiusFeatureCatalog.delete(k); });
+}
+
+// A corner/edge an edit creates has no radius of its own. Left at the default
+// next to randomized neighbours, the vertices it shares with them follow THEIR
+// transform while the rest stay put, and the bevel tears. So it takes the mean
+// radius of the features it touches (a random one only if it touches none).
+function inheritMissingRadii(regionKeys, nearKeys) {
+    const byVert = new Map();
+    radiusFeatureCatalog.forEach(f => {
+        const r = radiusFeatureRadii.get(f.key);
+        if (r === undefined || !nearKeys.has(f.owner)) return;
+        f.vertexKeys.forEach(k => { const a = byVert.get(k); if (a) { a.s += r; a.n++; } else byVert.set(k, { s: r, n: 1 }); });
+    });
+    const range = getRadiusFeatureRange();
+    radiusFeatureCatalog.forEach(f => {
+        if (!regionKeys.has(f.owner) || radiusFeatureRadii.has(f.key)) return;
+        let s = 0, n = 0;
+        f.vertexKeys.forEach(k => { const a = byVert.get(k); if (a) { s += a.s / a.n; n++; } });
+        radiusFeatureRadii.set(f.key, n ? s / n : range.min + Math.random() * (range.max - range.min));
+    });
+}
+export const radiusFeatureRadii = new Map();
+
+const _vk32 = new Float32Array(3);
+function vertKey(x, y, z) {
+    _vk32[0] = x; _vk32[1] = y; _vk32[2] = z;
+    return `${_vk32[0].toFixed(4)},${_vk32[1].toFixed(4)},${_vk32[2].toFixed(4)}`;
+}
+
+function getRadiusFeatureRange() {
+    return { min: Math.max(0.02, bevelRadius * 0.4), max: Math.min(cubeSize * 0.45, bevelRadius * 1.6) };
+}
+
+export function randomizeRadii() {
+    const range = getRadiusFeatureRange();
+    radiusFeatureCatalog.forEach(feature => {
+        radiusFeatureRadii.set(feature.key, range.min + Math.random() * (range.max - range.min));
+    });
+    console.log(`randomizeRadii: ${radiusFeatureRadii.size} features set (catalog has ${radiusFeatureCatalog.size} features), range [${range.min.toFixed(3)}, ${range.max.toFixed(3)}], bevelRadius=${bevelRadius}`);
+}
+
+export function resetRadii() {
+    radiusFeatureRadii.clear();
+}
+
+// regionKeys: only slots owned by these voxels move. nearKeys: only features
+// owned by these voxels are evaluated - wide enough to include every feature
+// that can share a vertex with the region, so the averages match a full build.
+function applyRadiusFeatureTransform(regionKeys, nearKeys) {
+    if (radiusFeatureRadii.size === 0) return;
+    const transformedPoints = new Map();
+    let featuresApplied = 0;
+    radiusFeatureCatalog.forEach(feature => {
+        if (!radiusFeatureRadii.has(feature.key)) return;
+        if (nearKeys && !nearKeys.has(feature.owner)) return;
+        featuresApplied++;
+        const scale = radiusFeatureRadii.get(feature.key) / bevelRadius;
+        feature.vertexKeys.forEach(key => {
+            const coords = key.split(',').map(Number);
+            const point = new THREE.Vector3(coords[0], coords[1], coords[2]);
+            const offset = point.clone().sub(feature.center);
+            if (feature.axis) {
+                const ax = feature.axis.clone().normalize();
+                const axial = ax.clone().multiplyScalar(offset.dot(ax));
+                point.copy(feature.center).add(axial).add(offset.sub(axial).multiplyScalar(scale));
+            } else {
+                point.copy(feature.center).add(offset.multiplyScalar(scale));
+            }
+            // A vertex shared by several features takes their AVERAGE. "Last
+            // feature wins" depended on catalog order, which an edit and a
+            // full build don't share - so the same vertex landed in two places.
+            const acc = transformedPoints.get(key);
+            if (acc) { acc.p.add(point); acc.n++; } else transformedPoints.set(key, { p: point, n: 1 });
+        });
+    });
+    transformedPoints.forEach(acc => { acc.p.divideScalar(acc.n); });
+    let vertsTransformed = 0;
+    for (let slot = 0; slot < triCount; slot++) {
+        if (triOwner[slot] === null) continue;
+        if (regionKeys && !regionKeys.has(triOwner[slot])) continue;
+        for (let c = 0; c < 3; c++) {
+            const idx = slot * 3 + c;
+            const x = position[idx * 3], y = position[idx * 3 + 1], z = position[idx * 3 + 2];
+            const key = vertKey(x, y, z);
+            const acc = transformedPoints.get(key);
+            if (acc) {
+                const transformed = acc.p;
+                const oldNK = normalKeyAt(idx), oldCK = colorKeyAt(idx);
+                groupRemove(normalGroups, oldNK, idx);
+                groupRemove(colorGroups, oldCK, idx);
+                dirtyNormalKeys.add(oldNK);
+                dirtyColorKeys.add(oldCK);
+
+                position[idx * 3] = transformed.x;
+                position[idx * 3 + 1] = transformed.y;
+                position[idx * 3 + 2] = transformed.z;
+
+                const newNK = normalKeyAt(idx), newCK = colorKeyAt(idx);
+                groupAdd(normalGroups, newNK, idx);
+                groupAdd(colorGroups, newCK, idx);
+                dirtyNormalKeys.add(newNK);
+                dirtyColorKeys.add(newCK);
+                vertsTransformed++;
+            }
+        }
+    }
+    console.log(`radiusTransform: ${featuresApplied} features applied, ${transformedPoints.size} unique points, ${vertsTransformed} vertex slots re-grouped`);
+}
 const shapeInvertConfig = {
     corner: false, innerCorner: false, creaseCorner: false,
     concaveCorner: false, saddleConcaveCorner: false,
@@ -142,9 +260,15 @@ const texturePalette = new Array(TEX_SLOT_COUNT).fill(null);
 
 // Soil: grass on exposed upward faces, dirt elsewhere - see
 // voxel_texturing.js's own comment for the full rationale, ported as-is.
-function getBlockTypeTexWeights(blockType, aboveFilled, normalY) {
+// Soil exposed by digging (or freshly placed) starts as bare dirt and greens
+// over time: 0 = dirt, 1 = grown. A voxel absent from this map is fully grown.
+// Advanced by tickGrassGrowth, which rewrites only that voxel's tex weights.
+export const grassGrowth = new Map();
+function growthOf(key) { const g = grassGrowth.get(key); return g === undefined ? 1 : g * g * (3 - 2 * g); }
+
+function getBlockTypeTexWeights(blockType, aboveFilled, normalY, growth = 1) {
     if (blockType === 'soil') {
-        const grassW = aboveFilled ? 0 : Math.max(0, normalY);
+        const grassW = aboveFilled ? 0 : Math.max(0, normalY) * growth;
         return [[GRASS_SLOT, grassW], [DIRT_SLOT, 1 - grassW]];
     }
     return null;
@@ -173,7 +297,7 @@ const _voxelTriUniforms = {
     texScale: { value: 0.5 },
 };
 export const triplanarMaterial = new THREE.MeshStandardMaterial({
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
     vertexColors: true,
     roughness: 0.9,
     metalness: 0.0,
@@ -390,16 +514,49 @@ function _projCacheKey(px, py, pz, smoothK) {
     return ((px * 100 + 0.5) | 0) + ',' + ((py * 100 + 0.5) | 0) + ',' + ((pz * 100 + 0.5) | 0) + ',' + ((smoothK * 10000 + 0.5) | 0);
 }
 
+// Only the cores around a point can decide its distance: anything three or
+// more cells away is at least two cubes off, farther than the surface the
+// point is being pulled onto. Walking every core in the level instead was
+// ~87% of a detail-2 build. The original order is kept because smoothMin
+// folds in sequence.
+const _nearCores = new WeakMap(); // voxelCores -> { grid, lists }
+const _cellKey = (x, y, z) => ((x + 32768) * 65536 + (y + 32768)) * 65536 + (z + 32768);
+function coresNear(p, voxelCores) {
+    if (voxelCores.length <= 125) return voxelCores;
+    let index = _nearCores.get(voxelCores);
+    if (!index) {
+        index = { grid: new Map(), lists: new Map() };
+        voxelCores.forEach((c, i) => index.grid.set(
+            _cellKey(Math.round(c.cx / cubeSize), Math.round(c.cy / cubeSize), Math.round(c.cz / cubeSize)), i));
+        _nearCores.set(voxelCores, index);
+    }
+    const x = Math.round(p.x / cubeSize), y = Math.round(p.y / cubeSize), z = Math.round(p.z / cubeSize);
+    const key = _cellKey(x, y, z);
+    let list = index.lists.get(key);
+    if (!list) {
+        const found = [];
+        for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) for (let dz = -2; dz <= 2; dz++) {
+            const i = index.grid.get(_cellKey(x + dx, y + dy, z + dz));
+            if (i !== undefined) found.push(i);
+        }
+        found.sort((a, b) => a - b);
+        list = found.length ? found.map(i => voxelCores[i]) : voxelCores;
+        index.lists.set(key, list);
+    }
+    return list;
+}
+
 function projectToSDF(p, voxelCores, smoothK = 0) {
     const inKey = _projCacheKey(p.x, p.y, p.z, smoothK);
     const cached = _projCache.get(inKey);
     if (cached) { _projCacheHits++; return cached.clone(); }
     _projCacheMisses++;
 
+    const cores = coresNear(p, voxelCores);
     const getSDF = (px, py, pz) => {
         let minDist = Infinity;
-        for (let i = 0; i < voxelCores.length; i++) {
-            const core = voxelCores[i];
+        for (let i = 0; i < cores.length; i++) {
+            const core = cores[i];
             let dx = 0;
             if (px < core.cx - core.nx) dx = (core.cx - core.nx) - px;
             else if (px > core.cx + core.px) dx = px - (core.cx + core.px);
@@ -561,7 +718,7 @@ function pickQuadDiagonalOrder(q0, q1, q2, q3, normal) {
     return useDiag02 ? [q0, q1, q2, q3] : [q1, q2, q3, q0];
 }
 
-function subdivideTriangle(A, B, C, depth, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK) {
+function subdivideTriangle(A, B, C, depth, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK, radiusFeature = null) {
     if (depth === 0) {
         let fA = A, fB = B, fC = C;
         if (isInverted && plane && plane.normal.lengthSq() > 0.001) {
@@ -569,7 +726,7 @@ function subdivideTriangle(A, B, C, depth, color, vx, vy, vz, normal, voxelCores
             const refB = new THREE.Vector3(); plane.projectPoint(B, refB); fB = refB.clone().multiplyScalar(2).sub(B);
             const refC = new THREE.Vector3(); plane.projectPoint(C, refC); fC = refC.clone().multiplyScalar(2).sub(C);
         }
-        addPolygon([fA, fB, fC], color, vx, vy, vz, normal);
+        addPolygon([fA, fB, fC], color, vx, vy, vz, normal, radiusFeature);
         return;
     }
     const pullFactor = radialBias !== undefined ? radialBias : 1;
@@ -586,13 +743,13 @@ function subdivideTriangle(A, B, C, depth, color, vx, vy, vz, normal, voxelCores
     const AB = midOf(A, B, pullFactor);
     const BC = midOf(B, C, 1);
     const CA = midOf(C, A, pullFactor);
-    subdivideTriangle(A, AB, CA, depth - 1, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK);
-    subdivideTriangle(B, BC, AB, depth - 1, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK);
-    subdivideTriangle(C, CA, BC, depth - 1, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK);
-    subdivideTriangle(AB, BC, CA, depth - 1, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK);
+    subdivideTriangle(A, AB, CA, depth - 1, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK, radiusFeature);
+    subdivideTriangle(B, BC, AB, depth - 1, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK, radiusFeature);
+    subdivideTriangle(C, CA, BC, depth - 1, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK, radiusFeature);
+    subdivideTriangle(AB, BC, CA, depth - 1, color, vx, vy, vz, normal, voxelCores, plane, isInverted, boundaryCache, radialBias, smoothK, radiusFeature);
 }
 
-function buildSpherifiedCornerCap(sphereCenter, R, axisD, axisU, axisV, gridN, color, vx, vy, vz, referenceNormal, boundaryCache, voxelCores, smoothK, dPt, uPt, vPt) {
+function buildSpherifiedCornerCap(sphereCenter, R, axisD, axisU, axisV, gridN, color, vx, vy, vz, referenceNormal, boundaryCache, voxelCores, smoothK, dPt, uPt, vPt, radiusFeature = null) {
     function bisectPoint(A, B, frac) {
         if (frac <= 0) return A;
         if (frac >= 1) return B;
@@ -631,7 +788,7 @@ function buildSpherifiedCornerCap(sphereCenter, R, axisD, axisU, axisV, gridN, c
         for (let i = 0; i < gridN - 1; i++) {
             for (let j = 0; j < gridN - 1; j++) {
                 const p00 = grid[i][j], p10 = grid[i + 1][j], p11 = grid[i + 1][j + 1], p01 = grid[i][j + 1];
-                addPolygon([p00, p10, p11, p01], color, vx, vy, vz, referenceNormal);
+                addPolygon([p00, p10, p11, p01], color, vx, vy, vz, referenceNormal, radiusFeature);
             }
         }
     }
@@ -857,7 +1014,7 @@ function resolveDirtyGroups() {
 // colorByVoxel is unconditionally true for this live level, that overwrite
 // pass is equivalent to just computing it once, right here) and calls
 // allocTriangle per resulting triangle.
-function addPolygon(pts, baseColor, vx, vy, vz, referenceNormal = null) {
+function addPolygon(pts, baseColor, vx, vy, vz, referenceNormal = null, radiusFeature = null) {
     if (pts.length < 3) return;
     const normal = new THREE.Vector3();
     for (let i = 0; i < pts.length; i++) {
@@ -875,13 +1032,30 @@ function addPolygon(pts, baseColor, vx, vy, vz, referenceNormal = null) {
     const offset = normal.clone().multiplyScalar(explodeFactor * 0.45); // explodeFactor is always 0 in-game, kept for parity
     const shiftedPts = pts.map(p => p.clone().add(offset));
 
+    if (radiusFeature) {
+        let feature = radiusFeatureCatalog.get(radiusFeature.key);
+        if (!feature) {
+            feature = {
+                key: radiusFeature.key,
+                owner: `${vx},${vy},${vz}`,
+                type: radiusFeature.type,
+                center: radiusFeature.center.clone(),
+                axis: radiusFeature.axis ? radiusFeature.axis.clone() : null,
+                radialAxis: radiusFeature.radialAxis.clone(),
+                vertexKeys: new Set()
+            };
+            radiusFeatureCatalog.set(feature.key, feature);
+        }
+        shiftedPts.forEach(point => feature.vertexKeys.add(vertKey(point.x, point.y, point.z)));
+    }
+
     const triPts = shiftedPts.length === 4
         ? pickQuadDiagonalOrder(shiftedPts[0], shiftedPts[1], shiftedPts[2], shiftedPts[3], normal)
         : shiftedPts;
 
     const key = `${vx},${vy},${vz}`;
     const blockType = voxelBlockType.get(key);
-    const blockWeights = blockType ? getBlockTypeTexWeights(blockType, hasVoxel(vx, vy + 1, vz), normal.y) : null;
+    const blockWeights = blockType ? getBlockTypeTexWeights(blockType, hasVoxel(vx, vy + 1, vz), normal.y, growthOf(key)) : null;
     const texW6 = new Array(6).fill(0);
     if (blockWeights) {
         for (const [slot, w] of blockWeights) if (w > 0) texW6[slot] += w;
@@ -948,14 +1122,27 @@ function walkVoxelList(coords) {
             if (Math.abs(D.x) > 0.5) U.set(0, 1, 0); else if (Math.abs(D.y) > 0.5) U.set(0, 0, 1); else U.set(1, 0, 0);
             const V = new THREE.Vector3().crossVectors(D, U).round();
 
-            const p1 = getFaceVertex(vx, vy, vz, D, U, V), p2 = getFaceVertex(vx, vy, vz, D, U.clone().negate(), V);
-            const p3 = getFaceVertex(vx, vy, vz, D, U.clone().negate(), V.clone().negate()), p4 = getFaceVertex(vx, vy, vz, D, U, V.clone().negate());
-            addPolygon([p1, p2, p3, p4], whiteColor, vx, vy, vz);
+            const selfKey = `${vx},${vy},${vz}`;
+            if (!_walkOwnerFilter || _walkOwnerFilter.has(selfKey)) {
+                const p1 = getFaceVertex(vx, vy, vz, D, U, V), p2 = getFaceVertex(vx, vy, vz, D, U.clone().negate(), V);
+                const p3 = getFaceVertex(vx, vy, vz, D, U.clone().negate(), V.clone().negate()), p4 = getFaceVertex(vx, vy, vz, D, U, V.clone().negate());
+                addPolygon([p1, p2, p3, p4], whiteColor, vx, vy, vz);
+            }
 
             [U, V, U.clone().negate(), V.clone().negate()].forEach(E => {
                 const bE = hasVoxel(vx + E.x, vy + E.y, vz + E.z), bED = hasVoxel(vx + E.x + D.x, vy + E.y + D.y, vz + E.z + D.z);
                 let isConcave = false;
                 if (!bE) { /* convex, keep going */ } else if (bE && bED) isConcave = true; else return;
+                // A concave edge is reachable from both voxels it joins. Only
+                // the smaller key emits it, so its owner never depends on walk
+                // order - otherwise a dig re-emitted edges still owned (and
+                // kept) by a voxel outside its region: two copies, z-fighting.
+                if (isConcave && `${vx + E.x + D.x},${vy + E.y + D.y},${vz + E.z + D.z}` < selfKey) return;
+                // Context-ring voxels (incremental walk) are walked only so the
+                // corners being rebuilt find their neighbours' edge midpoints in
+                // boundaryCache - their own triangles were never removed.
+                const emit = !_walkOwnerFilter || _walkOwnerFilter.has(selfKey);
+                if (!emit && bevelDetail === 1) return;
 
                 let edgeKey = `${vx},${vy},${vz}_${D.x},${D.y},${D.z}`;
                 let f2 = isConcave ? `${vx + E.x + D.x},${vy + E.y + D.y},${vz + E.z + D.z}_${-E.x},${-E.y},${-E.z}` : `${vx},${vy},${vz}_${E.x},${E.y},${E.z}`;
@@ -973,6 +1160,11 @@ function walkVoxelList(coords) {
                     p2b = getFaceVertex(vx + E.x + D.x, vy + E.y + D.y, vz + E.z + D.z, E.clone().negate(), D.clone().negate(), axis);
                 }
                 if (!(p1a && p1b && p2a && p2b)) return;
+
+                const edgeCenter = p1a.clone().add(p1b).add(p2a).add(p2b).multiplyScalar(0.25);
+                const edgeRadialAxis = D.clone().add(E).normalize();
+                if (edgeRadialAxis.lengthSq() < 1e-8) edgeRadialAxis.set(0, 1, 0);
+                const edgeFeature = { key: `edge:${edgeKey}`, type: 'edge', center: edgeCenter, axis: axis.clone(), radialAxis: edgeRadialAxis };
 
                 const segments = Math.pow(2, bevelDetail - 1);
                 const isInvertedEdge = isConcave ? shapeInvertConfig.concaveEdge : shapeInvertConfig.edge;
@@ -1001,11 +1193,11 @@ function walkVoxelList(coords) {
                     }
                     cacheAllMidpoints(profileA, boundaryCache);
                     cacheAllMidpoints(profileB, boundaryCache);
-                    for (let i = 0; i < segments; i++) {
-                        addPolygon([profileA[i], profileB[i], profileB[i + 1], profileA[i + 1]], whiteColor, vx, vy, vz, null);
+                    if (emit) for (let i = 0; i < segments; i++) {
+                        addPolygon([profileA[i], profileB[i], profileB[i + 1], profileA[i + 1]], whiteColor, vx, vy, vz, null, edgeFeature);
                     }
-                } else {
-                    addPolygon([p1a, p1b, p2a, p2b], whiteColor, vx, vy, vz, null);
+                } else if (emit) {
+                    addPolygon([p1a, p1b, p2a, p2b], whiteColor, vx, vy, vz, null, edgeFeature);
                 }
             });
         });
@@ -1014,6 +1206,7 @@ function walkVoxelList(coords) {
     const corners = new Set();
     coords.forEach(({ x: vx, y: vy, z: vz }) => {
         if (!hasVoxel(vx, vy, vz)) return;
+        if (_walkOwnerFilter && !_walkOwnerFilter.has(`${vx},${vy},${vz}`)) return;
         for (let dx of [-0.5, 0.5]) for (let dy of [-0.5, 0.5]) for (let dz of [-0.5, 0.5]) corners.add(`${vx + dx},${vy + dy},${vz + dz}`);
     });
 
@@ -1043,6 +1236,9 @@ function walkVoxelList(coords) {
             const uniqueCornerKey = `${cx},${cy},${cz}[${comp.map(v => v.key).sort().join('|')}]`;
             if (emittedCorners.has(uniqueCornerKey)) return;
             emittedCorners.add(uniqueCornerKey);
+            // Owned by comp[0]. Outside an incremental region its triangles
+            // were never removed, so emitting again would duplicate them.
+            if (_walkOwnerFilter && !_walkOwnerFilter.has(comp[0].key)) return;
 
             const compCores = comp.map(m => voxelCoreMap.get(m.key)).filter(Boolean);
             let cornerPts = [];
@@ -1077,6 +1273,13 @@ function walkVoxelList(coords) {
             averageDir.normalize();
             if (averageDir.lengthSq() < 0.001) averageDir = center.clone().sub(voxelCentroid).normalize();
             if (averageDir.lengthSq() < 0.001) averageDir.set(0, 1, 0);
+            const cornerFeature = {
+                key: `corner:${uniqueCornerKey}`,
+                type: 'corner',
+                center: center.clone(),
+                axis: null,
+                radialAxis: averageDir.clone()
+            };
 
             const up = Math.abs(averageDir.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
             const right = new THREE.Vector3().crossVectors(up, averageDir).normalize();
@@ -1146,7 +1349,7 @@ function walkVoxelList(coords) {
                     const dPt = getFaceVertex(cornerMember.x, cornerMember.y, cornerMember.z, axisD, axisU, axisV);
                     const uPt = getFaceVertex(cornerMember.x, cornerMember.y, cornerMember.z, axisU, axisD, axisV);
                     const vPt = getFaceVertex(cornerMember.x, cornerMember.y, cornerMember.z, axisV, axisD, axisU);
-                    buildSpherifiedCornerCap(sphereCenter, bevelRadius, axisD, axisU, axisV, gridN, whiteColor, cornerMember.x, cornerMember.y, cornerMember.z, averageDir, boundaryCache, compCores, cornerSmoothK, dPt, uPt, vPt);
+                    buildSpherifiedCornerCap(sphereCenter, bevelRadius, axisD, axisU, axisV, gridN, whiteColor, cornerMember.x, cornerMember.y, cornerMember.z, averageDir, boundaryCache, compCores, cornerSmoothK, dPt, uPt, vPt, cornerFeature);
                 } else if (cornerPts.length >= 5 && activeKey !== 'innerCorner' && activeKey !== 'extrusionCorner' && subdivisionDepth < 2) {
                     const projCenterN = center.clone();
                     const n = cornerPts.length;
@@ -1158,40 +1361,61 @@ function walkVoxelList(coords) {
                     }
                     for (let i = 0; i < n; i++) {
                         const bcPrev = bcMidN[(i - 1 + n) % n], bcNext = bcMidN[i];
-                        addPolygon([bcPrev, cornerPts[i], bcNext, projCenterN], whiteColor, comp[0].x, comp[0].y, comp[0].z, averageDir);
+                        addPolygon([bcPrev, cornerPts[i], bcNext, projCenterN], whiteColor, comp[0].x, comp[0].y, comp[0].z, averageDir, cornerFeature);
                     }
                 } else if (cornerPts.length === 3) {
                     const plane = new THREE.Plane().setFromCoplanarPoints(cornerPts[0], cornerPts[1], cornerPts[2]);
-                    subdivideTriangle(cornerPts[0], cornerPts[1], cornerPts[2], subdivisionDepth, whiteColor, comp[0].x, comp[0].y, comp[0].z, averageDir, compCores, plane, isInverted, boundaryCache, undefined, cornerSmoothK);
+                    subdivideTriangle(cornerPts[0], cornerPts[1], cornerPts[2], subdivisionDepth, whiteColor, comp[0].x, comp[0].y, comp[0].z, averageDir, compCores, plane, isInverted, boundaryCache, undefined, cornerSmoothK, cornerFeature);
                 } else if (cornerPts.length === 4) {
                     const sharedPlane4 = new THREE.Plane().setFromNormalAndCoplanarPoint(averageDir.clone(), center);
-                    subdivideTriangle(cornerPts[0], cornerPts[1], cornerPts[2], subdivisionDepth, whiteColor, comp[0].x, comp[0].y, comp[0].z, averageDir, compCores, sharedPlane4, isInverted, boundaryCache, undefined, cornerSmoothK);
-                    subdivideTriangle(cornerPts[0], cornerPts[2], cornerPts[3], subdivisionDepth, whiteColor, comp[0].x, comp[0].y, comp[0].z, averageDir, compCores, sharedPlane4, isInverted, boundaryCache, undefined, cornerSmoothK);
+                    subdivideTriangle(cornerPts[0], cornerPts[1], cornerPts[2], subdivisionDepth, whiteColor, comp[0].x, comp[0].y, comp[0].z, averageDir, compCores, sharedPlane4, isInverted, boundaryCache, undefined, cornerSmoothK, cornerFeature);
+                    subdivideTriangle(cornerPts[0], cornerPts[2], cornerPts[3], subdivisionDepth, whiteColor, comp[0].x, comp[0].y, comp[0].z, averageDir, compCores, sharedPlane4, isInverted, boundaryCache, undefined, cornerSmoothK, cornerFeature);
                 } else {
                     const n = cornerPts.length;
                     const apex = projectToSDF(center.clone(), compCores, cornerSmoothK);
                     const sharedPlaneN = new THREE.Plane().setFromNormalAndCoplanarPoint(averageDir.clone(), center);
-                    for (let i = 0; i < n; i++) subdivideTriangle(apex, cornerPts[i], cornerPts[(i + 1) % n], subdivisionDepth, whiteColor, comp[0].x, comp[0].y, comp[0].z, averageDir, compCores, sharedPlaneN, isInverted, boundaryCache, undefined, cornerSmoothK);
+                    for (let i = 0; i < n; i++) subdivideTriangle(apex, cornerPts[i], cornerPts[(i + 1) % n], subdivisionDepth, whiteColor, comp[0].x, comp[0].y, comp[0].z, averageDir, compCores, sharedPlaneN, isInverted, boundaryCache, undefined, cornerSmoothK, cornerFeature);
                 }
             } else {
-                if (cornerPts.length === 3) addPolygon([cornerPts[0], cornerPts[1], cornerPts[2]], whiteColor, comp[0].x, comp[0].y, comp[0].z, averageDir);
-                else if (cornerPts.length === 4) addPolygon([cornerPts[0], cornerPts[1], cornerPts[2], cornerPts[3]], whiteColor, comp[0].x, comp[0].y, comp[0].z, averageDir);
+                if (cornerPts.length === 3) addPolygon([cornerPts[0], cornerPts[1], cornerPts[2]], whiteColor, comp[0].x, comp[0].y, comp[0].z, averageDir, cornerFeature);
+                else if (cornerPts.length === 4) addPolygon([cornerPts[0], cornerPts[1], cornerPts[2], cornerPts[3]], whiteColor, comp[0].x, comp[0].y, comp[0].z, averageDir, cornerFeature);
                 else {
                     const projCenter = center.clone();
-                    for (let i = 0; i < cornerPts.length; i++) addPolygon([projCenter, cornerPts[i], cornerPts[(i + 1) % cornerPts.length]], whiteColor, comp[0].x, comp[0].y, comp[0].z, averageDir);
+                    for (let i = 0; i < cornerPts.length; i++) addPolygon([projCenter, cornerPts[i], cornerPts[(i + 1) % cornerPts.length]], whiteColor, comp[0].x, comp[0].y, comp[0].z, averageDir, cornerFeature);
                 }
             }
         });
     });
 }
 
-// Every coordinate within Chebyshev distance 1 of (x,y,z), i.e. the 3x3x3
-// neighbourhood including itself (27 cells) - see the module header for
-// why this is the correct (not just convenient) affected-region bound.
-function neighborhood27(x, y, z) {
+// Every coordinate within Chebyshev distance r of (x,y,z).
+function neighborhood(x, y, z, r) {
     const out = [];
-    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) out.push({ x: x + dx, y: y + dy, z: z + dz });
+    for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) out.push({ x: x + dx, y: y + dy, z: z + dz });
     return out;
+}
+
+// Incremental re-mesh around one edited voxel. The REGION (distance 2) is
+// stripped and re-emitted: a feature the edit changes touches a voxel next to
+// it, so its owner can be two cells out. At subdivision > 1 a CONTEXT ring
+// (distance 3) is walked too, emitting nothing, so the region's border sees
+// the same SDF cores and cached edge midpoints a full build would.
+function remeshAround(x, y, z, editVoxel) {
+    const region = neighborhood(x, y, z, 2);
+    const regionKeys = new Set();
+    region.forEach(({ x: rx, y: ry, z: rz }) => { const rk = `${rx},${ry},${rz}`; regionKeys.add(rk); removeTrianglesOwnedBy(rk); });
+    editVoxel();
+    dropRegionFeatures(regionKeys);
+    _walkOwnerFilter = regionKeys;
+    try { walkVoxelList(bevelDetail > 1 ? neighborhood(x, y, z, 3) : region); }
+    finally { _walkOwnerFilter = null; }
+    if (radiusFeatureRadii.size) {
+        const nearKeys = new Set(neighborhood(x, y, z, 4).map(c => `${c.x},${c.y},${c.z}`));
+        inheritMissingRadii(regionKeys, nearKeys);
+        applyRadiusFeatureTransform(regionKeys, nearKeys);
+    }
+    resolveDirtyGroups();
+    syncGeometry(false);
 }
 
 // ============================================================
@@ -1353,6 +1577,7 @@ export function build(voxelData) {
     triOwner.length = 0; voxelToTriangles.clear();
     normalGroups.clear(); colorGroups.clear();
     dirtyNormalKeys = new Set(); dirtyColorKeys = new Set();
+    radiusFeatureCatalog = new Map();
 
     growCapacity(voxels.size * 30);
 
@@ -1363,16 +1588,19 @@ export function build(voxelData) {
     const _b0 = performance.now();
     walkVoxelList(allCoords);
     const _b1 = performance.now();
+    applyRadiusFeatureTransform();
+    const _b1b = performance.now();
     resolveDirtyGroups();
     const _b2 = performance.now();
     syncGeometry(true);
     const _b3 = performance.now();
-    
+
     const walkMs = (_b1-_b0).toFixed(0);
-    const resolveMs = (_b2-_b1).toFixed(0);
+    const radiusMs = (_b1b-_b1).toFixed(0);
+    const resolveMs = (_b2-_b1b).toFixed(0);
     const syncMs = (_b3-_b2).toFixed(0);
     const totalMs = (_b3-_b0).toFixed(0);
-    console.log(`build breakdown: walk ${walkMs}ms (${(walkMs/totalMs*100).toFixed(0)}%)  resolve ${resolveMs}ms (${(resolveMs/totalMs*100).toFixed(0)}%)  sync ${syncMs}ms (${(syncMs/totalMs*100).toFixed(0)}%)  total ${totalMs}ms  voxels=${voxels.size}  tris=${triCount}  proj hits/misses=${_projCacheHits}/${_projCacheMisses}`);
+    console.log(`build breakdown: walk ${walkMs}ms  radius ${radiusMs}ms  resolve ${resolveMs}ms  sync ${syncMs}ms  total ${totalMs}ms  voxels=${voxels.size}  tris=${triCount}  features=${radiusFeatureCatalog.size}  proj hits/misses=${_projCacheHits}/${_projCacheMisses}`);
     return mesh;
 }
 
@@ -1380,27 +1608,68 @@ export function build(voxelData) {
 // (no-op) if there is nothing there or it isn't destructible - callers
 // should check isDestructible() themselves before showing a "Dig" prompt,
 // but this stays safe to call unconditionally too.
+// Many voxels at once (terrain streaming): same strip-and-re-emit as
+// remeshAround, over the union of every changed cell's neighbourhood.
+export function updateVoxels(removes, adds) {
+    const changed = removes.concat(adds);
+    const cellsWithin = (r) => {
+        const out = new Map();
+        for (const c of changed) {
+            for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) {
+                const k = `${c.x + dx},${c.y + dy},${c.z + dz}`;
+                if (!out.has(k)) out.set(k, { x: c.x + dx, y: c.y + dy, z: c.z + dz });
+            }
+        }
+        return out;
+    };
+    const region = cellsWithin(2);
+    const regionKeys = new Set(region.keys());
+    regionKeys.forEach(removeTrianglesOwnedBy);
+    for (const { key } of removes) {
+        voxels.delete(key); voxelBlockType.delete(key); voxelTexSlot.delete(key); voxelColors.delete(key);
+        grassGrowth.delete(key);
+    }
+    for (const a of adds) {
+        voxels.set(a.key, true);
+        if (a.type) voxelBlockType.set(a.key, a.type);
+        if (a.slot !== undefined) voxelTexSlot.set(a.key, a.slot);
+    }
+    dropRegionFeatures(regionKeys);
+    _walkOwnerFilter = regionKeys;
+    try { walkVoxelList(Array.from((bevelDetail > 1 ? cellsWithin(3) : region).values())); }
+    finally { _walkOwnerFilter = null; }
+    resolveDirtyGroups();
+    // Frees the old GPU buffers; syncGeometry makes new attributes every
+    // time, and streaming does this over and over.
+    geometry.dispose();
+    syncGeometry(false);
+}
+
 export function removeVoxel(x, y, z) {
     const key = `${x},${y},${z}`;
     if (!voxels.has(key)) return false;
-
     const t0 = performance.now();
-    const region = neighborhood27(x, y, z);
-    // Strip BEFORE deleting the voxel so freeTriangle's own bookkeeping
-    // (which never calls hasVoxel) has nothing to race against, then
-    // delete the voxel so every hasVoxel() the re-walk makes already sees
-    // the hole.
-    region.forEach(({ x: rx, y: ry, z: rz }) => removeTrianglesOwnedBy(`${rx},${ry},${rz}`));
-    voxels.delete(key); voxelBlockType.delete(key); voxelTexSlot.delete(key); voxelColors.delete(key);
-    const t1 = performance.now();
+    remeshAround(x, y, z, () => {
+        voxels.delete(key); voxelBlockType.delete(key); voxelTexSlot.delete(key); voxelColors.delete(key);
+        grassGrowth.delete(key);
+        const belowKey = `${x},${y - 1},${z}`;
+        if (voxelBlockType.get(belowKey) === 'soil') grassGrowth.set(belowKey, 0);
+    });
+    console.log(`dig ${key}: ${(performance.now() - t0).toFixed(1)}ms`);
+    return true;
+}
 
-    walkVoxelList(region);
-    const t2 = performance.now();
-    resolveDirtyGroups();
-    const t3 = performance.now();
-    syncGeometry(false);
-    const t4 = performance.now();
-    console.log(`dig ${key}: strip ${(t1-t0).toFixed(1)}ms  walk ${(t2-t1).toFixed(1)}ms  resolve ${(t3-t2).toFixed(1)}ms  sync ${(t4-t3).toFixed(1)}ms  TOTAL ${(t4-t0).toFixed(1)}ms  projCache hits=${_projCacheHits} misses=${_projCacheMisses}`);
+export function addVoxel(x, y, z, blockType, texSlot) {
+    const key = `${x},${y},${z}`;
+    if (voxels.has(key)) return false;
+    const t0 = performance.now();
+    remeshAround(x, y, z, () => {
+        voxels.set(key, true);
+        if (blockType) voxelBlockType.set(key, blockType);
+        if (texSlot !== undefined) voxelTexSlot.set(key, texSlot);
+        if (blockType === 'soil') grassGrowth.set(key, 0);
+    });
+    console.log(`place ${key}: ${(performance.now() - t0).toFixed(1)}ms`);
     return true;
 }
 
@@ -1426,6 +1695,23 @@ export function isDestructible(x, y, z) {
 // owns 3 never-reused vertex slots - see the module header), faceIndex*3
 // is exactly the global vertex index of that triangle's first corner,
 // i.e. faceIndex IS the triangle slot.
+export function surfaceKind(key) {
+    const slot = voxelTexSlot.get(key);
+    return slot === SAND_SLOT ? 'sand' : slot === STONE_SLOT ? 'stone' : 'soil';
+}
+// Earth under a tree that stands on sand. Only fully enclosed voxels are
+// retyped: they have no faces yet, so nothing visibly changes until a dig.
+export function soilUnder(x, y, z) {
+    for (let yy = y - 1; yy >= 0; yy--) {
+        const k = `${x},${yy},${z}`;
+        if (!voxels.has(k)) continue;
+        const enclosed = hasVoxel(x + 1, yy, z) && hasVoxel(x - 1, yy, z) && hasVoxel(x, yy, z + 1)
+            && hasVoxel(x, yy, z - 1) && hasVoxel(x, yy + 1, z) && (yy === 0 || hasVoxel(x, yy - 1, z));
+        if (!enclosed) continue;
+        voxelTexSlot.delete(k);
+        voxelBlockType.set(k, 'soil');
+    }
+}
 export function voxelAtTriangle(faceIndex) {
     const key = triOwner[faceIndex];
     if (!key) return null;
@@ -1433,7 +1719,93 @@ export function voxelAtTriangle(faceIndex) {
     return { x, y, z };
 }
 
+function recomputeSoilTexW(key) {
+    const set = voxelToTriangles.get(key);
+    if (!set || voxelBlockType.get(key) !== 'soil') return;
+    const [vx, vy, vz] = key.split(',').map(Number);
+    const above = hasVoxel(vx, vy + 1, vz);
+    const g = growthOf(key);
+    for (const slot of set) {
+        for (let c = 0; c < 3; c++) {
+            const idx = slot * 3 + c;
+            for (let ch = 0; ch < 6; ch++) rawTexW[idx * 6 + ch] = 0;
+            for (const [s, w] of getBlockTypeTexWeights('soil', above, rawNormal[idx * 3 + 1], g)) rawTexW[idx * 6 + s] += w;
+            dirtyColorKeys.add(colorKeyAt(idx));
+        }
+    }
+}
+
+// Texture refresh is throttled: a full tex-weight upload every frame would
+// cost far more than the slow fade it shows.
+const GROWTH_REFRESH_SECONDS = 0.5;
+const SPROUT_AT = 0.5;
+let _growthRefreshAccum = 0;
+const _growthDirty = new Set();
+export function tickGrassGrowth(dt, secondsToGrow) {
+    if (!geometry || (grassGrowth.size === 0 && _growthDirty.size === 0)) return null;
+    const rate = dt / Math.max(0.1, secondsToGrow);
+    let sprouted = null;
+    for (const [key, g] of grassGrowth) {
+        if (!voxels.has(key)) { grassGrowth.delete(key); continue; }
+        const ng = Math.min(1, g + rate);
+        if (g < SPROUT_AT && ng >= SPROUT_AT) (sprouted || (sprouted = [])).push(key);
+        if (ng >= 1) grassGrowth.delete(key); else grassGrowth.set(key, ng);
+        _growthDirty.add(key);
+    }
+    _growthRefreshAccum += dt;
+    if (_growthRefreshAccum >= GROWTH_REFRESH_SECONDS && _growthDirty.size) {
+        _growthRefreshAccum = 0;
+        _growthDirty.forEach(recomputeSoilTexW);
+        _growthDirty.clear();
+        resolveDirtyGroups();
+        const a = geometry.attributes.texWeightsA, b = geometry.attributes.texWeightsB;
+        if (a.array === finalTexWA && b.array === finalTexWB) { a.needsUpdate = true; b.needsUpdate = true; }
+        else {
+            geometry.setAttribute('texWeightsA', new THREE.BufferAttribute(finalTexWA, 4));
+            geometry.setAttribute('texWeightsB', new THREE.BufferAttribute(finalTexWB, 4));
+        }
+    }
+    return sprouted;
+}
+
 export function getMesh() { return mesh; }
+
+export function setCubeSize(size) { cubeSize = size; }
+export function setBevelRadius(r) { bevelRadius = r; }
+export function setBevelDetail(d) { bevelDetail = Math.max(1, Math.min(3, Math.round(d))); }
+
+// Tears down the mesh and resets all geometry state so the next build()
+// call starts completely fresh (used when changing cubeSize or seed).
+export function disposeMesh() {
+    if (mesh) {
+        if (mesh.parent) mesh.parent.remove(mesh);
+        if (geometry) geometry.dispose();
+    }
+    mesh = null;
+    geometry = null;
+    triCount = 0;
+    freeSlots.length = 0;
+    triOwner.length = 0;
+    voxelToTriangles.clear();
+    normalGroups.clear();
+    colorGroups.clear();
+    dirtyNormalKeys = new Set();
+    dirtyColorKeys = new Set();
+    triCapacity = INITIAL_TRI_CAPACITY;
+    vertCapacity = triCapacity * 3;
+    position    = new Float32Array(vertCapacity * 3);
+    rawNormal   = new Float32Array(vertCapacity * 3);
+    finalNormal = new Float32Array(vertCapacity * 3);
+    rawColor    = new Float32Array(vertCapacity * 3);
+    finalColor  = new Float32Array(vertCapacity * 3);
+    rawTexW     = new Float32Array(vertCapacity * 6);
+    finalTexWA  = new Float32Array(vertCapacity * 4);
+    finalTexWB  = new Float32Array(vertCapacity * 4);
+    indexArr    = new Uint32Array(vertCapacity);
+    for (let i = 0; i < vertCapacity; i++) indexArr[i] = i;
+    voxels.clear(); voxelBlockType.clear(); voxelTexSlot.clear(); voxelColors.clear();
+    radiusFeatureCatalog = new Map();
+}
 
 function syncGeometry(isFirstBuild) {
     if (isFirstBuild || !geometry) {
@@ -1451,20 +1823,18 @@ function syncGeometry(isFirstBuild) {
         // A capacity grow reallocated the typed arrays - the OLD
         // BufferAttribute objects are still pointing at the old (now
         // orphaned) arrays, so they must be reassigned, not just flagged.
-        if (geometry.attributes.position.array !== position) {
-            geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
-            geometry.setAttribute('normal', new THREE.BufferAttribute(finalNormal, 3));
-            geometry.setAttribute('color', new THREE.BufferAttribute(finalColor, 3));
-            geometry.setAttribute('texWeightsA', new THREE.BufferAttribute(finalTexWA, 4));
-            geometry.setAttribute('texWeightsB', new THREE.BufferAttribute(finalTexWB, 4));
-            geometry.setIndex(new THREE.BufferAttribute(indexArr, 1));
-        } else {
-            geometry.attributes.position.needsUpdate = true;
-            geometry.attributes.normal.needsUpdate = true;
-            geometry.attributes.color.needsUpdate = true;
-            geometry.attributes.texWeightsA.needsUpdate = true;
-            geometry.attributes.texWeightsB.needsUpdate = true;
-        }
+        // Always recreate BufferAttribute objects so THREE.js treats them as
+        // fresh uploads. needsUpdate=true alone is unreliable after the first
+        // render: the renderer may have already incremented the internal
+        // version and skipped a re-upload. Recreating costs a few JS objects
+        // but guarantees the GPU sees the new data every time.
+        const indexGrew = geometry.index.array !== indexArr;
+        geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+        geometry.setAttribute('normal', new THREE.BufferAttribute(finalNormal, 3));
+        geometry.setAttribute('color', new THREE.BufferAttribute(finalColor, 3));
+        geometry.setAttribute('texWeightsA', new THREE.BufferAttribute(finalTexWA, 4));
+        geometry.setAttribute('texWeightsB', new THREE.BufferAttribute(finalTexWB, 4));
+        if (indexGrew) geometry.setIndex(new THREE.BufferAttribute(indexArr, 1));
     }
     geometry.setDrawRange(0, triCount * 3);
     geometry.computeBoundingSphere();
