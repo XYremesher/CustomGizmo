@@ -1842,7 +1842,7 @@ export function startGame(CharacterClass) {
     // The grid knows better: everything from just above the "ledge" up to
     // where the ray began has to be empty.
     function voxelLedgeBlocked(point, probeY) {
-        if (currentLevel !== 'local_voxel' && currentLevel !== 'local_voxel_inf') return false;
+        if (currentLevel !== 'local_voxel' && !isGridVoxelLevel()) return false;
         const step = voxelMeshBuilder.cubeSize * 0.5;
         for (let y = point.y + step; ; y += step) {
             if (voxelSolidAt(point.x, Math.min(y, probeY), point.z)) return true;
@@ -1864,7 +1864,7 @@ export function startGame(CharacterClass) {
         clearGrass();
         const toggle = document.getElementById('toggle-grass');
         if (toggle && !toggle.checked) return;
-        if (currentLevel === 'local_voxel_inf') { rebuildInfiniteGrass(); return; }
+        if (isGridVoxelLevel()) { rebuildInfiniteGrass(); return; }
         const total = Math.max(0, Math.round(window.grassCount));
         if (!total) return;
         // Square by default. On a forest level it also has to REACH the wood:
@@ -2238,7 +2238,7 @@ export function startGame(CharacterClass) {
         if (!flowerTemplates[0] || !flowerTemplates[1]) { pendingFlowerBuild = true; return; }
         const toggle = document.getElementById('toggle-grass');
         if (toggle && !toggle.checked) return;
-        if (currentLevel === 'local_voxel_inf') { clearFlowers(); return; }
+        if (isGridVoxelLevel()) { clearFlowers(); return; }
         const total = Math.max(0, Math.round(window.flowerCount));
         if (!total) return;
         // Square by default. On a forest level it also has to REACH the wood:
@@ -13768,6 +13768,16 @@ export function startGame(CharacterClass) {
     let _infWorld = null;
     let _infWater = null, _infSeabed = null, _infGrass = [], _infSavedRadii = null;
 
+    // The grid-generated levels share one builder function and differ only in
+    // size and in what happens as you move. Radii are in 4-column tiles.
+    const GRID_VOXEL_TILES = {
+        local_voxel_inf: 4, local_voxel_stages: 6,
+        local_voxel_big_s: 8, local_voxel_big_m: 12, local_voxel_big_l: 16,
+    };
+    const STAGE_SPACING = 56;         // columns between stages, outwards = higher
+    function isGridVoxelLevel() { return currentLevel in GRID_VOXEL_TILES; }
+    let _stageIndex = 0, _stagePortal = null;
+
     function applyVoxelFoam() {
         const vmat = voxelMeshBuilder.triplanarMaterial;
         if (vmat.userData.hasShorelineFoam) return;
@@ -13800,7 +13810,7 @@ export function startGame(CharacterClass) {
             [_infWater, _infSeabed].forEach(m => { if (m) m.geometry.dispose(); });
             _infGrass.forEach(m => m.dispose());
             _infWater = _infSeabed = null; _infGrass = [];
-        } else if (currentLevel === 'local_voxel_inf' && voxelMeshBuilder.getMesh() && _voxelArchipelagoData) {
+        } else if (isGridVoxelLevel() && voxelMeshBuilder.getMesh() && _voxelArchipelagoData) {
             _voxelArchipelagoData = {
                 voxels: new Map(voxelMeshBuilder.voxels),
                 voxelBlockType: new Map(voxelMeshBuilder.voxelBlockType),
@@ -13812,7 +13822,15 @@ export function startGame(CharacterClass) {
         }
     }
 
-    function buildInfiniteVoxelLevel() {
+    async function buildInfiniteVoxelLevel() {
+        const level = currentLevel;
+        const tiles = +new URLSearchParams(location.search).get('tiles') || GRID_VOXEL_TILES[level]; // ?tiles=N overrides
+        const overlay = document.getElementById('loading-overlay');
+        if (overlay) overlay.classList.remove('hidden');
+        // Two frames so the overlay is on screen before the build blocks.
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        if (currentLevel !== level) return;
+        const t0 = performance.now();
         window.jumpButtonEnabled = true;
         window.punchButtonEnabled = true;
         setBuildButtonShown(true);
@@ -13826,17 +13844,20 @@ export function startGame(CharacterClass) {
         voxelMeshBuilder.setCubeSize(INF_CUBE);
         voxelMeshBuilder.setBevelRadius(window.voxelBevelRadius || 0.75);
         voxelMeshBuilder.setBevelDetail(1); // streaming can't afford subdivision
-        voxelMeshBuilder.build({ voxels: new Map(), voxelBlockType: new Map(), voxelTexSlot: new Map() });
-        _infWorld = createInfiniteWorld(voxelMeshBuilder);
+        voxelMeshBuilder.disposeMesh();
+        _infWorld = createInfiniteWorld(voxelMeshBuilder, { radius: tiles });
+        const ox = level === 'local_voxel_stages' ? _stageIndex * STAGE_SPACING : 0;
 
         // Spawn on the first grassy column spiralling out from the origin.
-        let sx = 0, sz = 0;
+        // A stage is crossed west to east, so it starts near the west edge.
+        const spawnX = level === 'local_voxel_stages' ? ox - tiles * 4 + 8 : ox;
+        let sx = spawnX, sz = 0;
         for (let r = 0; r < 40; r++) {
-            const a = r * 2.4, x = Math.round(Math.cos(a) * r), z = Math.round(Math.sin(a) * r);
+            const a = r * 2.4, x = spawnX + Math.round(Math.cos(a) * r * 0.2), z = Math.round(Math.sin(a) * r);
             const h = _infWorld.height(x, z);
             if (h >= 3 && h < 6) { sx = x; sz = z; break; }
         }
-        _infWorld.update(sx, sz, true);
+        _infWorld.fill(ox, 0);
 
         const mesh = voxelMeshBuilder.getMesh();
         mesh.geometry.computeBoundsTree();
@@ -13890,6 +13911,25 @@ export function startGame(CharacterClass) {
         window.compassTarget = null;
         followInfiniteWater();
         _infSeabed.updateMatrixWorld(true);
+
+        _stagePortal = null;
+        if (level === 'local_voxel_stages') {
+            // Near the far (+x) edge: walking to it is the level.
+            const px = ox + tiles * 4 - 4;
+            const y = (Math.max(_infWorld.topOf(px, 0), voxelMeshBuilder.WATER_LEVEL) + 0.5) * INF_CUBE + lift;
+            _stagePortal = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.25, 8, 32), new THREE.MeshBasicMaterial({ color: 0xffd24a }));
+            _stagePortal.position.set(px * INF_CUBE, y + 1.8, 0);
+            _stagePortal.rotation.y = Math.PI / 2;
+            _stagePortal.raycast = () => {};
+            levelGroup.add(_stagePortal);
+            window.compassTarget = _stagePortal.position;
+        }
+        if (overlay) overlay.classList.add('hidden');
+        window._voxelStats = {
+            voxels: voxelMeshBuilder.voxels.size, tris: mesh.geometry.drawRange.count / 3,
+            loadMs: Math.round(performance.now() - t0),
+        };
+        console.log('[Voxel] grid level', level, JSON.stringify(window._voxelStats));
     }
 
     // The sea is one fixed-size sheet that travels with the player; sliding the
@@ -13913,6 +13953,8 @@ export function startGame(CharacterClass) {
         if (!toggle || toggle.checked) {
             const cs = INF_CUBE, lift = VOXEL_LEVEL_BASE + 0.5 * cs;
             const inset = 0.5 - Math.min(0.45, (window.voxelBevelRadius || 0.75) / cs + 0.05);
+            const columns = _infWorld.loaded.size * _infWorld.TILE * _infWorld.TILE;
+            const tufts = Math.max(1, Math.min(INF_TUFTS, Math.floor(14000 / columns)));
             _infWorld.loaded.forEach(t => _infWorld.tileColumns(t.tx, t.tz, (x, z) => {
                 const y = _infWorld.topOf(x, z);
                 if (y < 0) return;
@@ -13922,7 +13964,7 @@ export function startGame(CharacterClass) {
                 if (kind === 'stone' || top < window._voxelWaterY + 0.1 || voxelMeshBuilder.grassGrowth.has(key)) return;
                 let seed = (Math.imul(x, 73856093) ^ Math.imul(z, 19349663)) >>> 0;
                 const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-                for (let k = 0; k < INF_TUFTS; k++) {
+                for (let k = 0; k < tufts; k++) {
                     const ox = (rand() * 2 - 1) * inset, oz = (rand() * 2 - 1) * inset;
                     const mi = Math.floor(rand() * _infGrass.length), rot = rand() * Math.PI * 2;
                     const size = window.grassSize * (0.65 + rand() * 0.7);
@@ -13941,9 +13983,19 @@ export function startGame(CharacterClass) {
     }
 
     function tickInfiniteVoxel(dt) {
-        if (!_infWorld) return;
+        if (!_infWorld || !_infWater) return;
         const cs = INF_CUBE;
-        const moved = _infWorld.update(Math.round(char.group.position.x / cs), Math.round(char.group.position.z / cs));
+        const moved = currentLevel === 'local_voxel_inf'
+            && _infWorld.update(Math.round(char.group.position.x / cs), Math.round(char.group.position.z / cs));
+        if (_stagePortal) {
+            _stagePortal.rotation.z += dt * 1.5;
+            if (char.group.position.distanceTo(_stagePortal.position) < 3) {
+                _stagePortal = null;
+                _stageIndex++;
+                buildLevel();
+                return;
+            }
+        }
         const sprouted = voxelMeshBuilder.tickGrassGrowth(dt, window.voxelGrassRegrowSeconds);
         if (moved || sprouted) rebuildInfiniteGrass();
         followInfiniteWater();
@@ -20530,7 +20582,7 @@ export function startGame(CharacterClass) {
         else if (currentLevel === "local_forest" || currentLevel === "local_forest_free"
                  || currentLevel === "local_forest_linear") buildForestLevel();
         else if (currentLevel === "local_voxel") await buildVoxelLevel();
-        else if (currentLevel === "local_voxel_inf") buildInfiniteVoxelLevel();
+        else if (isGridVoxelLevel()) await buildInfiniteVoxelLevel();
         else {
             try {
                 if (currentLevel.endsWith('.js')) {
@@ -20565,7 +20617,7 @@ export function startGame(CharacterClass) {
     async function populateLevelsAndLoad() {
         console.log('[Init] populateLevelsAndLoad called, window.startLevel=' + window.startLevel);
         const select = document.getElementById('level-select');
-        select.innerHTML = '<option value="local_stairs">Level 1 (Stairs)</option><option value="local_glb">Level 2 (Model)</option><option value="local_json">Level 3 (JSON)</option><option value="local_water">Water Test</option><option value="local_village">Village</option><option value="local_forest">Forest</option><option value="local_forest_free">Forest (no story)</option><option value="local_forest_linear">Forest (linear)</option><option value="local_voxel">Voxel (authored)</option><option value="local_voxel_inf">Voxel (endless)</option><option value="local_blank">Blank (UI screenshots)</option>';
+        select.innerHTML = '<option value="local_stairs">Level 1 (Stairs)</option><option value="local_glb">Level 2 (Model)</option><option value="local_json">Level 3 (JSON)</option><option value="local_water">Water Test</option><option value="local_village">Village</option><option value="local_forest">Forest</option><option value="local_forest_free">Forest (no story)</option><option value="local_forest_linear">Forest (linear)</option><option value="local_voxel">Voxel (authored)</option><option value="local_voxel_inf">Voxel (endless)</option><option value="local_voxel_stages">Voxel (stages)</option><option value="local_voxel_big_s">Voxel big S</option><option value="local_voxel_big_m">Voxel big M</option><option value="local_voxel_big_l">Voxel big L</option><option value="local_blank">Blank (UI screenshots)</option>';
         try {
             const res = await fetch('https://api.github.com/repos/XYremesher/CustomGizmo/contents/Levels');
             if (res.ok) {
@@ -20585,7 +20637,7 @@ export function startGame(CharacterClass) {
         // window.startLevel overrides this without an edit, and
         // window.forestDebugEnd = true skips ahead to the foot of the stairs
         // with two of them already collected (see forestDebugStartAtEnd).
-        select.value = window.startLevel || 'local_voxel'; currentLevel = select.value;
+        select.value = window.startLevel || new URLSearchParams(location.search).get('level') || 'local_voxel'; currentLevel = select.value;
         console.log('[Init] currentLevel set to:', currentLevel);
         buildLevel(); // async, but initial load doesn't need to await
     }
@@ -25949,7 +26001,7 @@ export function startGame(CharacterClass) {
         // surface afterwards would leave the foam a frame behind it.
         if (isForestLevel()) updateForestLakeSurfaces();
         if (currentLevel === 'local_voxel') tickVoxelRegrowth(delta);
-        else if (currentLevel === 'local_voxel_inf') tickInfiniteVoxel(delta);
+        else if (isGridVoxelLevel()) tickInfiniteVoxel(delta);
         waterBodies.forEach(wb => {
             wb.uniforms.uTime.value = clock.elapsedTime;
             // These aren't part of the shared foam `uniforms` object (only
@@ -28605,7 +28657,7 @@ export function startGame(CharacterClass) {
                 // character (position-based, no raycast), and both DIG and
                 // ADD buttons are always shown. DIG is full-opacity when a
                 // voxel exists at the cube; ADD when the slot is empty.
-                if ((currentLevel === 'local_voxel' || currentLevel === 'local_voxel_inf') && voxelMeshBuilder.getMesh()) {
+                if ((currentLevel === 'local_voxel' || isGridVoxelLevel()) && voxelMeshBuilder.getMesh()) {
                     if (mineBtn) mineBtn.style.display = 'flex';
                     if (voxelEditMode) {
                         const cs = voxelMeshBuilder.cubeSize;

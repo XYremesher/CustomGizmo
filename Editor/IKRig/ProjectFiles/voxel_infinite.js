@@ -122,6 +122,26 @@ export function createInfiniteWorld(builder, opts = {}) {
             apply(load, unload);
             return true;
         },
+        // The whole window around (x, z) in one full build - much cheaper than
+        // update() when nothing is there yet.
+        fill(x, z) {
+            const cx = Math.floor(x / TILE), cz = Math.floor(z / TILE);
+            const data = { voxels: new Map(), voxelBlockType: new Map(), voxelTexSlot: new Map() };
+            const adds = [];
+            loaded.clear();
+            for (let tx = cx - radius; tx <= cx + radius; tx++) {
+                for (let tz = cz - radius; tz <= cz + radius; tz++) {
+                    tileColumns(tx, tz, (px, pz) => columnVoxels(px, pz, adds));
+                    loaded.set(`${tx},${tz}`, { tx, tz });
+                }
+            }
+            for (const a of adds) {
+                data.voxels.set(a.key, true);
+                if (a.type) data.voxelBlockType.set(a.key, a.type);
+                if (a.slot !== undefined) data.voxelTexSlot.set(a.key, a.slot);
+            }
+            builder.build(data);
+        },
         // Remember a dig (kind null) or a placed block.
         recordEdit(x, y, z, kind) {
             const k = `${x},${z}`;

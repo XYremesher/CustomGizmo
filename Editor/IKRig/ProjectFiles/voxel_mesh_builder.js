@@ -1579,7 +1579,7 @@ export function build(voxelData) {
     dirtyNormalKeys = new Set(); dirtyColorKeys = new Set();
     radiusFeatureCatalog = new Map();
 
-    growCapacity(voxels.size * 30);
+    growCapacity(voxels.size * 8);
 
     const allCoords = Array.from(voxels.keys()).map(k => {
         const [x, y, z] = k.split(',').map(Number);
