@@ -1244,6 +1244,7 @@ export class RemoteAvatar {
 
     _ragdollFloorY() {
         const hipsP = this.getParticle('hips');
+        if (window.voxelRagdoll && window.voxelRagdoll.active()) return window.voxelRagdoll.floor(hipsP ? hipsP.pos : this.group.position);
         _ragdollRayOrigin.copy(hipsP ? hipsP.pos : this.group.position);
         _ragdollRayOrigin.y += 0.5;
         _ragdollRaycaster.set(_ragdollRayOrigin, _ragdollDownVec);

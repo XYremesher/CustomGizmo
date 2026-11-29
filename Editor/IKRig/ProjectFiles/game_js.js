@@ -14215,6 +14215,9 @@ export function startGame(CharacterClass) {
             const x = px * TREE_PATCH + 1 + Math.floor(patchHash(px, pz, 10 + k * 2) * (TREE_PATCH - 2));
             const z = pz * TREE_PATCH + 1 + Math.floor(patchHash(px, pz, 11 + k * 2) * (TREE_PATCH - 2));
             const h = _infWorld.height(x, z);
+            // Not on the low ground: soil reaches down there now, which doubled
+            // the number of trees (and the frame rate on a phone paid for it).
+            if (h < 3) continue;
             let flat = true;
             for (let dx = -1; dx <= 1 && flat; dx++) {
                 for (let dz = -1; dz <= 1; dz++) if (_infWorld.height(x + dx, z + dz) !== h) { flat = false; break; }
@@ -14301,10 +14304,11 @@ export function startGame(CharacterClass) {
     const AMBUSH_AIRTIME = 0.95;
     let _ambush = null, _ambushCount = 0;
     const _debris = [];
-    // Little copies of the terrain's own rounded cube, smooth shaded.
-    const _debrisGeo = new RoundedBoxGeometry(0.5, 0.5, 0.5, 4, 0.13);
-    // Small bits are rounded cubes, so round they are nearly balls.
-    const _pebbleGeo = new RoundedBoxGeometry(0.5, 0.5, 0.5, 5, 0.249);
+    // Little copies of the terrain's own rounded cube for the bigger pieces,
+    // and plain low-poly balls (about 80 triangles) for the small ones.
+    const _debrisGeo = new RoundedBoxGeometry(0.5, 0.5, 0.5, 2, 0.13);
+    const _pebbleGeo = new THREE.SphereGeometry(0.25, 8, 6);
+    const pieceSize = () => 0.4 + Math.random() * 1.1; // under 0.95 is a ball
     // Pieces wear the terrain's own textures. Earth is mostly bare soil, with
     // some clods that still carry their turf.
     const _elementMats = new Map();
@@ -14356,33 +14360,81 @@ export function startGame(CharacterClass) {
             const dirt = pieceMat(voxelMeshBuilder.voxelTexture('dirt'));
             const grass = pieceMat(voxelMeshBuilder.voxelTexture('grass'));
             const side = new THREE.MeshToonMaterial({ map: turfSideTexture(), gradientMap: threeTone });
-            // Box faces: +x, -x, +y, -y, +z, -z.
-            const turf = [side, side, grass, dirt, side, side];
+            side.userData.turf = true;
+            const turf = side;
             mats = phase === 'dirt' ? [dirt] : phase === 'turf' ? [grass, turf, turf] : [dirt, dirt, turf, turf];
         }
         _elementMats.set(phase, mats);
         return mats;
     }
     const _debrisLater = [];          // { site, wait }
+    // A turf piece is the same cube with its top face reading the grass at the
+    // top of the side texture and its bottom the soil: one material, one draw.
+    function turfGeo(base) {
+        const g = base.clone(), uv = g.attributes.uv;
+        g.groups.forEach(group => {
+            const face = group.materialIndex;
+            if (face !== 2 && face !== 3) return;
+            for (let i = group.start; i < group.start + group.count; i++) {
+                uv.setY(i, face === 2 ? 0.75 + 0.25 * uv.getY(i) : 0.25 * uv.getY(i));
+            }
+        });
+        g.clearGroups();
+        return g;
+    }
+    const _turfDebrisGeo = turfGeo(_debrisGeo), _turfPebbleGeo = _pebbleGeo;
+    function pieceMesh(mats, size) {
+        const mat = mats[Math.floor(Math.random() * mats.length)];
+        const small = size < 0.95;
+        const geo = mat.userData.turf ? (small ? _turfPebbleGeo : _turfDebrisGeo) : (small ? _pebbleGeo : _debrisGeo);
+        const m = new THREE.Mesh(geo, mat);
+        m.scale.setScalar(size);
+        m.raycast = () => {};
+        return m;
+    }
+    // The first piece of a kind cost a long frame while its textures and
+    // shader were set up. Draw one of each out of sight, once per level.
+    let _warmDebris = null, _debrisWarmed = false;
+    function warmDebris() {
+        if (_warmDebris) {
+            if (--_warmDebris.frames > 0) return;
+            scene.remove(_warmDebris.group);
+            _warmDebris = null;
+            return;
+        }
+        if (_debrisWarmed) return;
+        _debrisWarmed = true;
+        const group = new THREE.Group(), flat = { x: 0, y: -999, z: 0 };
+        const sorts = [[{ ...flat, sand: true }, false], [{ ...flat }, false], [{ ...flat }, true], [{ ...flat, dir: [1, 0] }, true]];
+        const mats = new Set([_splashMat]);
+        sorts.forEach(([site, later]) => debrisMats(site, later).forEach(m => mats.add(m)));
+        mats.forEach(mat => {
+            const m = new THREE.Mesh(mat.userData.turf ? _turfDebrisGeo : _debrisGeo, mat);
+            m.frustumCulled = false;
+            m.raycast = () => {};
+            group.add(m);
+        });
+        group.position.set(char.group.position.x, VOXEL_LEVEL_BASE - 6, char.group.position.z);
+        scene.add(group);
+        renderer.compile(group, camera, scene);
+        _warmDebris = { group, frames: 3 };
+    }
     // Some of it falls back and stays in the bottom of the hole.
     const _rubble = [];               // { m, cell: "x,y,z" it lies in }
-    const RUBBLE_MAX = 150;
-    function fillHole(site) {
+    const RUBBLE_MAX = 40;            // each one is a draw call, for good
+    function fillHole(site, count) {
         const cs = voxelMeshBuilder.cubeSize, off = voxelMeshBuilder.getMesh().parent.position;
         const mats = debrisMats(site, true);
         for (const [x, y, z] of site.cells) {
-            const n = 5 + Math.floor(Math.random() * 5);
+            const n = count || 4 + Math.floor(Math.random() * 4);
             for (let i = 0; i < n; i++) {
-                const m = new THREE.Mesh(_debrisGeo, mats[Math.floor(Math.random() * mats.length)]);
-                const size = 0.5 + Math.random() * Math.random() * 1.5;
-                if (size < 0.95) m.geometry = _pebbleGeo;
-                m.scale.setScalar(size);
+                const size = pieceSize();
+                const m = pieceMesh(mats, size);
                 // A loose heap: the odd one lies on top of others.
                 m.position.set(x * cs + off.x + (Math.random() - 0.5) * cs * 0.7,
                     (y - 0.5) * cs + off.y + size * 0.2 + (Math.random() < 0.25 ? 0.3 : 0),
                     z * cs + off.z + (Math.random() - 0.5) * cs * 0.7);
                 m.rotation.set(Math.random() * 0.8, Math.random() * Math.PI * 2, Math.random() * 0.8);
-                m.raycast = () => {};
                 m.receiveShadow = true;
                 scene.add(m);
                 _rubble.push({ m, cell: `${x},${y},${z}` });
@@ -14392,6 +14444,7 @@ export function startGame(CharacterClass) {
     }
     // A cube dug from under it, or put where it lies, takes the rubble along.
     function removeRubbleAt(x, y, z) {
+        removePrintsAt(x, y, z);
         for (let i = _rubble.length - 1; i >= 0; i--) {
             const c = _rubble[i].cell;
             if (c !== `${x},${y},${z}` && c !== `${x},${y + 1},${z}`) continue;
@@ -14519,20 +14572,19 @@ export function startGame(CharacterClass) {
     // later: the second lot - the soil under the turf, or what drops off a wall.
     function throwDebris(site, count, spread, power, later) {
         for (let i = 0; i < count; i++) {
-            const mats = debrisMats(site, later);
-            const m = new THREE.Mesh(_debrisGeo, mats[Math.floor(Math.random() * mats.length)]);
+            const size = pieceSize();
+            const m = pieceMesh(debrisMats(site, later), size);
             const a = Math.random() * Math.PI * 2, r = Math.random() * spread;
             const cs = voxelMeshBuilder.cubeSize, out = site.dir || [0, 0];
             if (site.dir) m.position.set(site.wx + out[0] * cs * 0.55 + Math.cos(a) * r * Math.abs(out[1]), site.floor + Math.random() * cs * 0.8, site.wz + out[1] * cs * 0.55 + Math.sin(a) * r * Math.abs(out[0]));
             else m.position.set(site.wx + Math.cos(a) * r, site.top + 0.2, site.wz + Math.sin(a) * r);
             if (later && site.dir) m.position.y = site.top - Math.random() * 0.4; // off the top of the face
-            const size = 0.4 + Math.random() * 1.1;
-            if (size < 0.95) m.geometry = _pebbleGeo;
-            m.scale.setScalar(size);
-            m.raycast = () => {};
+            // Dug by the player: from inside the cube that went (above it
+            // there may be another one).
+            if (site.dug) m.position.set(site.wx + (Math.random() - 0.5) * cs * 0.7, site.top - Math.random() * cs * 0.7, site.wz + (Math.random() - 0.5) * cs * 0.7);
             scene.add(m);
             _debris.push({
-                m, floor: site.dir ? site.floor : site.top, life: 0.8 + Math.random() * 0.8,
+                m, solid: true, rest: 0.25 * size, floor: -Infinity, life: 0.8 + Math.random() * 0.8,
                 v: site.dir
                     ? new THREE.Vector3(out[0] * power * 0.4 * (0.5 + Math.random()) + Math.cos(a), later ? 0 : power * 0.5 * Math.random(), out[1] * power * 0.4 * (0.5 + Math.random()) + Math.sin(a))
                     : new THREE.Vector3(Math.cos(a) * power * 0.4, power * (0.5 + Math.random()), Math.sin(a) * power * 0.4),
@@ -14540,6 +14592,23 @@ export function startGame(CharacterClass) {
         }
     }
 
+    // What a dug cube looks like to the debris code; read before it goes.
+    function digSite(x, y, z) {
+        const cs = voxelMeshBuilder.cubeSize, off = voxelMeshBuilder.getMesh().parent.position;
+        return {
+            x, y, z, cells: [[x, y, z]], dir: null, dug: true,
+            wx: x * cs + off.x, wz: z * cs + off.z, top: (y + 0.5) * cs + off.y,
+            sand: voxelMeshBuilder.surfaceKind(`${x},${y},${z}`) === 'sand',
+            covered: voxelMeshBuilder.voxels.has(`${x},${y + 1},${z}`),
+            water: window._voxelWaterY != null && (y - 0.5) * cs + off.y < window._voxelWaterY,
+        };
+    }
+    // A smaller burst than a skeleton's: digging is repeated.
+    function digBurst(site) {
+        throwDebris(site, 12, voxelMeshBuilder.cubeSize * 0.35, 5, site.covered);
+        if (site.water) splash(site, 8);
+        fillHole(site, 2);
+    }
     function breakGround(site) {
         // The same plain removal digging does.
         const removes = site.cells.map(([x, y, z]) => ({ key: `${x},${y},${z}`, x, y, z }));
@@ -14583,7 +14652,9 @@ export function startGame(CharacterClass) {
                 g.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
                 renderer.compile(g, camera, scene);
             } else if (s.warm > 0 && --s.warm === 0) {
-                g.visible = false;
+                // Out of the scene, not just hidden: a hidden group is still
+                // walked every frame, and these are a hundred objects.
+                scene.remove(g);
             }
         }
         _spareWait -= dt;
@@ -14620,7 +14691,7 @@ export function startGame(CharacterClass) {
         _aiBotSpawnOverride = new THREE.Vector3(site.wx, site.floor + 0.1, site.wz);
         const ready = _spares.findIndex(s => s.avatar.isLoaded);
         const avatar = ready >= 0 ? _spares.splice(ready, 1)[0].avatar : null;
-        if (avatar) avatar.group.visible = true;
+        if (avatar) { scene.add(avatar.group); avatar.group.visible = true; }
         _spareWait = 8; // refill later, away from the action
         const rec = addAiBot({ avatar, id: avatar ? avatar.id : 'ambush-' + (++_ambushCount), color: 0xffbd8c, offset: [0, 0, 0] });
         rec.bot.group.scale.setScalar(0.35);
@@ -14649,6 +14720,9 @@ export function startGame(CharacterClass) {
         _debris.forEach(d => scene.remove(d.m));
         _debris.length = 0;
         _debrisLater.length = 0;
+        if (_warmDebris) scene.remove(_warmDebris.group);
+        _warmDebris = null;
+        _debrisWarmed = false;
         _rubble.forEach(r => scene.remove(r.m));
         _rubble.length = 0;
         aiBots.filter(r => r.bot.id.startsWith('ambush-')).forEach(removeAiBot);
@@ -14687,7 +14761,7 @@ export function startGame(CharacterClass) {
     }
     function tickAmbush(dt) {
         tickPathAmbush(dt);
-        if (onVoxelLevel()) tickSpares(dt);
+        if (onVoxelLevel()) { tickSpares(dt); warmDebris(); }
         for (let i = _debrisLater.length - 1; i >= 0; i--) {
             const l = _debrisLater[i];
             l.wait -= dt;
@@ -14703,7 +14777,17 @@ export function startGame(CharacterClass) {
             d.v.y -= 22 * dt;
             d.m.position.addScaledVector(d.v, dt);
             d.m.rotation.x += dt * 6; d.m.rotation.z += dt * 4;
-            if (d.m.position.y < d.floor && d.v.y < 0) { d.m.position.y = d.floor; d.v.set(d.v.x * 0.5, -d.v.y * 0.3, d.v.z * 0.5); }
+            // Where it lands comes from the grid, so it drops into the hole
+            // that was just made instead of resting on what is no longer there.
+            let floor = d.floor;
+            if (d.solid && d.v.y < 0 && voxelMeshBuilder.getMesh()) {
+                const q = d.m.position;
+                if (voxelSolidAt(q.x, q.y - d.rest, q.z)) {
+                    const cs = voxelMeshBuilder.cubeSize, off = voxelMeshBuilder.getMesh().parent.position;
+                    floor = (Math.round((q.y - d.rest - off.y) / cs) + 0.5) * cs + off.y + d.rest;
+                }
+            }
+            if (d.m.position.y < floor && d.v.y < 0) { d.m.position.y = floor; d.v.set(d.v.x * 0.5, -d.v.y * 0.3, d.v.z * 0.5); }
             if (d.life <= 0) { scene.remove(d.m); _debris.splice(i, 1); }
         }
         const a = _ambush;
@@ -14719,9 +14803,12 @@ export function startGame(CharacterClass) {
                 a.puff = 0.12;
             }
             if (a.t < AMBUSH_WARN) return;
+            const heard = 'burst' + cubeSoundName(a.site.x, a.site.y, a.site.z);
+            window.playSound?.(heard, new THREE.Vector3(a.site.wx, a.site.top, a.site.wz));
             breakGround(a.site);
             throwDebris(a.site, 28, voxelMeshBuilder.cubeSize * 0.5, 8);
             fillHole(a.site);
+            a.site.cells.forEach(c => removePrintsAt(...c));
             _debrisLater.push({ site: a.site, wait: 0.22 });
             if (a.site.water) splash(a.site, 30);
             a.broken = true;
@@ -14738,9 +14825,9 @@ export function startGame(CharacterClass) {
     // edge doesn't jerk.
     window.pathSpeedBoost = 1.3;
     let _pathBoost = 1, _pathBoostAt = 0;
-    function onTrailNow() {
+    function onTrailNow(p = char.group.position) {
         if (!_infWorld || currentLevel !== 'local_voxel_stages') return false;
-        const cs = INF_CUBE, p = char.group.position;
+        const cs = INF_CUBE;
         const x = Math.round(p.x / cs), z = Math.round(p.z / cs);
         const bits = _infWorld.trailBits(x, z);
         if (!bits) return false;
@@ -14758,6 +14845,211 @@ export function startGame(CharacterClass) {
         _pathBoostAt = now;
         _pathBoost += ((on ? window.pathSpeedBoost : 1) - _pathBoost) * Math.min(1, dt * 5);
         return _pathBoost;
+    }
+
+    // ---- Ragdolls on voxels ----
+    // The terrain is one hollow mesh the box test can't use, so a body passed
+    // into a step's side and the downward ray then yanked it up to the top -
+    // the launch. The grid answers both questions exactly.
+    const RAG_STEP = 0.6;             // a ledge this small is floor, not wall
+    const voxelRagdoll = {
+        active: () => (currentLevel === 'local_voxel' || isGridVoxelLevel()) && !!voxelMeshBuilder.getMesh(),
+        // The top of whatever is under this point - never of what is above it.
+        floor(pos) {
+            const cs = voxelMeshBuilder.cubeSize, off = voxelMeshBuilder.getMesh().parent.position;
+            const x = Math.round((pos.x - off.x) / cs), z = Math.round((pos.z - off.z) / cs);
+            for (let y = Math.round((pos.y - off.y) / cs); y >= 0; y--) {
+                if (!voxelMeshBuilder.voxels.has(`${x},${y},${z}`)) continue;
+                const top = (y + 0.5) * cs + off.y;
+                if (top <= pos.y + RAG_STEP) return top;
+            }
+            return off.y - 0.5 * cs;  // the seabed under layer 0
+        },
+        // Keep a particle out of the sides of cubes.
+        walls(p) {
+            const cs = voxelMeshBuilder.cubeSize, off = voxelMeshBuilder.getMesh().parent.position;
+            const y = Math.round((p.pos.y - off.y) / cs);
+            if ((y + 0.5) * cs + off.y - p.pos.y <= RAG_STEP) return;
+            for (const axis of ['x', 'z']) {
+                for (const side of [1, -1]) {
+                    const qx = p.pos.x + (axis === 'x' ? side * p.radius : 0), qz = p.pos.z + (axis === 'z' ? side * p.radius : 0);
+                    const c = { x: Math.round((qx - off.x) / cs), z: Math.round((qz - off.z) / cs) };
+                    if (!voxelMeshBuilder.voxels.has(`${c.x},${y},${c.z}`)) continue;
+                    const face = (c[axis] - side * 0.5) * cs + off[axis];
+                    const out = face - side * p.radius;
+                    // Only back out the way it could have come in.
+                    if (Math.abs(out - p.pos[axis]) > cs * 0.6) continue;
+                    p.pos[axis] = out;
+                    p.oldPos[axis] = out;
+                }
+            }
+        },
+    };
+    window.voxelRagdoll = voxelRagdoll;
+
+    // ---- Footprints ----
+    // Left where a foot bone really comes down, drawn by the terrain shader as
+    // a shallow dent (see setPrints). Gone after a while.
+    const PRINT_MAX = 70, PRINT_LIFE = 14, PRINT_FADE = 5;
+    window.footprintDepth = 1;        // 0..1, how deep
+    const _prints = { list: [], next: 0, dirty: false, timer: 0, feet: [{}, {}] };
+    const _footAt = new THREE.Vector3();
+    const _printLast = new THREE.Vector3();
+    let _printHeading = 0, _printMovedAt = -1000;
+    // The cube top a foot at this point is standing on, if it is dry.
+    function groundUnder(at, feetY = char.group.position.y) {
+        const cs = voxelMeshBuilder.cubeSize, off = voxelMeshBuilder.getMesh().parent.position;
+        const x = Math.round((at.x - off.x) / cs), z = Math.round((at.z - off.z) / cs);
+        const y = Math.round((feetY - off.y) / cs - 0.5);
+        for (const yy of [y, y - 1]) {
+            const cell = `${x},${yy},${z}`;
+            if (!voxelMeshBuilder.voxels.has(cell)) continue;
+            const top = (yy + 0.5) * cs + off.y;
+            if (Math.abs(feetY - top) > 0.3) return null;
+            if (window._voxelWaterY != null && top < window._voxelWaterY) return null;
+            return { cell, top, kind: voxelMeshBuilder.surfaceKind(cell) };
+        }
+        return null;
+    }
+    // No print on stone.
+    function leavePrint(at, heading) {
+        const g = groundUnder(at);
+        if (!g || g.kind === 'stone') return;
+        const i = _prints.next;
+        _prints.next = (i + 1) % PRINT_MAX;
+        _prints.list[i] = { age: 0, x: at.x, z: at.z, y: g.top, heading, cell: g.cell, depth: 0,
+            full: window.footprintDepth * (g.kind === 'sand' ? 1 : 0.75) };
+        _prints.dirty = true;
+    }
+    // Which of the four ground sounds: sand, rock, bare earth (a path, or
+    // soil with something on top of it) or grass.
+    const groundName = (kind, bare) => (kind === 'sand' ? 'Sand' : kind === 'stone' ? 'Rock' : bare ? 'Path' : 'Grass');
+    // For a cube about to be dug or burst - read before it goes.
+    function cubeSoundName(x, y, z) {
+        const covered = voxelMeshBuilder.voxels.has(`${x},${y + 1},${z}`);
+        const trail = !!_infWorld && currentLevel === 'local_voxel_stages' && !!_infWorld.trailBits(x, z);
+        return groundName(voxelMeshBuilder.surfaceKind(`${x},${y},${z}`), covered || trail);
+    }
+    window.footstepVolume = 1;
+    function playStep(prefix, at, feet, heardAt) {
+        const g = groundUnder(at, feet.y);
+        if (!g || !window.playSound) return;
+        const name = prefix + groundName(g.kind, onTrailNow(feet));
+        const snd = window.sfx[name];
+        snd.base = snd.base ?? snd.vol;
+        snd.vol = snd.base * window.footstepVolume;
+        window.playSound(name, heardAt);
+    }
+    const stepSound = at => playStep('step', at, char.group.position);
+
+    // ---- Enemies' footsteps ----
+    // Same idea as the player's feet: a step is a foot bone coming down.
+    // Kept per bot; their walk lifts the foot less than a run does.
+    const _foeFeet = new WeakMap();
+    const _foeAt = new THREE.Vector3();
+    function tickFoeSteps(dt) {
+        if (!(currentLevel === 'local_voxel' || isGridVoxelLevel()) || !voxelMeshBuilder.getMesh()) return;
+        for (const { bot } of aiBots) {
+            if (!bot.isLoaded || !bot.lFootBone || !bot.rFootBone) continue;
+            const p = bot.group.position;
+            let s = _foeFeet.get(bot);
+            if (!s) _foeFeet.set(bot, s = { last: p.clone(), movedAt: -1000, feet: [{}, {}] });
+            if (bot.isRagdoll || bot.isStandingUp || bot.launch || p.distanceToSquared(char.group.position) > 900) {
+                s.feet.forEach(f => { f.lifted = false; });
+                continue;
+            }
+            if (Math.hypot(p.x - s.last.x, p.z - s.last.z) > 0.2) { s.movedAt = performance.now(); s.last.copy(p); }
+            const moving = performance.now() - s.movedAt < 300;
+            [bot.lFootBone, bot.rFootBone].forEach((bone, i) => {
+                const f = s.feet[i];
+                bone.getWorldPosition(_foeAt);
+                const h = _foeAt.y - p.y;
+                f.low = f.low === undefined ? h : Math.min(h, f.low + 0.05 * dt);
+                if (h > f.low + 0.1) { f.lifted = true; return; }
+                if (!f.lifted || h > f.low + 0.05) return;
+                f.lifted = false;
+                if (moving) playStep('foe', _foeAt, p, p);
+            });
+        }
+    }
+    // The bone is the ankle: the sole reaches a bit ahead of it.
+    const toSole = (at, heading) => at.addScaledVector(_tempVec1.set(Math.sin(heading), 0, Math.cos(heading)), 0.07);
+    function watchFeet(dt) {
+        const p = char.group.position;
+        // Over a short distance, not one frame: some frames don't move at all.
+        const gone = Math.hypot(p.x - _printLast.x, p.z - _printLast.z);
+        if (gone > 0.25) {
+            _printHeading = Math.atan2(p.x - _printLast.x, p.z - _printLast.z);
+            _printMovedAt = performance.now();
+            _printLast.copy(p);
+        }
+        const moving = performance.now() - _printMovedAt < 200;
+        const heading = _printHeading;
+        // Setting off: the feet never "came down" where they were standing,
+        // so stamp those two spots now.
+        if (moving && !_prints.moving) {
+            _prints.feet.forEach(f => {
+                if (f.rest && Math.hypot(f.rest.x - p.x, f.rest.z - p.z) < 1 && Math.abs(f.rest.y - p.y) < 0.6) {
+                    leavePrint(toSole(_footAt.copy(f.rest), heading), heading);
+                }
+                f.rest = null;
+            });
+        }
+        _prints.moving = moving;
+        const still = !moving && Math.hypot(p.x - _printLast.x, p.z - _printLast.z) < 0.05;
+        [char.lFootBone, char.rFootBone].forEach((bone, i) => {
+            if (!bone) return;
+            const f = _prints.feet[i];
+            bone.getWorldPosition(_footAt);
+            if (still) f.rest = (f.rest || new THREE.Vector3()).copy(_footAt);
+            const h = _footAt.y - p.y;
+            // The lowest it gets is "on the ground"; creeps up so a changed
+            // animation is learnt again.
+            f.low = f.low === undefined ? h : Math.min(h, f.low + 0.05 * dt);
+            // Measured on the run: up to ~0.4 in the swing, 0..0.1 planted.
+            if (h > f.low + 0.15) { f.lifted = true; return; }
+            if (!f.lifted || h > f.low + 0.09) return;
+            f.lifted = false;
+            if (!moving) return;
+            toSole(_footAt, heading);
+            stepSound(_footAt);
+            leavePrint(_footAt, heading);
+        });
+    }
+    function tickFootprints(dt) {
+        const on = (currentLevel === 'local_voxel' || isGridVoxelLevel()) && !!voxelMeshBuilder.getMesh();
+        voxelMeshBuilder.setPrintCentre(char.group.position.x, char.group.position.z, on);
+        if (!on) return;
+        if (isGrounded) watchFeet(dt);
+        _prints.timer += dt;
+        const refade = _prints.timer > 0.25;
+        _prints.list.forEach((print, i) => {
+            if (!print) return;
+            print.age += dt;
+            const left = PRINT_LIFE - print.age;
+            if (left <= 0) { _prints.list[i] = null; _prints.dirty = true; return; }
+            const depth = print.full * Math.min(1, left / PRINT_FADE);
+            if (Math.abs(depth - print.depth) > 0.04 && (refade || print.depth === 0)) { print.depth = depth; _prints.dirty = true; }
+        });
+        if (refade) _prints.timer = 0;
+        if (!_prints.dirty) return;
+        _prints.dirty = false;
+        voxelMeshBuilder.setPrints(_prints.list);
+    }
+    // A cube dug away (or covered) takes its prints with it.
+    function removePrintsAt(x, y, z) {
+        const gone = [`${x},${y},${z}`, `${x},${y - 1},${z}`];
+        _prints.list.forEach((print, i) => {
+            if (!print || !gone.includes(print.cell)) return;
+            _prints.list[i] = null;
+            _prints.dirty = true;
+        });
+    }
+    function clearFootprints() {
+        _prints.list.length = 0;
+        _prints.next = 0;
+        _prints.dirty = false;
+        voxelMeshBuilder.setPrints([]);
     }
 
     // ---- Pixel map (voxel_map.js) ----
@@ -15132,6 +15424,7 @@ export function startGame(CharacterClass) {
     // endless one inherit its radii or regrowth keys (and vice versa).
     function releaseVoxelBuilder() {
         clearAmbush();
+        clearFootprints();
         if (_infWorld) {
             _infWorld = null;
             _infTrees.clear(); // levelGroup and collidables are wiped by buildLevel
@@ -23431,9 +23724,12 @@ export function startGame(CharacterClass) {
     digBtn.addEventListener('pointerdown', () => {
         if (window._isVoxelRebuilding && window._isVoxelRebuilding()) return;
         if (digTargetVoxel && voxelMeshBuilder.voxels.has(`${digTargetVoxel.x},${digTargetVoxel.y},${digTargetVoxel.z}`)) {
+            const dug = digSite(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
+            window.playSound?.('dig' + cubeSoundName(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z));
             voxelMeshBuilder.removeVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
             clearDecorAroundVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
             removeRubbleAt(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
+            digBurst(dug);
             if (_infWorld) {
                 _infWorld.recordEdit(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z, null);
                 _editStamp++;
@@ -23457,6 +23753,7 @@ export function startGame(CharacterClass) {
             const onSand = voxelMeshBuilder.surfaceKind(`${pv.x},${pv.y - 1},${pv.z}`) === 'sand'
                 && voxelMeshBuilder.voxels.has(`${pv.x},${pv.y - 1},${pv.z}`);
             voxelMeshBuilder.addVoxel(pv.x, pv.y, pv.z, onSand ? undefined : 'soil', onSand ? voxelMeshBuilder.SAND_SLOT : undefined);
+            window.playSound?.(onSand ? 'placeSand' : 'placeSoil');
             clearDecorAroundVoxel(pv.x, pv.y, pv.z);
             removeRubbleAt(pv.x, pv.y, pv.z);
             if (_infWorld) { _editStamp++; _infWorld.recordEdit(pv.x, pv.y, pv.z, onSand ? 'sand' : 'soil'); clearInfiniteTreeAt(pv.x, pv.z); rebuildInfiniteGrass(); }
@@ -27460,6 +27757,8 @@ export function startGame(CharacterClass) {
         tickVoxelMap(delta);
         tickCutaway(delta);
         tickAmbush(delta);
+        tickFootprints(delta);
+        tickFoeSteps(delta);
         waterBodies.forEach(wb => {
             wb.uniforms.uTime.value = clock.elapsedTime;
             // These aren't part of the shared foam `uniforms` object (only

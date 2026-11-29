@@ -534,6 +534,62 @@ const TRAIL_GLSL = `
                 vec3 col = mix(ground, dust, amount * strength);
                 return col; // the pebbles are real geometry now (game side)
             }`;
+// ---- Footprints ----
+// A height map of shoe prints around the player, wrapped over world x/z:
+// r = depth, g = the height of the ground it was left on (in quarter units).
+// The shader paints its walls dark and light so it reads as a hollow.
+const PRINT_TEX = 512, PRINT_SPAN = 24; // texels, world units
+const printPixels = new Uint8Array(PRINT_TEX * PRINT_TEX * 2);
+const printTexture = new THREE.DataTexture(printPixels, PRINT_TEX, PRINT_TEX, THREE.RGFormat);
+printTexture.magFilter = printTexture.minFilter = THREE.LinearFilter;
+printTexture.wrapS = printTexture.wrapT = THREE.RepeatWrapping;
+printTexture.needsUpdate = true;
+const _printUniforms = { printMap: { value: printTexture }, printCentre: { value: new THREE.Vector3(0, 0, 0) } };
+export function setPrintCentre(x, z, on) { _printUniforms.printCentre.value.set(x, z, on ? 1 : 0); }
+// prints: [{ x, z, y (ground), heading, depth 0..1 }] - the whole set.
+export function setPrints(prints) {
+    printPixels.fill(0);
+    const texel = PRINT_SPAN / PRINT_TEX;
+    const wrap = v => ((v % PRINT_TEX) + PRINT_TEX) % PRINT_TEX;
+    // Sole and heel: [along, half length, half width] in world units.
+    const parts = [[0.05, 0.11, 0.08], [-0.105, 0.065, 0.066]];
+    for (const p of prints) {
+        if (!p || p.depth <= 0) continue;
+        const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
+        const cx = Math.round(p.x / texel), cz = Math.round(p.z / texel), reach = Math.ceil(0.2 / texel);
+        const level = Math.max(0, Math.min(255, Math.round(p.y * 4)));
+        for (let a = -reach; a <= reach; a++) {
+            for (let b = -reach; b <= reach; b++) {
+                const dx = (cx + a + 0.5) * texel - p.x, dz = (cz + b + 0.5) * texel - p.z;
+                const along = dx * fx + dz * fz, across = dx * fz - dz * fx;
+                let d = 0;
+                for (const [at, len, wide] of parts) {
+                    const r = Math.hypot((along - at) / len, across / wide);
+                    d = Math.max(d, Math.min(1, Math.max(0, (1.25 - r) / 0.5)));
+                }
+                const o = (wrap(cz + b) * PRINT_TEX + wrap(cx + a)) * 2;
+                // Ground height is kept for the rim too, or filtering would
+                // fade it toward zero at the print's own edge.
+                if (Math.hypot(along, across) < 0.24) printPixels[o + 1] = level;
+                const v = Math.round(d * p.depth * 255);
+                if (v > printPixels[o]) printPixels[o] = v;
+            }
+        }
+    }
+    printTexture.needsUpdate = true;
+}
+const PRINT_GLSL = `
+            uniform sampler2D printMap;
+            uniform vec3 printCentre; // x, z of the player; z = on
+            float printDepth(vec3 world) {
+                vec2 t = texture2D(printMap, world.xz / ${PRINT_SPAN.toFixed(1)}).rg;
+                return t.r * (1.0 - step(0.35, abs(world.y - t.g * 255.0 / 4.0)));
+            }
+            // Within reach of the player: the map wraps, so farther would repeat.
+            bool printNear(vec3 world, vec3 n) {
+                return printCentre.z > 0.5 && n.y > 0.75 && length(world.xz - printCentre.xy) < ${(PRINT_SPAN * 0.46).toFixed(1)};
+            }`;
+
 // ---- Cutaway ----
 // Under a roof the camera can't see the character: dither away the roof and
 // what is above it, between the two. Walls stay. Only faces on the surface
@@ -574,7 +630,7 @@ function refreshWetSpots() {
     while (n < WET_SPOTS) spots[n++].set(0, 0, 0, 0);
 }
 triplanarMaterial.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, _voxelTriUniforms, _trailUniforms, _cutUniform, _wetUniforms);
+    Object.assign(shader.uniforms, _voxelTriUniforms, _trailUniforms, _cutUniform, _wetUniforms, _printUniforms);
     shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>
             attribute vec4 texWeightsA;
@@ -602,6 +658,7 @@ triplanarMaterial.onBeforeCompile = (shader) => {
             uniform float hasTex0, hasTex1, hasTex2, hasTex3, hasTex4, hasTex5;
             uniform float texScale;
             uniform vec4 cutaway;
+            ${PRINT_GLSL}
             uniform vec4 wetSpots[12];
             uniform float wetRadius;
             ${TRAIL_GLSL}
@@ -679,6 +736,15 @@ triplanarMaterial.onBeforeCompile = (shader) => {
                     voxelTriplanar(tex4, vVoxelWorldPos, n, texScale), trodden);
                 float ripple = sandRippleCover(vVoxelWorldPos, n, vTexWeightsB.x) * (1.0 - trodden);
                 if (ripple > 0.0) diffuseColor.rgb *= 1.0 + 0.075 * ripple * sandRipple(vVoxelWorldPos.xz);
+                // A print, painted as a hollow: the wall away from the camera
+                // dark, the wall nearest it light. (A bent normal can only
+                // darken under a sun straight overhead: it read as a stain.)
+                if (printNear(vVoxelWorldPos, n)) {
+                    vec2 toCam = cameraPosition.xz - vVoxelWorldPos.xz;
+                    vec3 e = vec3(toCam.x, 0.0, toCam.y) * (0.035 / max(length(toCam), 0.001));
+                    float wall = printDepth(vVoxelWorldPos + e) - printDepth(vVoxelWorldPos - e);
+                    diffuseColor.rgb *= 1.0 - 0.2 * printDepth(vVoxelWorldPos) - 0.34 * max(wall, 0.0) + 0.3 * max(-wall, 0.0);
+                }
                 float lumps = soilCover(vVoxelWorldPos, n, vTexWeightsA.x + vTexWeightsA.y);
                 // Hollows a shade darker, humps a shade lighter.
                 if (lumps > 0.0) diffuseColor.rgb *= 1.0 + 0.17 * lumps * (soilHeight(vVoxelWorldPos.xz) - 0.8);

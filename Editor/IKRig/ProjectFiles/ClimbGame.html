@@ -2401,8 +2401,116 @@
             // after another still sounds like each one.
             glassBreak:   { files: ['break_glass_1.mp3', 'break_glass_2.mp3', 'break_glass_3.mp3'],
                             vol: 0.75, semis: 2.0, tone: 8000, vary: 0.18, gap: 0.08 },
+            // Ground sounds. No files: each take is made from noise by
+            // synthGround below, then played like any other sound.
+            //   synth  which recipe (see GROUND)
+            //   rate   playback speed, under 1 = deeper
+            //   near   full-volume radius, instead of SFX_NEAR
+            stepGrass:    { files: [], synth: 'stepGrass', vol: 0.30, semis: 2.5, tone: 5000, vary: 0.2, gap: 0.09 },
+            stepSand:     { files: [], synth: 'stepSand',  vol: 0.32, semis: 2.5, tone: 4000, vary: 0.2, gap: 0.09 },
+            stepPath:     { files: [], synth: 'stepPath',  vol: 0.34, semis: 2.0, tone: 3500, vary: 0.2, gap: 0.09 },
+            stepRock:     { files: [], synth: 'stepRock',  vol: 0.28, semis: 2.0, tone: 6000, vary: 0.2, gap: 0.09 },
+            // Enemies' feet: their own entries so their gap never swallows
+            // one of yours, and a little deeper so the two can be told apart.
+            foeGrass:     { files: [], synth: 'stepGrass', vol: 0.30, semis: 2.5, tone: 3500, vary: 0.2, gap: 0.07, rate: 0.82, near: 4 },
+            foeSand:      { files: [], synth: 'stepSand',  vol: 0.32, semis: 2.5, tone: 3000, vary: 0.2, gap: 0.07, rate: 0.82, near: 4 },
+            foePath:      { files: [], synth: 'stepPath',  vol: 0.34, semis: 2.0, tone: 2500, vary: 0.2, gap: 0.07, rate: 0.82, near: 4 },
+            foeRock:      { files: [], synth: 'stepRock',  vol: 0.28, semis: 2.0, tone: 4000, vary: 0.2, gap: 0.07, rate: 0.82, near: 4 },
+            digGrass:     { files: [], synth: 'digGrass',  vol: 0.55, semis: 2.0, tone: 6000, vary: 0.15, gap: 0.05 },
+            digSand:      { files: [], synth: 'digSand',   vol: 0.50, semis: 2.0, tone: 5000, vary: 0.15, gap: 0.05 },
+            digPath:      { files: [], synth: 'digPath',   vol: 0.55, semis: 2.0, tone: 5000, vary: 0.15, gap: 0.05 },
+            digRock:      { files: [], synth: 'digRock',   vol: 0.55, semis: 1.5, tone: 7000, vary: 0.15, gap: 0.05 },
+            placeSoil:    { files: [], synth: 'placeSoil', vol: 0.55, semis: 2.0, tone: 5000, vary: 0.15, gap: 0.05 },
+            placeSand:    { files: [], synth: 'placeSand', vol: 0.50, semis: 2.0, tone: 5000, vary: 0.15, gap: 0.05 },
+            // An enemy breaking out of a cube: heard from farther off.
+            burstGrass:   { files: [], synth: 'burstGrass', vol: 0.90, semis: 1.5, tone: 6000, vary: 0.1, gap: 0.05, near: 10 },
+            burstSand:    { files: [], synth: 'burstSand',  vol: 0.85, semis: 1.5, tone: 5000, vary: 0.1, gap: 0.05, near: 10 },
+            burstPath:    { files: [], synth: 'burstPath',  vol: 0.90, semis: 1.5, tone: 5000, vary: 0.1, gap: 0.05, near: 10 },
+            burstRock:    { files: [], synth: 'burstRock',  vol: 0.90, semis: 1.5, tone: 7000, vary: 0.1, gap: 0.05, near: 10 },
         };
         window.sfx = SFX;
+        // A recipe is noise layers plus a few tones.
+        //   layer  band lo..hi Hz, attack and decay in seconds, grains per
+        //          second (loose ground; 0 = smooth), level, start time
+        //   tone   [Hz, level, decay, drop] - drop starts it that much
+        //          higher and lets it fall, which reads as a heavy blow
+        const layer = (lo, hi, att, dec, grains = 0, level = 1, at = 0) => ({ lo, hi, att, dec, grains, level, at });
+        const GROUND = {
+            stepGrass: { len: 0.17, layers: [layer(1800, 6500, 0.018, 0.045, 320)], tones: [[95, 0.25, 0.025]] },
+            stepSand:  { len: 0.20, layers: [layer(600, 3800, 0.012, 0.060, 900)], tones: [[75, 0.30, 0.030]] },
+            stepPath:  { len: 0.15, layers: [layer(350, 2600, 0.004, 0.032, 450)], tones: [[105, 0.75, 0.028]] },
+            stepRock:  { len: 0.10, layers: [layer(1200, 7000, 0.001, 0.010)], tones: [[190, 0.55, 0.016], [1700, 0.35, 0.012]] },
+            // Digging: the blow, then bits coming loose after it.
+            digGrass:  { len: 0.40, tones: [[85, 0.8, 0.060, 0.6]], layers: [layer(900, 5000, 0.004, 0.07, 500),
+                         layer(150, 1200, 0.003, 0.06, 200), layer(700, 4000, 0.005, 0.09, 60, 0.5, 0.10)] },
+            digSand:   { len: 0.45, tones: [[70, 0.35, 0.050]], layers: [layer(500, 4500, 0.020, 0.12, 1400),
+                         layer(1200, 6000, 0.030, 0.10, 900, 0.5, 0.08)] },
+            digPath:   { len: 0.38, tones: [[100, 1.0, 0.055, 0.6]], layers: [layer(200, 2200, 0.002, 0.055, 350),
+                         layer(500, 2800, 0.004, 0.09, 50, 0.6, 0.09)] },
+            digRock:   { len: 0.45, tones: [[150, 0.9, 0.045, 0.8], [1300, 0.4, 0.025], [2150, 0.25, 0.018]],
+                         layers: [layer(1500, 8000, 0.001, 0.015), layer(300, 3000, 0.001, 0.06, 150),
+                         layer(1500, 6000, 0.003, 0.12, 40, 0.7, 0.09)] },
+            // Putting down: one dull, soft thump.
+            placeSoil: { len: 0.22, tones: [[90, 1.4, 0.050, 0.5]], layers: [layer(120, 900, 0.004, 0.04),
+                         layer(800, 3000, 0.010, 0.04, 200, 0.4)] },
+            placeSand: { len: 0.28, tones: [[75, 0.9, 0.045, 0.4]], layers: [layer(400, 3000, 0.008, 0.06, 1200)] },
+        };
+        // Bursting out is digging made big: longer, a deep boom under it and
+        // debris still coming down afterwards.
+        for (const kind of ['Grass', 'Sand', 'Path', 'Rock']) {
+            const d = GROUND['dig' + kind];
+            const hi = d.layers[0].hi;
+            GROUND['burst' + kind] = {
+                len: 1.0,
+                tones: [...d.tones, [52, 1.8, 0.16, 1.2]],
+                layers: [...d.layers.map(l => ({ ...l, dec: l.dec * 2 })),
+                    layer(80, 600, 0.004, 0.12, 0, 1.6),
+                    layer(500, hi * 0.8, 0.02, 0.20, 70, 0.9, 0.18),
+                    layer(500, hi * 0.7, 0.02, 0.18, 35, 0.6, 0.42)],
+            };
+        }
+        const STEP_TAKES = 5, BIG_TAKES = 3;
+        function synthGround(ctx, name) {
+            const s = GROUND[name], sr = ctx.sampleRate, n = Math.floor(s.len * sr);
+            const buf = ctx.createBuffer(1, n, sr), out = buf.getChannelData(0);
+            const jitter = () => 0.85 + Math.random() * 0.3; // no two takes alike
+            for (const l of s.layers) {
+                const lpA = 1 - Math.exp(-2 * Math.PI * l.hi * jitter() / sr);
+                const hpA = 1 - Math.exp(-2 * Math.PI * l.lo * jitter() / sr);
+                const dec = l.dec * jitter(), start = Math.floor(l.at * jitter() * sr);
+                const die = Math.exp(-1 / (0.0016 * sr)); // a grain is a few ms
+                let lp = 0, low = 0, grain = 1;
+                for (let i = start; i < n; i++) {
+                    const t = (i - start) / sr;
+                    if (l.grains) {
+                        grain *= die;
+                        if (Math.random() < l.grains / sr) grain = 0.4 + Math.random() * 0.6;
+                    }
+                    lp += lpA * ((Math.random() * 2 - 1) - lp);
+                    low += hpA * (lp - low);
+                    const env = Math.min(1, t / l.att) * Math.exp(-Math.max(0, t - l.att) / dec);
+                    // Sparse grains are bits falling: silence between them.
+                    const bits = !l.grains ? 1 : l.grains < 100 ? grain : 0.15 + grain;
+                    out[i] += (lp - low) * env * bits * l.level;
+                }
+            }
+            for (const [freq, level, decay, drop] of s.tones) {
+                const hz = freq * jitter();
+                let phase = 0;
+                for (let i = 0; i < n; i++) {
+                    const t = i / sr;
+                    phase += 2 * Math.PI * hz * (1 + (drop || 0) * Math.exp(-t / 0.03)) / sr;
+                    out[i] += Math.sin(phase) * level * Math.exp(-t / decay) * Math.min(1, t / 0.002);
+                }
+            }
+            let peak = 0;
+            for (let i = 0; i < n; i++) {
+                out[i] *= Math.min(1, (n - i) / (0.01 * sr)); // no click at the end
+                peak = Math.max(peak, Math.abs(out[i]));
+            }
+            for (let i = 0; i < n; i++) out[i] *= 0.9 / (peak || 1);
+            return buf;
+        }
         window.sfxVolume = 1.0;
         let _sfxCtx = null;
         // Armed by the session's first input, whatever it happens to be. Two
@@ -2416,10 +2524,22 @@
             const AC = window.AudioContext || window.webkitAudioContext;
             if (!AC) return;
             _sfxCtx = new AC();
+            // Made sounds are queued, one take at a time between frames: all
+            // at once froze the first tap. Entries with the same recipe share
+            // their takes.
+            const recipes = new Map(), queue = [];
             for (const key of Object.keys(SFX)) {
                 const snd = SFX[key];
                 snd.at = -1;
                 snd.bufs = [];
+                if (snd.synth) {
+                    if (!recipes.has(snd.synth)) {
+                        const bufs = [], takes = snd.synth.startsWith('step') ? STEP_TAKES : BIG_TAKES;
+                        recipes.set(snd.synth, bufs);
+                        for (let i = 0; i < takes; i++) queue.push(() => bufs.push(synthGround(_sfxCtx, snd.synth)));
+                    }
+                    snd.bufs = recipes.get(snd.synth);
+                }
                 for (const file of snd.files) {
                     fetch(ASSET_BASE + file)
                         .then(r => r.arrayBuffer())
@@ -2433,6 +2553,8 @@
                         .catch(() => {});
                 }
             }
+            const next = () => { if (queue.length) { queue.shift()(); setTimeout(next, 16); } };
+            setTimeout(next, 0);
         }
         window.addEventListener('pointerdown', armAudio, { capture: true });
         window.addEventListener('keydown', armAudio, { capture: true });
@@ -2508,7 +2630,7 @@
             const self = window.combat && window.combat.char && window.combat.char.group;
             if (pos && self) {
                 const d = self.position.distanceTo(pos);
-                vol = Math.min(1, SFX_NEAR / Math.max(d, 0.001));
+                vol = Math.min(1, (snd.near || SFX_NEAR) / Math.max(d, 0.001));
             }
             vol *= snd.vol * window.sfxVolume;
             // Level wanders per play. Small on its own, but it is part of the
@@ -2525,7 +2647,7 @@
             snd.lastBuf = bi;
             const src = _sfxCtx.createBufferSource();
             src.buffer = snd.bufs[bi];
-            src.playbackRate.value = Math.pow(2, nextStep(snd) * snd.semis / 12);
+            src.playbackRate.value = (snd.rate || 1) * Math.pow(2, nextStep(snd) * snd.semis / 12);
             const gain = _sfxCtx.createGain();
             gain.gain.value = vol;
             let head = gain;

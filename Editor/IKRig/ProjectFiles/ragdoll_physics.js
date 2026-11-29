@@ -918,8 +918,11 @@ export const RagdollPhysics = {
         // particular particle, which keeps the existing "-Infinity means
         // keep falling" behaviour for a body that has not landed on
         // anything yet.
+        // Voxel levels answer from their grid instead (see window.voxelRagdoll).
+        const voxel = window.voxelRagdoll && window.voxelRagdoll.active() ? window.voxelRagdoll : null;
         for (let i = 0; i < this.ragdollParticles.length; i++) {
             const p = this.ragdollParticles[i];
+            if (voxel) { p._slopeFloorY = voxel.floor(p.pos); continue; }
             _ragdollFloorOrigin.copy(p.pos);
             _ragdollFloorOrigin.y += 1.0;
             _ragdollFloorRay.set(_ragdollFloorOrigin, _ragdollFloorDown);
@@ -1030,6 +1033,7 @@ export const RagdollPhysics = {
                     }
 
                     if (!resolveCollision) return;
+                    if (voxel) voxel.walls(p);
 
                     const particleBox = _particleBox;
                     _boxSize.set(p.radius * 2, p.radius * 2, p.radius * 2);
