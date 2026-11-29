@@ -826,7 +826,7 @@ triplanarMaterial.onBeforeCompile = (shader) => {
                 float onSand = smoothstep(0.35, 0.85, vTexWeightsB.x);
                 vec3 bend = trailBend(vVoxelWorldPos, wn, onSand);
                 float here = trailShape.z > 0.5
-                    ? smoothstep(0.0, 0.45, trailAmount(vVoxelWorldPos)) : 0.0;
+                    ? smoothstep(0.0, 0.45, readBakedTrail(vVoxelWorldPos.xz)) : 0.0;
                 float ripple = sandRippleCover(vVoxelWorldPos, wn, vTexWeightsB.x) * (1.0 - here);
                 if (ripple > 0.0) {
                     vec2 sandSlope = (texture2D(bumpBakeMap, vVoxelWorldPos.xz / 32.0).ba - 0.502) * 2.656;
