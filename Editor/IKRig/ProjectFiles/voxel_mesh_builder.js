@@ -658,7 +658,7 @@ const TRAIL_GLSL = `
                 trodden = 0.0;
                 float top = smoothstep(0.7, 0.92, n.y);
                 if (trailShape.z < 0.5 || top <= 0.0 || trailData(floor(world.xz / trailShape.x + 0.5)).a < 0.5) return ground;
-                float amount = trailAmount(world) * top;
+                float amount = readBakedTrail(world.xz) * top;
                 if (amount <= 0.0) return ground;
                 // The whole strip is cleared of ripples, marked or not.
                 trodden = smoothstep(0.0, 0.45, amount);
@@ -888,10 +888,7 @@ triplanarMaterial.onBeforeCompile = (shader) => {
                 float ripple = sandRippleCover(vVoxelWorldPos, n, vTexWeightsB.x) * (1.0 - trodden);
                 if (ripple > 0.0) diffuseColor.rgb *= 1.0 + 0.075 * ripple * sandRipple(vVoxelWorldPos.xz);
                 if (printNear(vVoxelWorldPos, n)) {
-                    vec2 toCam = cameraPosition.xz - vVoxelWorldPos.xz;
-                    vec3 e = vec3(toCam.x, 0.0, toCam.y) * (0.035 / max(length(toCam), 0.001));
-                    float wall = printDepth(vVoxelWorldPos + e) - printDepth(vVoxelWorldPos - e);
-                    diffuseColor.rgb *= 1.0 - 0.2 * printDepth(vVoxelWorldPos) - 0.34 * max(wall, 0.0) + 0.3 * max(-wall, 0.0);
+                    diffuseColor.rgb *= 1.0 - 0.3 * printDepth(vVoxelWorldPos);
                 }
                 float lumps = soilCover(vVoxelWorldPos, n, vTexWeightsA.x + vTexWeightsA.y);
                 if (lumps > 0.0) diffuseColor.rgb *= 1.0 + 0.17 * lumps * (soilHeight(vVoxelWorldPos.xz) - 0.8);
