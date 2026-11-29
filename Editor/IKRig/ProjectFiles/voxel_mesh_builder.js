@@ -463,7 +463,57 @@ function bakeTrailAmount(cs) {
     let nz = 0; for (let i = 0; i < bakePixels.length; i += 4) if (bakePixels[i]) nz++;
     console.log('[trailBake]', nz, 'of', BAKE_W * BAKE_H, 'texels non-zero');
 }
-const _trailUniforms = { noiseMap: { value: noiseTexture }, trailBakeMap: { value: trailBakeTexture }, trailKind: { value: trailKindTexture }, trailMask: { value: trailTexture }, trailShape: { value: new THREE.Vector3(1, 0, 0) } };
+// ---- Baked bump maps (soil lumps + sand ripples) ----
+// soilHeight gradient + sandRipple gradient cost 20 noise reads per pixel.
+// Baked to a tileable RGBA texture at load: RG = soil slope * 0.42,
+// BA = sand ripple slope * 0.055. Tiles every 32 world units.
+const BUMP_TILE = 32, BUMP_RES = 256, BUMP_SCALE = 96;
+const bumpPixels = new Uint8Array(BUMP_RES * BUMP_RES * 4);
+const bumpBakeTexture = new THREE.DataTexture(bumpPixels, BUMP_RES, BUMP_RES, THREE.RGBAFormat);
+bumpBakeTexture.magFilter = bumpBakeTexture.minFilter = THREE.LinearFilter;
+bumpBakeTexture.wrapS = bumpBakeTexture.wrapT = THREE.RepeatWrapping;
+bumpBakeTexture.needsUpdate = true;
+(function bakeBumpMaps() {
+    const noiseAt = (x, y) => {
+        x = ((Math.floor(x) % 256) + 256) % 256;
+        y = ((Math.floor(y) % 256) + 256) % 256;
+        return noisePixels[(y * 256 + x) * 4] / 255;
+    };
+    const ns = (px, pz) => {
+        const ix = Math.floor(px), iz = Math.floor(pz);
+        let fx = px - ix, fz = pz - iz;
+        fx = fx * fx * (3 - 2 * fx);
+        fz = fz * fz * (3 - 2 * fz);
+        const a = noiseAt(ix, iz), b = noiseAt(ix + 1, iz);
+        const c = noiseAt(ix, iz + 1), d = noiseAt(ix + 1, iz + 1);
+        return a + (b - a) * fx + (c - a) * fz + (a - b - c + d) * fx * fz;
+    };
+    const soilH = (wx, wz) =>
+        ns(wx * 0.85 + 5, wz * 0.85 + 5) + 0.45 * ns(wx * 2.4 + 9, wz * 2.4 + 9) + 0.18 * ns(wx * 6, wz * 6);
+    const sandR = (wx, wz) => {
+        const warp = ns(wx * 0.32, wz * 0.32) * 5 + ns(wx * 1.05, wz * 1.05) * 1.3;
+        const t = (wx * 0.86 + wz * 0.51) * 6.5 + warp;
+        return Math.sin(t + 0.5 * Math.sin(t));
+    };
+    const enc = v => Math.max(0, Math.min(255, Math.round(128 + v * BUMP_SCALE)));
+    const step = BUMP_TILE / BUMP_RES;
+    for (let tz = 0; tz < BUMP_RES; tz++) {
+        for (let tx = 0; tx < BUMP_RES; tx++) {
+            const wx = (tx + 0.5) * step, wz = (tz + 0.5) * step;
+            const soilGx = (soilH(wx + 0.07, wz) - soilH(wx - 0.07, wz)) / 0.14 * 0.42;
+            const soilGz = (soilH(wx, wz + 0.07) - soilH(wx, wz - 0.07)) / 0.14 * 0.42;
+            const sandGx = (sandR(wx + 0.05, wz) - sandR(wx - 0.05, wz)) / 0.1 * 0.055;
+            const sandGz = (sandR(wx, wz + 0.05) - sandR(wx, wz - 0.05)) / 0.1 * 0.055;
+            const o = (tz * BUMP_RES + tx) * 4;
+            bumpPixels[o] = enc(soilGx);
+            bumpPixels[o + 1] = enc(soilGz);
+            bumpPixels[o + 2] = enc(sandGx);
+            bumpPixels[o + 3] = enc(sandGz);
+        }
+    }
+    bumpBakeTexture.needsUpdate = true;
+})();
+const _trailUniforms = { noiseMap: { value: noiseTexture }, trailBakeMap: { value: trailBakeTexture }, bumpBakeMap: { value: bumpBakeTexture }, trailKind: { value: trailKindTexture }, trailMask: { value: trailTexture }, trailShape: { value: new THREE.Vector3(1, 0, 0) } };
 // cells: [{ x, z, y (top layer), bits: 1 +x, 2 -x, 4 +z, 8 -z, use: 0..1 }]; null = none.
 export function setTrail(cells, size, lift) {
     trailPixels.fill(0);
@@ -504,6 +554,7 @@ const TRAIL_GLSL = `
             uniform vec3 trailShape; // cube size, world y of layer 0's centre, on
             uniform sampler2D noiseMap;
             uniform sampler2D trailBakeMap;
+            uniform sampler2D bumpBakeMap;
             float trailNoise(vec2 p) {
                 vec2 i = floor(p), f = fract(p);
                 f = f * f * (3.0 - 2.0 * f);
@@ -776,17 +827,13 @@ triplanarMaterial.onBeforeCompile = (shader) => {
                     ? smoothstep(0.0, 0.45, trailAmount(vVoxelWorldPos)) : 0.0;
                 float ripple = sandRippleCover(vVoxelWorldPos, wn, vTexWeightsB.x) * (1.0 - here);
                 if (ripple > 0.0) {
-                    vec2 w = vVoxelWorldPos.xz;
-                    vec2 grad = vec2(sandRipple(w + vec2(0.05, 0.0)) - sandRipple(w - vec2(0.05, 0.0)),
-                                     sandRipple(w + vec2(0.0, 0.05)) - sandRipple(w - vec2(0.0, 0.05))) / 0.1;
-                    bend -= vec3(grad.x, 0.0, grad.y) * 0.055 * ripple;
+                    vec2 sandSlope = (texture2D(bumpBakeMap, vVoxelWorldPos.xz / 32.0).ba - 0.502) * 2.656;
+                    bend -= vec3(sandSlope.x, 0.0, sandSlope.y) * ripple;
                 }
                 float lumps = soilCover(vVoxelWorldPos, wn, vTexWeightsA.x + vTexWeightsA.y);
                 if (lumps > 0.0) {
-                    vec2 w = vVoxelWorldPos.xz;
-                    vec2 grad = vec2(soilHeight(w + vec2(0.07, 0.0)) - soilHeight(w - vec2(0.07, 0.0)),
-                                     soilHeight(w + vec2(0.0, 0.07)) - soilHeight(w - vec2(0.0, 0.07))) / 0.14;
-                    bend -= vec3(grad.x, 0.0, grad.y) * 0.42 * lumps;
+                    vec2 soilSlope = (texture2D(bumpBakeMap, vVoxelWorldPos.xz / 32.0).rg - 0.502) * 2.656;
+                    bend -= vec3(soilSlope.x, 0.0, soilSlope.y) * lumps;
                 }
                 normal = normalize(normal + (viewMatrix * vec4(bend, 0.0)).xyz);
             }`)
