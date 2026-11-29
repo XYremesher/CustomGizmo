@@ -3,7 +3,6 @@
 // light edge marks each step so terraces read as relief. North (-z) is up
 // unless eastUp is asked for.
 
-const PX = 6;
 const COLORS = { sand: [214, 190, 128], soil: [96, 150, 72], stone: [136, 134, 146], dirt: [146, 106, 70] };
 const SEA = [38, 110, 160];
 
@@ -34,7 +33,7 @@ function columns(voxels, eastUp, version) {
     return cache;
 }
 
-export function drawVoxelMap(canvas, { voxels, kindOf, isBare, waterLayer, domes, target, player, eastUp = false, span = 0, version }) {
+export function drawVoxelMap(canvas, { voxels, kindOf, isBare, waterLayer, domes, target, player, eastUp = false, span = 0, version, mark = 1, px: PX = 6, lines = null, pick = null, trail = null, stream = null, mouths = null }) {
     const c = columns(voxels, eastUp, version);
     const { tops } = c;
     if (!tops.size) return;
@@ -95,29 +94,59 @@ export function drawVoxelMap(canvas, { voxels, kindOf, isBare, waterLayer, domes
             ctx.fillRect(x - half, z + dy, half * 2 + 1, 1);
         }
     };
+    const cellRect = (c, size, color) => {
+        const at = turn(c), edge = Math.max(1, Math.round(PX * size));
+        ctx.fillStyle = color;
+        ctx.fillRect(px(at.u) - (edge >> 1), pz(at.v) - (edge >> 1), edge, edge);
+    };
+    for (const c of stream || []) cellRect(c, 1, '#3a96be');
+    for (const c of trail || []) cellRect(c, 0.2 + 0.55 * c.use, '#a8784a');
+    for (const c of mouths || []) {
+        cellRect(c, 2, '#e8e4f0');
+        cellRect(c, 1.4, '#1c1722');
+    }
     // Each canopy chunk as a lit hemisphere: rim, body, highlight to the NW.
     for (const t of domes) {
-        const at = turn(t), x = px(at.u), z = pz(at.v), r = Math.max(4, Math.round(t.r * PX * 0.7));
+        const at = turn(t), x = px(at.u), z = pz(at.v), r = Math.max(Math.ceil(PX * 0.65), Math.round(t.r * PX * 0.7));
         disc(x, z, r + 1, '#0f2a18');
         disc(x, z, r, '#2f6b36');
         disc(x - Math.round(r * 0.2), z - Math.round(r * 0.2), Math.round(r * 0.65), '#438a45');
         disc(x - Math.round(r * 0.35), z - Math.round(r * 0.35), Math.max(1, Math.round(r * 0.28)), '#6fb35c');
     }
+    // mark shrinks the markers, for when the sheet is zoomed on screen.
+    const m = v => Math.max(1, Math.round(v * mark));
+    // Where one stage ends and the next begins, with the new one's number.
+    for (const line of lines || []) {
+        const at = turn({ x: line.x, z: 0 });
+        const y = pz(at.v);
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        for (let x = 0; x < w; x += PX * 2) ctx.fillRect(x, y, PX, Math.max(1, PX >> 2));
+        ctx.font = `bold ${PX * 4}px monospace`;
+        ctx.fillStyle = '#201400'; ctx.fillText(line.label, 5, y - 3);
+        ctx.fillStyle = '#fff'; ctx.fillText(line.label, 4, y - 4);
+    }
+    if (pick) {
+        const at = turn(pick), x = px(at.u), z = pz(at.v);
+        disc(x, z, m(10), '#ffffff');
+        disc(x, z, m(8), '#1590d0');
+        disc(x, z, m(3), '#ffffff');
+    }
     if (target) {
         // Clamped to the sheet, so an off-map target still shows which way.
         const at = turn(target);
         const x = Math.max(9, Math.min(w - 10, px(at.u))), z = Math.max(9, Math.min(h - 10, pz(at.v)));
-        disc(x, z, 9, '#201400');
-        disc(x, z, 7, '#ffd24a');
-        disc(x, z, 4, '#201400');
-        disc(x, z, 2, '#ffd24a');
+        disc(x, z, m(9), '#201400');
+        disc(x, z, m(7), '#ffd24a');
+        disc(x, z, m(4), '#201400');
+        disc(x, z, m(2), '#ffd24a');
     }
 
     // Player: a square with a stub pointing where they face.
     const x = px(me.u), z = pz(me.v);
     const face = turn({ x: Math.sin(player.heading), z: Math.cos(player.heading) });
     const dx = face.u, dz = face.v;
-    ctx.fillStyle = '#fff'; ctx.fillRect(x - 7, z - 7, 15, 15);
-    ctx.fillStyle = '#e02020'; ctx.fillRect(x - 5, z - 5, 11, 11);
-    for (let s = 7; s <= 16; s++) ctx.fillRect(Math.round(x + dx * s) - 2, Math.round(z + dz * s) - 2, 5, 5);
+    ctx.fillStyle = '#fff'; ctx.fillRect(x - m(7), z - m(7), m(7) * 2 + 1, m(7) * 2 + 1);
+    ctx.fillStyle = '#e02020'; ctx.fillRect(x - m(5), z - m(5), m(5) * 2 + 1, m(5) * 2 + 1);
+    for (let s = m(7); s <= m(16); s++) ctx.fillRect(Math.round(x + dx * s) - m(2), Math.round(z + dz * s) - m(2), m(2) * 2 + 1, m(2) * 2 + 1);
+    return { u0, v0, px: PX };
 }

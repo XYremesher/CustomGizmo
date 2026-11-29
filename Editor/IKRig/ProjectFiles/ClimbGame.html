@@ -368,6 +368,8 @@
         body.hide-game-controls #mine-btn,
         body.hide-game-controls #dig-btn,
         body.hide-game-controls #place-btn,
+        body.hide-game-controls #map-btn,
+        body.hide-game-controls #ambush-btn,
         body.hide-game-controls #punch-btn { display: none !important; }
 
         .joystick-base { position: absolute; bottom: 30px; width: 120px; height: 120px; background: rgba(255, 255, 255, 0.1); border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.3); display: flex; justify-content: center; align-items: center; touch-action: none; z-index: 10; }
@@ -435,11 +437,14 @@
         /* Mine-mode toggle — always visible on the voxel level (shown/hidden
            by the animate loop), lights up green when active. */
         #mine-btn { position: absolute; bottom: 310px; right: 195px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 20px; touch-action: none; cursor: pointer; z-index: 10; background: rgba(80, 80, 180, 0.8); }
-        #map-btn { position: absolute; top: 28px; left: 10px; width: 48px; height: 30px; border-radius: 6px; border: 1.5px solid rgba(255,255,255,0.5); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 12px; touch-action: none; cursor: pointer; z-index: 31; background: rgba(30, 40, 60, 0.75); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+        #map-btn { position: absolute; bottom: 365px; right: 195px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.5); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 12px; touch-action: none; cursor: pointer; z-index: 31; background: rgba(30, 40, 60, 0.75); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+        #map-warp { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); padding: 10px 22px; border-radius: 22px; border: 2px solid #fff; display: none; color: #201400; background: #ffd24a; font-family: monospace; font-weight: bold; font-size: 14px; cursor: pointer; touch-action: none; user-select: none; z-index: 33; }
+        /* Test trigger for the ground-breaking skeleton, voxel levels only. */
+        #ambush-btn { position: absolute; top: 8px; left: 180px; padding: 7px 10px; border-radius: 14px; border: 1.5px solid rgba(255,255,255,0.6); display: none; color: #fff; background: rgba(70, 30, 30, 0.8); font-family: monospace; font-weight: bold; font-size: 12px; cursor: pointer; touch-action: none; user-select: none; z-index: 20; }
         /* Small map under the button; lets touches through to the camera. */
-        #voxel-minimap { position: absolute; top: 66px; left: 10px; width: min(150px, 36vh); height: min(150px, 36vh); display: none; pointer-events: none; z-index: 29; image-rendering: pixelated; border: 2px solid rgba(255,255,255,0.85); border-radius: 4px; }
-        /* Pixel map overlay - tap anywhere on it to close. */
-        #voxel-map { position: absolute; inset: 0; display: none; justify-content: center; align-items: center; background: rgba(10, 14, 22, 0.8); z-index: 30; touch-action: none; }
+        #voxel-minimap { position: absolute; top: 28px; left: 10px; width: min(150px, 36vh); height: min(150px, 36vh); display: none; pointer-events: none; z-index: 29; image-rendering: pixelated; border: 2px solid rgba(255,255,255,0.85); border-radius: 4px; }
+        /* Pixel map overlay - tap to close; pinch or wheel zooms, drag pans. */
+        #voxel-map { overflow: hidden; position: absolute; inset: 0; display: none; justify-content: center; align-items: center; background: rgba(10, 14, 22, 0.8); z-index: 30; touch-action: none; }
         #voxel-map canvas { image-rendering: pixelated; border: 2px solid #fff; }
         #mine-btn.active { background: rgba(60, 180, 60, 0.9); border-color: rgba(255, 255, 255, 0.8); box-shadow: 0 0 8px rgba(100, 255, 100, 0.6); }
         #dig-btn { position: absolute; bottom: 200px; right: 195px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 12px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); touch-action: none; cursor: pointer; z-index: 10; background: rgba(150, 110, 60, 0.8); }
@@ -597,6 +602,7 @@
         body.ui-alt #mine-btn  { bottom: 290px; right: 27px; }
         body.ui-alt #dig-btn   { bottom: 235px; right: 90px; }
         body.ui-alt #place-btn { bottom: 290px; right: 90px; }
+        body.ui-alt #map-btn   { bottom: 345px; right: 90px; }
 
         /* Landscape mode: right thumb position is lower. Centre the move stick
            and position the buttons where the thumb naturally falls. */
@@ -610,9 +616,9 @@
                (155->115, calc(25% - 121px) -> calc(25% - 161px)) so they
                clear the joystick's own right:90px instead of sitting
                inward of it. */
-            body.ui-alt #jump-btn  { bottom: 90px; right: calc(50% - 250px); width: 60px; height: 60px; }
+            body.ui-alt #jump-btn  { bottom: 90px; right: min(calc(50% - 250px), 216px); width: 60px; height: 60px; }
             body.ui-alt #punch-btn { bottom: 190px; right: 75px; width: 50px; height: 50px; }
-            body.ui-alt #build-btn { bottom: 121px; right: calc(50% - 325px); width: 38px; height: 38px; }
+            body.ui-alt #build-btn { bottom: 121px; right: min(calc(50% - 325px), 141px); width: 38px; height: 38px; }
             /* Same re-homing as the portrait rules above: carry onto hold's
                spot, throw onto punch's (both fixed px there, same in this
                orientation too, so no calc() needed for either) - drop's
@@ -622,12 +628,13 @@
             body.ui-alt #hold-btn  { bottom: 175px; right: 115px; }
             body.ui-alt #carry-btn { bottom: 175px; right: 115px; width: 42px; height: 42px; }
             body.ui-alt #throw-btn { bottom: 190px; right: 75px; width: 38px; height: 38px; }
-            body.ui-alt #drop-btn  { bottom: 214.5px; right: calc(25% - 161px); width: 38px; height: 38px; }
+            body.ui-alt #drop-btn  { bottom: 214.5px; right: min(calc(25% - 161px), 72px); width: 38px; height: 38px; }
             /* One row under the camera-lock button and above punch - a short
                screen has no room to stack them. */
-            body.ui-alt #mine-btn  { bottom: 245px; right: 20px; }
-            body.ui-alt #dig-btn   { bottom: 245px; right: 75px; }
-            body.ui-alt #place-btn { bottom: 245px; right: 130px; }
+            body.ui-alt #mine-btn  { bottom: 245px; right: 65px; }
+            body.ui-alt #dig-btn   { bottom: 245px; right: 120px; }
+            body.ui-alt #place-btn { bottom: 245px; right: 175px; }
+            body.ui-alt #map-btn   { bottom: 300px; right: 120px; }
         }
         #punch-btn:active, #jump-btn:active, #reset-cam-btn:active, #build-btn:active, #hold-btn:active, #carry-btn:active, #drop-btn:active, #throw-btn:active, #mine-btn:active, #dig-btn:active, #place-btn:active { opacity: 0.8; transform: scale(0.95); }
 
@@ -2036,7 +2043,9 @@
     <div id="drop-btn">DROP</div>
     <div id="throw-btn">THROW</div>
     <div id="map-btn">MAP</div>
+    <div id="ambush-btn">☠ ENEMY</div>
     <canvas id="voxel-minimap"></canvas>
+    <div id="map-warp">SPAWN HERE</div>
     <div id="voxel-map"><canvas id="voxel-map-canvas"></canvas></div>
     <div id="mine-btn">⛏</div>
     <div id="dig-btn">DIG</div>

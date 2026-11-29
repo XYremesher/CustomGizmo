@@ -147,7 +147,17 @@ function lattice(x, y, z) {
     return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 const RADIUS_PATCH = 5;      // cubes across one sharp or round area
+// Single cells that keep their own radius: "x,y,z" -> world units. Used for
+// the holes things climb out of.
+export const holeRadii = new Map();
 function fieldRadius(p) {
+    for (const [key, r] of holeRadii) {
+        const [x, y, z] = key.split(',').map(Number);
+        // The features of that cell's faces and rim, not its neighbours' far sides.
+        const reach = cubeSize * 0.8;
+        if (Math.abs(p.x - x * cubeSize) < reach && Math.abs(p.y - y * cubeSize) < reach
+            && Math.abs(p.z - z * cubeSize) < reach) return r;
+    }
     const s = cubeSize * RADIUS_PATCH;
     const f = [p.x / s, p.y / s, p.z / s], i = f.map(Math.floor);
     const [u, v, w] = f.map((q, k) => { const t = q - i[k]; return t * t * (3 - 2 * t); });
@@ -294,6 +304,10 @@ const texturePalette = new Array(TEX_SLOT_COUNT).fill(null);
 // over time: 0 = dirt, 1 = grown. A voxel absent from this map is fully grown.
 // Advanced by tickGrassGrowth, which rewrites only that voxel's tex weights.
 export const grassGrowth = new Map();
+// Cells just dug out or filled with sand: "x,y,z" -> age 0 .. 1. Sand surfaces
+// in and just around such a cell start wet and smooth, then dry, and the wind
+// ripples come back.
+export const sandFresh = new Map();
 function growthOf(key) { const g = grassGrowth.get(key); return g === undefined ? 1 : g * g * (3 - 2 * g); }
 
 function getBlockTypeTexWeights(blockType, aboveFilled, normalY, growth = 1) {
@@ -332,8 +346,235 @@ export const triplanarMaterial = new THREE.MeshStandardMaterial({
     roughness: 0.9,
     metalness: 0.0,
 });
+// ---- Trail paint ----
+// Ground that has been walked on: a faint, patchy wear along the middle of the
+// top face of each trail column, joined to its neighbours. Whatever is under
+// it still shows; the voxels themselves are untouched.
+const TRAIL_W = 256, TRAIL_H = 64; // columns; wider than any loaded window
+const trailPixels = new Uint8Array(TRAIL_W * TRAIL_H * 4);
+const trailTexture = new THREE.DataTexture(trailPixels, TRAIL_W, TRAIL_H, THREE.RGBAFormat);
+trailTexture.magFilter = trailTexture.minFilter = THREE.NearestFilter;
+trailTexture.needsUpdate = true;
+// Per column: r = how sandy the surroundings are, g = how rocky, b = how near
+// soil is. Filtered, so
+// the path changes character over a cube or so instead of at a line.
+const trailKindPixels = new Uint8Array(TRAIL_W * TRAIL_H * 4);
+const trailKindTexture = new THREE.DataTexture(trailKindPixels, TRAIL_W, TRAIL_H, THREE.RGBAFormat);
+trailKindTexture.magFilter = trailKindTexture.minFilter = THREE.LinearFilter;
+trailKindTexture.wrapS = trailKindTexture.wrapT = THREE.RepeatWrapping;
+trailKindTexture.needsUpdate = true;
+const _trailUniforms = { trailKind: { value: trailKindTexture }, trailMask: { value: trailTexture }, trailShape: { value: new THREE.Vector3(1, 0, 0) } };
+// cells: [{ x, z, y (top layer), bits: 1 +x, 2 -x, 4 +z, 8 -z, use: 0..1 }]; null = none.
+export function setTrail(cells, size, lift) {
+    trailPixels.fill(0);
+    const wrap = (v, n) => ((v % n) + n) % n;
+    for (const c of cells || []) {
+        const o = (wrap(c.z, TRAIL_H) * TRAIL_W + wrap(c.x, TRAIL_W)) * 4;
+        trailPixels[o] = c.bits;
+        trailPixels[o + 1] = c.y;
+        trailPixels[o + 2] = Math.round((c.use ?? 1) * 255);
+        trailPixels[o + 3] = 255;
+    }
+    // Spread onto the neighbours too, or filtering would fade toward zero at
+    // the path's own sides.
+    const sums = new Map();
+    for (const c of cells || []) {
+        for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+            const o = (wrap(c.z + dz, TRAIL_H) * TRAIL_W + wrap(c.x + dx, TRAIL_W)) * 4;
+            let e = sums.get(o);
+            if (!e) sums.set(o, e = [0, 0, 0, 0]);
+            e[0] += c.sand || 0; e[1] += c.rock || 0; e[2]++; e[3] += c.soil || 0;
+        }
+    }
+    trailKindPixels.fill(0);
+    sums.forEach((e, o) => {
+        trailKindPixels[o] = Math.round(e[0] / e[2] * 255);
+        trailKindPixels[o + 1] = Math.round(e[1] / e[2] * 255);
+        trailKindPixels[o + 2] = Math.round(e[3] / e[2] * 255);
+        trailKindPixels[o + 3] = 255;
+    });
+    trailKindTexture.needsUpdate = true;
+    trailTexture.needsUpdate = true;
+    _trailUniforms.trailShape.value.set(size || 1, lift || 0, cells ? 1 : 0);
+}
+const TRAIL_GLSL = `
+            uniform sampler2D trailMask;
+            uniform sampler2D trailKind;
+            uniform vec3 trailShape; // cube size, world y of layer 0's centre, on
+            float trailHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+            float trailNoise(vec2 p) {
+                vec2 i = floor(p), f = fract(p);
+                f = f * f * (3.0 - 2.0 * f);
+                return mix(mix(trailHash(i), trailHash(i + vec2(1.0, 0.0)), f.x),
+                           mix(trailHash(i + vec2(0.0, 1.0)), trailHash(i + vec2(1.0, 1.0)), f.x), f.y);
+            }
+            vec4 trailData(vec2 cell) {
+                return texture2D(trailMask, vec2((mod(cell.x, 256.0) + 0.5) / 256.0, (mod(cell.y, 64.0) + 0.5) / 64.0));
+            }
+            // Half width in cubes for a wear of 0..1.
+            float trailHalf(float use) { return mix(0.09, 0.36, use); }
+            // Distance to one arm, in half-widths; width eases toward the neighbour's.
+            float trailArm(vec2 p, vec2 cell, vec2 dir, float use) {
+                vec4 nb = trailData(cell + dir);
+                float other = nb.a > 0.5 ? nb.b : use;
+                vec2 end = dir * 0.5;
+                float s = clamp(dot(p, end) / dot(end, end), 0.0, 1.0);
+                return length(p - end * s) / trailHalf(mix(use, (use + other) * 0.5, s));
+            }
+            // 0..1 coverage at a world point on a top face.
+            float trailAmount(vec3 world) {
+                vec2 g = world.xz / trailShape.x
+                    + 0.34 * (vec2(trailNoise(world.xz * 0.38), trailNoise(world.zx * 0.38 + 19.0)) - 0.5);
+                vec2 cell = floor(g + 0.5);
+                vec4 t = trailData(cell);
+                if (t.a < 0.5) return 0.0;
+                // Only the top face of that column, not ledges under it.
+                float layer = (world.y - trailShape.y) / trailShape.x;
+                if (abs(layer - (floor(t.g * 255.0 + 0.5) + 0.5)) > 0.45) return 0.0;
+                float bits = floor(t.r * 255.0 + 0.5);
+                vec2 p = g - cell;
+                bool east = mod(bits, 2.0) >= 1.0, west = mod(floor(bits / 2.0), 2.0) >= 1.0;
+                bool south = mod(floor(bits / 4.0), 2.0) >= 1.0, north = mod(floor(bits / 8.0), 2.0) >= 1.0;
+                float d;
+                if ((bits == 5.0 || bits == 6.0 || bits == 9.0 || bits == 10.0)) {
+                    // A plain turn: a quarter circle rather than a square corner.
+                    vec2 corner = vec2(east ? 0.5 : -0.5, south ? 0.5 : -0.5);
+                    d = abs(length(p - corner) - 0.5) / trailHalf(t.b);
+                } else {
+                    d = length(p) / trailHalf(t.b);
+                    if (east) d = min(d, trailArm(p, cell, vec2(1.0, 0.0), t.b));
+                    if (west) d = min(d, trailArm(p, cell, vec2(-1.0, 0.0), t.b));
+                    if (south) d = min(d, trailArm(p, cell, vec2(0.0, 1.0), t.b));
+                    if (north) d = min(d, trailArm(p, cell, vec2(0.0, -1.0), t.b));
+                }
+                // Ragged edge.
+                d += 0.5 * (trailNoise(world.xz * 2.3) - 0.5) + 0.25 * (trailNoise(world.xz * 0.8 + 3.0) - 0.5);
+                return 1.0 - smoothstep(0.6, 1.25, d);
+            }
+            // Loose stones: one maybe per small square. x = cover, y = shade.
+            vec2 trailPebble(vec2 q, float many) {
+                vec2 id = floor(q);
+                float pick = trailHash(id);
+                if (pick < 0.8 - 0.05 * many) return vec2(0.0);
+                vec2 at = 0.3 + 0.4 * vec2(trailHash(id + 3.1), trailHash(id + 7.7));
+                float r = 0.12 + 0.16 * trailHash(id + 5.3);
+                return vec2(1.0 - smoothstep(r * 0.8, r, length(q - id - at)), trailHash(id + 9.9));
+            }
+            vec3 trailGround(vec3 world) {
+                return texture2D(trailKind, (world.xz / trailShape.x + 0.5) / vec2(256.0, 64.0)).rgb;
+            }
+            // How much the path shows as a worn track. Out on open sand it is
+            // just smooth sand; it only wears through where soil is close.
+            float trailMarked(vec3 world, float onSand) {
+                return mix(1.0, smoothstep(0.05, 0.6, trailGround(world).b), onSand);
+            }
+            // How far to tip the surface normal so the path reads as trodden in:
+            // the slope of a shallow dip, as a world-space offset.
+            vec3 trailBend(vec3 world, vec3 n, float onSand) {
+                float top = smoothstep(0.7, 0.92, n.y);
+                if (trailShape.z < 0.5 || top <= 0.0 || trailData(floor(world.xz / trailShape.x + 0.5)).a < 0.5) return vec3(0.0);
+                const float E = 0.12;
+                vec3 ex = vec3(E, 0.0, 0.0), ez = vec3(0.0, 0.0, E);
+                vec2 slope = vec2(trailAmount(world + ex) - trailAmount(world - ex),
+                                  trailAmount(world + ez) - trailAmount(world - ez)) / (2.0 * E);
+                vec3 ground = trailGround(world);
+                // The relief stays on open sand too - it is what shows the path
+                // where there is no change of colour.
+                slope *= mix(0.2, 0.3, max(ground.r, onSand)) * (1.0 - 0.75 * ground.g) * top;
+                float steep = length(slope);
+                if (steep > 1.1) slope *= 1.1 / steep;
+                // Depth is -amount, so the normal leans toward rising amount.
+                return vec3(slope.x, 0.0, slope.y);
+            }
+            // Lumps in earth and turf, so soil doesn't read as a flat sheet.
+            float soilHeight(vec2 w) {
+                return trailNoise(w * 0.85 + 5.0) + 0.45 * trailNoise(w * 2.4 + 9.0) + 0.18 * trailNoise(w * 6.0);
+            }
+            float soilCover(vec3 world, vec3 n, float soil) {
+                float top = smoothstep(0.75, 0.95, n.y);
+                float near = 1.0 - smoothstep(30.0, 65.0, length(world - cameraPosition));
+                return smoothstep(0.35, 0.8, soil) * top * near;
+            }
+            // Wind ripples: long crests across the wind, wandering and patchy.
+            float sandRipple(vec2 w) {
+                float warp = trailNoise(w * 0.32) * 5.0 + trailNoise(w * 1.05) * 1.3;
+                float t = dot(w, vec2(0.86, 0.51)) * 6.5 + warp;
+                return sin(t + 0.5 * sin(t));
+            }
+            float sandRippleCover(vec3 world, vec3 n, float sand) {
+                float top = smoothstep(0.8, 0.96, n.y);
+                // Gone in the distance, where thin stripes would only shimmer.
+                float near = 1.0 - smoothstep(28.0, 60.0, length(world - cameraPosition));
+                float patches = 0.25 + 0.75 * smoothstep(0.25, 0.65, trailNoise(world.xz * 0.14 + 31.0));
+                return smoothstep(0.35, 0.85, sand) * top * near * patches * (1.0 - vTexWeightsB.z);
+            }
+            // Flat paint; the dip itself is a normal bend lit by the scene.
+            // trodden returns how much path is here, so ripples can stay off it.
+            vec3 trailPaint(vec3 ground, vec3 world, vec3 n, float onSand, vec3 sandTex, out float trodden) {
+                trodden = 0.0;
+                float top = smoothstep(0.7, 0.92, n.y);
+                if (trailShape.z < 0.5 || top <= 0.0 || trailData(floor(world.xz / trailShape.x + 0.5)).a < 0.5) return ground;
+                float amount = trailAmount(world) * top;
+                if (amount <= 0.0) return ground;
+                // The whole strip is cleared of ripples, marked or not.
+                trodden = smoothstep(0.0, 0.45, amount);
+                float raw = amount;
+                amount *= trailMarked(world, onSand);
+                vec3 around = trailGround(world);
+                float sand = around.r, rocky = around.g;
+                float grain = 0.82 + 0.36 * trailNoise(world.xz * 11.0);
+                // The packed-sand look everywhere, soil included: built from the
+                // sand texture, so it is the same on any ground.
+                vec3 dust = mix(sandTex, vec3(0.62, 0.50, 0.30), 0.55) * vec3(0.92, 0.89, 0.84) * grain;
+                // Among grass the track keeps some of it, in uneven patches.
+                float grassBack = 0.28 + 0.42 * smoothstep(0.35, 0.7, trailNoise(world.xz * 1.7 + 23.0));
+                dust = mix(dust, ground, grassBack * (1.0 - onSand) * (1.0 - rocky));
+                // Rock takes a footfall far less: a faint scuff.
+                float strength = mix(0.82, 0.85, sand) * (1.0 - 0.68 * rocky);
+                vec3 col = mix(ground, dust, amount * strength);
+                return col; // the pebbles are real geometry now (game side)
+            }`;
+// ---- Cutaway ----
+// Under a roof the camera can't see the character: dither away the roof and
+// what is above it, between the two. Walls stay. Only faces on the surface
+// exist, so a cut shows inside faces - drawn flat dark, like a section.
+// xyz = the character's feet, w = 0 off .. 1 on.
+const _cutUniform = { cutaway: { value: new THREE.Vector4() } };
+export function setCutaway(x, y, z, amount) {
+    _cutUniform.cutaway.value.set(x, y, z, amount);
+    // Two-sided only while cutting; the terrain is one-sided otherwise.
+    const side = amount > 0 ? THREE.DoubleSide : THREE.FrontSide;
+    if (triplanarMaterial.side !== side) {
+        triplanarMaterial.side = side;
+        triplanarMaterial.needsUpdate = true;
+    }
+}
+// Wet spots are drawn per pixel from this list (per vertex, a big flat face
+// could only smear them between its corners): xyz = cell centre, w = wetness.
+const WET_SPOTS = 12;
+const _wetUniforms = {
+    wetSpots: { value: Array.from({ length: WET_SPOTS }, () => new THREE.Vector4()) },
+    wetRadius: { value: 2 },
+};
+function refreshWetSpots() {
+    const spots = _wetUniforms.wetSpots.value;
+    _wetUniforms.wetRadius.value = cubeSize * 0.82;
+    let n = 0;
+    // Newest last in the map, so walk it backwards.
+    const entries = [...sandFresh];
+    for (let i = entries.length - 1; i >= 0 && n < WET_SPOTS; i--) {
+        const [key, age] = entries[i];
+        const wet = 1 - Math.max(0, age - 0.15) / 0.65;
+        if (wet <= 0) continue;
+        const [x, y, z] = key.split(',').map(v => v * cubeSize);
+        // The shader compares world positions; the level is lifted off the origin.
+        const off = mesh && mesh.parent ? mesh.parent.position : null;
+        spots[n++].set(x + (off ? off.x : 0), y + (off ? off.y : 0), z + (off ? off.z : 0), wet);
+    }
+    while (n < WET_SPOTS) spots[n++].set(0, 0, 0, 0);
+}
 triplanarMaterial.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, _voxelTriUniforms);
+    Object.assign(shader.uniforms, _voxelTriUniforms, _trailUniforms, _cutUniform, _wetUniforms);
     shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>
             attribute vec4 texWeightsA;
@@ -360,6 +601,10 @@ triplanarMaterial.onBeforeCompile = (shader) => {
             uniform sampler2D tex0, tex1, tex2, tex3, tex4, tex5;
             uniform float hasTex0, hasTex1, hasTex2, hasTex3, hasTex4, hasTex5;
             uniform float texScale;
+            uniform vec4 cutaway;
+            uniform vec4 wetSpots[12];
+            uniform float wetRadius;
+            ${TRAIL_GLSL}
             vec3 voxelTriplanar(sampler2D tex, vec3 pos, vec3 n, float scale) {
                 vec3 bw = abs(n);
                 bw = bw / (bw.x + bw.y + bw.z + 0.00001);
@@ -368,11 +613,46 @@ triplanarMaterial.onBeforeCompile = (shader) => {
                 vec3 cz = texture2D(tex, pos.xy * scale).rgb;
                 return cx * bw.x + cy * bw.y + cz * bw.z;
             }`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+            {
+                vec3 wn = normalize(vVoxelWorldNormal);
+                float onSand = smoothstep(0.35, 0.85, vTexWeightsB.x);
+                vec3 bend = trailBend(vVoxelWorldPos, wn, onSand);
+                float here = trailShape.z > 0.5 && trailData(floor(vVoxelWorldPos.xz / trailShape.x + 0.5)).a > 0.5
+                    ? smoothstep(0.0, 0.45, trailAmount(vVoxelWorldPos)) : 0.0;
+                float ripple = sandRippleCover(vVoxelWorldPos, wn, vTexWeightsB.x) * (1.0 - here);
+                if (ripple > 0.0) {
+                    vec2 w = vVoxelWorldPos.xz;
+                    vec2 grad = vec2(sandRipple(w + vec2(0.05, 0.0)) - sandRipple(w - vec2(0.05, 0.0)),
+                                     sandRipple(w + vec2(0.0, 0.05)) - sandRipple(w - vec2(0.0, 0.05))) / 0.1;
+                    bend -= vec3(grad.x, 0.0, grad.y) * 0.055 * ripple;
+                }
+                float lumps = soilCover(vVoxelWorldPos, wn, vTexWeightsA.x + vTexWeightsA.y);
+                if (lumps > 0.0) {
+                    vec2 w = vVoxelWorldPos.xz;
+                    vec2 grad = vec2(soilHeight(w + vec2(0.07, 0.0)) - soilHeight(w - vec2(0.07, 0.0)),
+                                     soilHeight(w + vec2(0.0, 0.07)) - soilHeight(w - vec2(0.0, 0.07))) / 0.14;
+                    bend -= vec3(grad.x, 0.0, grad.y) * 0.42 * lumps;
+                }
+                normal = normalize(normal + (viewMatrix * vec4(bend, 0.0)).xyz);
+            }`)
+        .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+            if (!gl_FrontFacing) gl_FragColor.rgb = vec3(0.11, 0.085, 0.07);`)
         // Replaces <color_fragment> outright rather than adding to it - that
         // chunk's own job (vertexColors=true) is multiplying diffuseColor by
         // vColor, and this consumes vColor itself as the leftover-weight
         // fallback instead, same as the old shader's vVertColor.
         .replace('#include <color_fragment>', `
+            if (cutaway.w > 0.0 && vVoxelWorldPos.y > cutaway.y + 2.5) {
+                vec3 to = cutaway.xyz + vec3(0.0, 1.0, 0.0) - cameraPosition;
+                float along = dot(vVoxelWorldPos - cameraPosition, to) / dot(to, to);
+                if (along > 0.0 && along < 1.0 - 0.6 / length(to)) {
+                    float off = length(vVoxelWorldPos - cameraPosition - to * along);
+                    float hole = (1.0 - smoothstep(2.4, 3.6, off)) * cutaway.w;
+                    // Interleaved gradient noise: an even screen-door pattern.
+                    if (hole > fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
+                }
+            }
             {
                 vec3 n = normalize(vVoxelWorldNormal);
                 vec3 texSum = vec3(0.0);
@@ -385,6 +665,23 @@ triplanarMaterial.onBeforeCompile = (shader) => {
                 if (hasTex5 > 0.5) { texSum += voxelTriplanar(tex5, vVoxelWorldPos, n, texScale) * vTexWeightsB.y; wUsed += vTexWeightsB.y; }
                 wUsed = min(wUsed, 1.0);
                 diffuseColor.rgb = texSum + vColor * (1.0 - wUsed);
+                // Wet sand: darker and browner until it dries.
+                float wet = 0.0;
+                for (int i = 0; i < 12; i++) {
+                    if (wetSpots[i].w <= 0.0) continue;
+                    vec3 from = vVoxelWorldPos - wetSpots[i].xyz;
+                    float round = 1.0 - smoothstep(wetRadius * 0.82, wetRadius * 1.08, length(from.xz));
+                    wet = max(wet, wetSpots[i].w * round * (1.0 - step(wetRadius * 1.1, abs(from.y))));
+                }
+                diffuseColor.rgb *= mix(vec3(1.0), vec3(0.70, 0.57, 0.42), wet * smoothstep(0.2, 0.7, vTexWeightsB.x));
+                float trodden;
+                diffuseColor.rgb = trailPaint(diffuseColor.rgb, vVoxelWorldPos, n, smoothstep(0.35, 0.85, vTexWeightsB.x),
+                    voxelTriplanar(tex4, vVoxelWorldPos, n, texScale), trodden);
+                float ripple = sandRippleCover(vVoxelWorldPos, n, vTexWeightsB.x) * (1.0 - trodden);
+                if (ripple > 0.0) diffuseColor.rgb *= 1.0 + 0.075 * ripple * sandRipple(vVoxelWorldPos.xz);
+                float lumps = soilCover(vVoxelWorldPos, n, vTexWeightsA.x + vTexWeightsA.y);
+                // Hollows a shade darker, humps a shade lighter.
+                if (lumps > 0.0) diffuseColor.rgb *= 1.0 + 0.17 * lumps * (soilHeight(vVoxelWorldPos.xz) - 0.8);
             }`);
 };
 // Not part of three's program cache key on its own - without this, this
@@ -975,6 +1272,7 @@ function removeTrianglesOwnedBy(voxelKey) {
 // size, since those sets only ever contain the handful of positions this
 // one edit actually touched.
 function resolveDirtyGroups() {
+    refreshWetSpots();
     const smoothThreshold = Math.cos(88 * Math.PI / 180);
     
     // Optimize normal groups: pre-compute avg normal per group, then smooth against it
@@ -1026,10 +1324,24 @@ function resolveDirtyGroups() {
         }
         r /= members.length; g /= members.length; b /= members.length;
         for (let c = 0; c < 6; c++) w[c] /= members.length;
+        // How new this point is: inside (or on) a fresh cell. By position, so
+        // the rim around a hole stays dry.
+        let smooth = 0, wet = 0;
+        if (sandFresh.size) {
+            const i = members[0] * 3, reach = cubeSize * 0.5 + 0.35;
+            for (const [key, age] of sandFresh) {
+                const c = key.split(',');
+                // Round seen from above: a square patch made round holes look square.
+                if (Math.abs(position[i + 1] - c[1] * cubeSize) > reach
+                    || Math.hypot(position[i] - c[0] * cubeSize, position[i + 2] - c[2] * cubeSize) > reach) continue;
+                smooth = Math.max(smooth, 1 - age);
+                wet = Math.max(wet, 1 - Math.max(0, age - 0.15) / 0.65);
+            }
+        }
         for (const i of members) {
             finalColor[i * 3] = r; finalColor[i * 3 + 1] = g; finalColor[i * 3 + 2] = b;
             finalTexWA[i * 4] = w[0]; finalTexWA[i * 4 + 1] = w[1]; finalTexWA[i * 4 + 2] = w[2]; finalTexWA[i * 4 + 3] = w[3];
-            finalTexWB[i * 4] = w[4]; finalTexWB[i * 4 + 1] = w[5]; finalTexWB[i * 4 + 2] = 0; finalTexWB[i * 4 + 3] = 0;
+            finalTexWB[i * 4] = w[4]; finalTexWB[i * 4 + 1] = w[5]; finalTexWB[i * 4 + 2] = smooth; finalTexWB[i * 4 + 3] = wet;
         }
     });
     dirtyNormalKeys = new Set();
@@ -1591,6 +1903,49 @@ export function generateArchipelagoVoxelData(opts) {
 // Public API
 // ============================================================
 
+// The generator leaves lakes as holes straight down to the seabed: twice the
+// depth of the sea's edge, and a six-unit wall to get out of. This gives each
+// enclosed lake a one-cube sand shelf round its shore; the middle stays deep.
+// Applied to the data after generation, so the worker's copy of the generator
+// needs no matching change. Returns the number of cubes added.
+export function addLakeShallows(data) {
+    const land = new Set();
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const key of data.voxels.keys()) {
+        const [x, , z] = key.split(',').map(Number);
+        land.add(x + ',' + z);
+        if (x < x0) x0 = x; if (x > x1) x1 = x;
+        if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+    // Empty columns reachable from outside are the sea; the rest are lakes.
+    x0--; x1++; z0--; z1++;
+    const sea = new Set([x0 + ',' + z0]);
+    const queue = [[x0, z0]];
+    while (queue.length) {
+        const [x, z] = queue.pop();
+        for (const [nx, nz] of [[x + 1, z], [x - 1, z], [x, z + 1], [x, z - 1]]) {
+            const k = nx + ',' + nz;
+            if (nx < x0 || nx > x1 || nz < z0 || nz > z1 || sea.has(k) || land.has(k)) continue;
+            sea.add(k);
+            queue.push([nx, nz]);
+        }
+    }
+    let added = 0;
+    for (let x = x0; x <= x1; x++) {
+        for (let z = z0; z <= z1; z++) {
+            if (land.has(x + ',' + z) || sea.has(x + ',' + z)) continue;
+            let shore = false;
+            for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) if (land.has((x + dx) + ',' + (z + dz))) shore = true;
+            if (!shore) continue;
+            const key = `${x},0,${z}`;
+            data.voxels.set(key, true);
+            data.voxelTexSlot.set(key, SAND_SLOT);
+            added++;
+        }
+    }
+    return added;
+}
+
 // One-time full build from a fresh voxel dataset (the shape
 // generateArchipelagoVoxelData returns). Equivalent to calling
 // rebuildAssembly() once in the editor - walks every voxel.
@@ -1691,6 +2046,7 @@ export function removeVoxel(x, y, z) {
         grassGrowth.delete(key);
         const belowKey = `${x},${y - 1},${z}`;
         if (voxelBlockType.get(belowKey) === 'soil') grassGrowth.set(belowKey, 0);
+        sandFresh.set(key, 0);
     });
     console.log(`dig ${key}: ${(performance.now() - t0).toFixed(1)}ms`);
     return true;
@@ -1705,6 +2061,7 @@ export function addVoxel(x, y, z, blockType, texSlot) {
         if (blockType) voxelBlockType.set(key, blockType);
         if (texSlot !== undefined) voxelTexSlot.set(key, texSlot);
         if (blockType === 'soil') grassGrowth.set(key, 0);
+        if (texSlot === SAND_SLOT) sandFresh.set(key, 0);
     });
     console.log(`place ${key}: ${(performance.now() - t0).toFixed(1)}ms`);
     return true;
@@ -1733,6 +2090,19 @@ export function isDestructible(x, y, z) {
 // is exactly the global vertex index of that triangle's first corner,
 // i.e. faceIndex IS the triangle slot.
 export function grassTexture() { return texturePalette[GRASS_SLOT]; }
+export function sandTexture() { return texturePalette[SAND_SLOT]; }
+export function voxelTexture(kind) { return texturePalette[TEX_SLOT_KINDS.indexOf(kind)]; }
+// The average colour of one of the terrain's textures ('grass', 'dirt',
+// 'stone', 'sand'), as the terrain shader sees it.
+export function elementColor(kind) {
+    const tex = texturePalette[TEX_SLOT_KINDS.indexOf(kind)];
+    const img = tex.image;
+    const data = img.getContext('2d').getImageData(0, 0, img.width, img.height).data;
+    let r = 0, g = 0, b = 0;
+    for (let i = 0; i < data.length; i += 4) { r += data[i]; g += data[i + 1]; b += data[i + 2]; }
+    const n = (data.length / 4) * 255;
+    return new THREE.Color().setRGB(r / n, g / n, b / n, tex.colorSpace || THREE.LinearSRGBColorSpace);
+}
 export function surfaceKind(key) {
     const slot = voxelTexSlot.get(key);
     return slot === SAND_SLOT ? 'sand' : slot === STONE_SLOT ? 'stone' : 'soil';
@@ -1759,7 +2129,12 @@ export function voxelAtTriangle(faceIndex) {
 
 function recomputeSoilTexW(key) {
     const set = voxelToTriangles.get(key);
-    if (!set || voxelBlockType.get(key) !== 'soil') return;
+    if (!set) return;
+    if (voxelBlockType.get(key) !== 'soil') {
+        // Sand: nothing to repaint, but its points need resolving again.
+        for (const slot of set) for (let c = 0; c < 3; c++) dirtyColorKeys.add(colorKeyAt(slot * 3 + c));
+        return;
+    }
     const [vx, vy, vz] = key.split(',').map(Number);
     const above = hasVoxel(vx, vy + 1, vz);
     const g = growthOf(key);
@@ -1780,7 +2155,17 @@ const SPROUT_AT = 0.5;
 let _growthRefreshAccum = 0;
 const _growthDirty = new Set();
 export function tickGrassGrowth(dt, secondsToGrow) {
-    if (!geometry || (grassGrowth.size === 0 && _growthDirty.size === 0)) return null;
+    if (!geometry || (grassGrowth.size === 0 && sandFresh.size === 0 && _growthDirty.size === 0)) return null;
+    for (const [key, age] of sandFresh) {
+        const next = Math.min(1, age + dt / 45);
+        if (next >= 1) sandFresh.delete(key); else sandFresh.set(key, next);
+        // The faces to repaint belong to the cell and its neighbours.
+        const [x, y, z] = key.split(',').map(Number);
+        for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
+            const k = `${x + a},${y + b},${z + c}`;
+            if (voxels.has(k)) _growthDirty.add(k);
+        }
+    }
     const rate = dt / Math.max(0.1, secondsToGrow);
     let sprouted = null;
     for (const [key, g] of grassGrowth) {
