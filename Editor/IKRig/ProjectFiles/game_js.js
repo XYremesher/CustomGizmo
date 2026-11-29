@@ -13923,6 +13923,7 @@ export function startGame(CharacterClass) {
         const waterY = (voxelMeshBuilder.WATER_LEVEL + window.voxelWaterOffset) * voxelMeshBuilder.cubeSize + lift;
         voxelWaterPlane.position.set(0, waterY, 0);
         window._voxelWaterY = waterY;
+        voxelMeshBuilder.setGroundWaterY(waterY);
         levelGroup.add(voxelWaterPlane);
         linkWaterMeshToBody(voxelWaterPlane, defaultWaterBody);
 
@@ -15485,6 +15486,7 @@ export function startGame(CharacterClass) {
             _stageGate = null;
             _stageBusy = false;
             voxelMeshBuilder.setTrail(null);
+            voxelMeshBuilder.setGroundWaterY(-9999);
             voxelMeshBuilder.disposeMesh();
             voxelMeshBuilder.grassGrowth.clear();
             voxelMeshBuilder.sandFresh.clear();

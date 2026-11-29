@@ -739,7 +739,8 @@ const PRINT_GLSL = `
 // what is above it, between the two. Walls stay. Only faces on the surface
 // exist, so a cut shows inside faces - drawn flat dark, like a section.
 // xyz = the character's feet, w = 0 off .. 1 on.
-const _cutUniform = { cutaway: { value: new THREE.Vector4() } };
+const _cutUniform = { cutaway: { value: new THREE.Vector4() }, groundWaterY: { value: -9999 } };
+export function setGroundWaterY(y) { _cutUniform.groundWaterY.value = y; }
 export function setCutaway(x, y, z, amount) {
     _cutUniform.cutaway.value.set(x, y, z, amount);
     // Two-sided only while cutting; the terrain is one-sided otherwise.
@@ -802,6 +803,7 @@ triplanarMaterial.onBeforeCompile = (shader) => {
             uniform float hasTex0, hasTex1, hasTex2, hasTex3, hasTex4, hasTex5;
             uniform float texScale;
             uniform vec4 cutaway;
+            uniform float groundWaterY;
             ${PRINT_GLSL}
             uniform vec4 wetSpots[12];
             uniform float wetRadius;
@@ -819,7 +821,7 @@ triplanarMaterial.onBeforeCompile = (shader) => {
                 return c;
             }`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-            {
+            if (vVoxelWorldPos.y >= groundWaterY) {
                 vec3 wn = normalize(vVoxelWorldNormal);
                 float onSand = smoothstep(0.35, 0.85, vTexWeightsB.x);
                 vec3 bend = trailBend(vVoxelWorldPos, wn, onSand);
@@ -866,6 +868,7 @@ triplanarMaterial.onBeforeCompile = (shader) => {
                 if (hasTex5 > 0.5 && vTexWeightsB.y > 0.004) { texSum += voxelTriplanar(tex5, vVoxelWorldPos, n, texScale) * vTexWeightsB.y; wUsed += vTexWeightsB.y; }
                 wUsed = min(wUsed, 1.0);
                 diffuseColor.rgb = texSum + vColor * (1.0 - wUsed);
+                if (vVoxelWorldPos.y >= groundWaterY) {
                 // Wet sand: darker and browner until it dries.
                 float wet = 0.0;
                 for (int i = 0; i < 12; i++) {
@@ -884,9 +887,6 @@ triplanarMaterial.onBeforeCompile = (shader) => {
                     pathSand, trodden);
                 float ripple = sandRippleCover(vVoxelWorldPos, n, vTexWeightsB.x) * (1.0 - trodden);
                 if (ripple > 0.0) diffuseColor.rgb *= 1.0 + 0.075 * ripple * sandRipple(vVoxelWorldPos.xz);
-                // A print, painted as a hollow: the wall away from the camera
-                // dark, the wall nearest it light. (A bent normal can only
-                // darken under a sun straight overhead: it read as a stain.)
                 if (printNear(vVoxelWorldPos, n)) {
                     vec2 toCam = cameraPosition.xz - vVoxelWorldPos.xz;
                     vec3 e = vec3(toCam.x, 0.0, toCam.y) * (0.035 / max(length(toCam), 0.001));
@@ -894,8 +894,8 @@ triplanarMaterial.onBeforeCompile = (shader) => {
                     diffuseColor.rgb *= 1.0 - 0.2 * printDepth(vVoxelWorldPos) - 0.34 * max(wall, 0.0) + 0.3 * max(-wall, 0.0);
                 }
                 float lumps = soilCover(vVoxelWorldPos, n, vTexWeightsA.x + vTexWeightsA.y);
-                // Hollows a shade darker, humps a shade lighter.
                 if (lumps > 0.0) diffuseColor.rgb *= 1.0 + 0.17 * lumps * (soilHeight(vVoxelWorldPos.xz) - 0.8);
+                }
             }`);
 };
 // Not part of three's program cache key on its own - without this, this
