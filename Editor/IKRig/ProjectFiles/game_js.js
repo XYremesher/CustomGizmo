@@ -15095,17 +15095,16 @@ export function startGame(CharacterClass) {
         voxelMeshBuilder.setPrints([]);
     }
 
-    // ?perf=1: a button that measures on the device what costs what.
-    if (new URLSearchParams(location.search).has('perf')) {
-        import('./perf_test.js').then(m => m.addPerfTest({
-            renderer, scene,
-            applyResolution: () => applyRenderResolution(),
-            ground: () => voxelMeshBuilder.getMesh(),
-            water: () => [_infWater, voxelWaterPlane],
-            decor: () => [..._infGrass, ..._infRings, ..._infStones],
-            bots: () => aiBots.map(r => r.bot).filter(b => b.group.parent),
-        }));
-    }
+    // A button that measures on the device what costs what. Temporary, like
+    // the ENEMY button; not behind an address parameter, which phones lose.
+    import('./perf_test.js').then(m => m.addPerfTest({
+        renderer, scene,
+        applyResolution: () => applyRenderResolution(),
+        ground: () => voxelMeshBuilder.getMesh(),
+        water: () => [_infWater, voxelWaterPlane],
+        decor: () => [..._infGrass, ..._infRings, ..._infStones],
+        bots: () => aiBots.map(r => r.bot).filter(b => b.group.parent),
+    }));
 
     // ---- Pixel map (voxel_map.js) ----
     const mapBtn = document.getElementById('map-btn');

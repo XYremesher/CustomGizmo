@@ -1,4 +1,4 @@
-// An on-device speed test, loaded only with ?perf=1 in the address.
+// An on-device speed test, behind the FPS TEST button.
 // Turns one thing off at a time, measures, puts it back, and shows a table -
 // a desktop can't tell what a phone's graphics chip finds expensive.
 import * as THREE from 'three';
@@ -7,20 +7,21 @@ const SETTLE = 2000, MEASURE = 3000; // ms per row
 
 export function addPerfTest(game) {
     const button = document.createElement('button');
-    button.textContent = '⏱ FPS TEST';
+    button.textContent = '⏱ FPS';
     button.style.cssText = 'position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:100000;'
-        + 'padding:10px 18px;font:bold 15px sans-serif;border:0;border-radius:8px;background:#ffd34d;color:#222;';
+        + 'padding:8px 14px;font:bold 14px sans-serif;border:0;border-radius:8px;background:#ffd34d;color:#222;touch-action:none;';
     document.body.appendChild(button);
     const box = document.createElement('pre');
     box.style.cssText = 'position:fixed;left:50%;top:54px;transform:translateX(-50%);z-index:100000;display:none;'
         + 'margin:0;padding:10px 14px;font:13px/1.45 monospace;border-radius:8px;background:rgba(0,0,0,.85);color:#fff;';
     document.body.appendChild(box);
-    const swallow = e => e.stopPropagation();
-    [button, box].forEach(el => el.addEventListener('pointerdown', swallow));
-    box.addEventListener('click', () => { box.style.display = 'none'; });
+    box.addEventListener('pointerdown', e => { e.stopPropagation(); box.style.display = 'none'; });
 
     let running = false;
-    button.addEventListener('click', async () => {
+    // pointerdown, as the game's own buttons: a phone may never send a click.
+    button.addEventListener('pointerdown', async e => {
+        e.preventDefault();
+        e.stopPropagation();
         if (running) return;
         running = true;
         box.style.display = 'block';
@@ -47,7 +48,7 @@ export function addPerfTest(game) {
         lines.push('', `${s.width}x${s.height} px, ratio ${game.renderer.getPixelRatio()}, enemies ${game.bots().length}`,
             'Screenshot this. Tap to close.');
         show();
-        button.textContent = '⏱ FPS TEST';
+        button.textContent = '⏱ FPS';
         running = false;
     });
 }
