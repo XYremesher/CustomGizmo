@@ -1054,6 +1054,26 @@ export function startGame(CharacterClass) {
     renderPixelatedPass.depthEdgeStrength = 2.5;
     renderPixelatedPass.enabled = false;
 
+    // The stock pass draws the whole scene a second time for a normal map,
+    // which only the NORMAL edges read. Those are off (strength 0), so that
+    // was every mesh and every skinned character drawn twice for nothing.
+    // Skipped until the slider turns them on; the picture is the same.
+    const _stockPixelRender = renderPixelatedPass.render.bind(renderPixelatedPass);
+    renderPixelatedPass.render = function (r, writeBuffer, ...rest) {
+        if (this.normalEdgeStrength > 0) return _stockPixelRender(r, writeBuffer, ...rest);
+        const u = this.fsQuad.material.uniforms;
+        u.normalEdgeStrength.value = 0;
+        u.depthEdgeStrength.value = this.depthEdgeStrength;
+        r.setRenderTarget(this.beautyRenderTarget);
+        r.render(this.scene, this.camera);
+        u.tDiffuse.value = this.beautyRenderTarget.texture;
+        u.tDepth.value = this.beautyRenderTarget.depthTexture;
+        u.tNormal.value = this.normalRenderTarget.texture;
+        r.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+        if (!this.renderToScreen && this.clear) r.clear();
+        this.fsQuad.render(r);
+    };
+
     composer.addPass(renderPixelatedPass);
     composer.addPass(sharpeningPass);
     composer.addPass(new OutputPass());
@@ -14931,16 +14951,17 @@ export function startGame(CharacterClass) {
         return groundName(voxelMeshBuilder.surfaceKind(`${x},${y},${z}`), covered || trail);
     }
     window.footstepVolume = 1;
-    function playStep(prefix, at, feet, heardAt) {
+    function playStep(prefix, at, feet, heardAt, weight = 1) {
         const g = groundUnder(at, feet.y);
         if (!g || !window.playSound) return;
         const name = prefix + groundName(g.kind, onTrailNow(feet));
         const snd = window.sfx[name];
         snd.base = snd.base ?? snd.vol;
-        snd.vol = snd.base * window.footstepVolume;
+        snd.vol = snd.base * window.footstepVolume * weight;
         window.playSound(name, heardAt);
     }
-    const stepSound = at => playStep('step', at, char.group.position);
+    // Softer for a foot that was barely lifted (settling as you stop).
+    const stepSound = (at, lift) => playStep('step', at, char.group.position, undefined, Math.max(0.55, Math.min(1, lift / 0.18)));
 
     // ---- Enemies' footsteps ----
     // Same idea as the player's feet: a step is a foot bone coming down.
@@ -14974,7 +14995,8 @@ export function startGame(CharacterClass) {
     }
     // The bone is the ankle: the sole reaches a bit ahead of it.
     const toSole = (at, heading) => at.addScaledVector(_tempVec1.set(Math.sin(heading), 0, Math.cos(heading)), 0.07);
-    function watchFeet(dt) {
+    const _toeAt = new THREE.Vector3();
+    function watchFeet() {
         const p = char.group.position;
         // Over a short distance, not one frame: some frames don't move at all.
         const gone = Math.hypot(p.x - _printLast.x, p.z - _printLast.z);
@@ -14983,11 +15005,12 @@ export function startGame(CharacterClass) {
             _printMovedAt = performance.now();
             _printLast.copy(p);
         }
-        const moving = performance.now() - _printMovedAt < 200;
+        const now = performance.now();
+        const moving = now - _printMovedAt < 200;
         const heading = _printHeading;
-        // Setting off: the feet never "came down" where they were standing,
+        // Setting off (on the ground): the feet never "came down" where they were standing,
         // so stamp those two spots now.
-        if (moving && !_prints.moving) {
+        if (moving && !_prints.moving && isGrounded) {
             _prints.feet.forEach(f => {
                 if (f.rest && Math.hypot(f.rest.x - p.x, f.rest.z - p.z) < 1 && Math.abs(f.rest.y - p.y) < 0.6) {
                     leavePrint(toSole(_footAt.copy(f.rest), heading), heading);
@@ -14996,23 +15019,38 @@ export function startGame(CharacterClass) {
             });
         }
         _prints.moving = moving;
-        const still = !moving && Math.hypot(p.x - _printLast.x, p.z - _printLast.z) < 0.05;
+        const still = isGrounded && !moving && Math.hypot(p.x - _printLast.x, p.z - _printLast.z) < 0.05;
+        if (!char.toeBones) {
+            char.toeBones = [null, null];
+            char.group.traverse(o => {
+                const side = o.isBone && /(left|right)toebase$/i.exec(o.name);
+                if (side) char.toeBones[side[1].toLowerCase() === 'left' ? 0 : 1] = o;
+            });
+        }
+        const down = char.isRagdoll || char.isStandingUp;
         [char.lFootBone, char.rFootBone].forEach((bone, i) => {
             if (!bone) return;
             const f = _prints.feet[i];
+            if (down) { f.lift = 0; return; }
             bone.getWorldPosition(_footAt);
             if (still) f.rest = (f.rest || new THREE.Vector3()).copy(_footAt);
-            const h = _footAt.y - p.y;
-            // The lowest it gets is "on the ground"; creeps up so a changed
-            // animation is learnt again.
-            f.low = f.low === undefined ? h : Math.min(h, f.low + 0.05 * dt);
-            // Measured on the run: up to ~0.4 in the swing, 0..0.1 planted.
-            if (h > f.low + 0.15) { f.lifted = true; return; }
-            if (!f.lifted || h > f.low + 0.09) return;
-            f.lifted = false;
-            if (!moving) return;
+            // Whichever of ankle and toe is lower: heel and toe each get to
+            // be first down.
+            let h = _footAt.y;
+            if (char.toeBones[i]) h = Math.min(h, char.toeBones[i].getWorldPosition(_toeAt).y);
+            h -= p.y;
+            // A step = the foot went above 0.09 and came back under 0.05.
+            // From recordings: a walk lifts ~0.15, a run ~0.35, the last
+            // settle of a stop only ~0.1. Not tied to still moving, or that
+            // last one is lost.
+            if (h > 0.09) { f.lift = Math.max(f.lift || 0, h); return; }
+            if (!f.lift || h > 0.05 || !isGrounded) return;
+            const lift = f.lift, again = now - (f.at || 0) < 220; // one foot, one dip
+            f.lift = 0;
+            f.at = now;
+            if (again) return;
             toSole(_footAt, heading);
-            stepSound(_footAt);
+            stepSound(_footAt, lift);
             leavePrint(_footAt, heading);
         });
     }
@@ -15020,7 +15058,7 @@ export function startGame(CharacterClass) {
         const on = (currentLevel === 'local_voxel' || isGridVoxelLevel()) && !!voxelMeshBuilder.getMesh();
         voxelMeshBuilder.setPrintCentre(char.group.position.x, char.group.position.z, on);
         if (!on) return;
-        if (isGrounded) watchFeet(dt);
+        watchFeet(); // airborne too: the lift is seen there, the step on landing
         _prints.timer += dt;
         const refade = _prints.timer > 0.25;
         _prints.list.forEach((print, i) => {
