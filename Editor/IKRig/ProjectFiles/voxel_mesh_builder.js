@@ -460,6 +460,8 @@ function bakeTrailAmount(cs) {
         }
     }
     trailBakeTexture.needsUpdate = true;
+    let nz = 0; for (let i = 0; i < bakePixels.length; i += 4) if (bakePixels[i]) nz++;
+    console.log('[trailBake]', nz, 'of', BAKE_W * BAKE_H, 'texels non-zero');
 }
 const _trailUniforms = { noiseMap: { value: noiseTexture }, trailBakeMap: { value: trailBakeTexture }, trailKind: { value: trailKindTexture }, trailMask: { value: trailTexture }, trailShape: { value: new THREE.Vector3(1, 0, 0) } };
 // cells: [{ x, z, y (top layer), bits: 1 +x, 2 -x, 4 +z, 8 -z, use: 0..1 }]; null = none.
@@ -510,20 +512,47 @@ const TRAIL_GLSL = `
             vec4 trailData(vec2 cell) {
                 return texture2D(trailMask, vec2((mod(cell.x, 256.0) + 0.5) / 256.0, (mod(cell.y, 64.0) + 0.5) / 64.0));
             }
-            // trailAmount is baked to trailBakeMap at stage-load time (JS side).
-            // One texture read replaces the ~8 that the per-pixel computation did.
-            float readBakedTrail(vec2 worldXZ) {
-                return texture2D(trailBakeMap, worldXZ / (trailShape.x * vec2(256.0, 64.0))).r;
+            float trailHalf(float use) { return mix(0.09, 0.36, use); }
+            float trailArm(vec2 p, vec2 cell, vec2 dir, float use) {
+                vec4 nb = trailData(cell + dir);
+                float other = nb.a > 0.5 ? nb.b : use;
+                vec2 end = dir * 0.5;
+                float s = clamp(dot(p, end) / dot(end, end), 0.0, 1.0);
+                return length(p - end * s) / trailHalf(mix(use, (use + other) * 0.5, s));
             }
-            float bakedTrailAmount(vec3 world) {
-                float amount = readBakedTrail(world.xz);
-                if (amount <= 0.0) return 0.0;
-                vec2 cell = floor(world.xz / trailShape.x + 0.5);
+            float trailAmount(vec3 world) {
+                vec2 g = world.xz / trailShape.x
+                    + 0.34 * (vec2(trailNoise(world.xz * 0.38), trailNoise(world.zx * 0.38 + 19.0)) - 0.5);
+                vec2 cell = floor(g + 0.5);
                 vec4 t = trailData(cell);
                 if (t.a < 0.5) return 0.0;
                 float layer = (world.y - trailShape.y) / trailShape.x;
                 if (abs(layer - (floor(t.g * 255.0 + 0.5) + 0.5)) > 0.45) return 0.0;
-                return amount;
+                float bits = floor(t.r * 255.0 + 0.5);
+                vec2 p = g - cell;
+                bool east = mod(bits, 2.0) >= 1.0, west = mod(floor(bits / 2.0), 2.0) >= 1.0;
+                bool south = mod(floor(bits / 4.0), 2.0) >= 1.0, north = mod(floor(bits / 8.0), 2.0) >= 1.0;
+                float d;
+                if ((bits == 5.0 || bits == 6.0 || bits == 9.0 || bits == 10.0)) {
+                    vec2 corner = vec2(east ? 0.5 : -0.5, south ? 0.5 : -0.5);
+                    d = abs(length(p - corner) - 0.5) / trailHalf(t.b);
+                } else {
+                    d = length(p) / trailHalf(t.b);
+                    if (east) d = min(d, trailArm(p, cell, vec2(1.0, 0.0), t.b));
+                    if (west) d = min(d, trailArm(p, cell, vec2(-1.0, 0.0), t.b));
+                    if (south) d = min(d, trailArm(p, cell, vec2(0.0, 1.0), t.b));
+                    if (north) d = min(d, trailArm(p, cell, vec2(0.0, -1.0), t.b));
+                }
+                d += 0.5 * (trailNoise(world.xz * 2.3) - 0.5) + 0.25 * (trailNoise(world.xz * 0.8 + 3.0) - 0.5);
+                return 1.0 - smoothstep(0.6, 1.25, d);
+            }
+            // Baked trailAmount for the gradient in trailBend: 4 texture reads
+            // instead of 4× full trailAmount (~32 reads). The bake is filled at
+            // setTrail time (JS side); if the texture fails to upload on a device,
+            // trailBend just returns zero — a visual subtlety, not a correctness
+            // issue, since trailPaint still uses the live trailAmount.
+            float readBakedTrail(vec2 worldXZ) {
+                return texture2D(trailBakeMap, worldXZ / (trailShape.x * vec2(256.0, 64.0))).r;
             }
             vec3 trailGround(vec3 world) {
                 return texture2D(trailKind, (world.xz / trailShape.x + 0.5) / vec2(256.0, 64.0)).rgb;
@@ -537,13 +566,8 @@ const TRAIL_GLSL = `
             // the slope of a shallow dip, as a world-space offset.
             vec3 trailBend(vec3 world, vec3 n, float onSand) {
                 float top = smoothstep(0.7, 0.92, n.y);
-                if (trailShape.z < 0.5 || top <= 0.0) return vec3(0.0);
-                vec2 cell = floor(world.xz / trailShape.x + 0.5);
-                vec4 td = trailData(cell);
-                if (td.a < 0.5) return vec3(0.0);
-                float layer = (world.y - trailShape.y) / trailShape.x;
-                if (abs(layer - (floor(td.g * 255.0 + 0.5) + 0.5)) > 0.45) return vec3(0.0);
-                // Gradient from the baked texture: 4 reads, not 4x full trailAmount.
+                if (trailShape.z < 0.5 || top <= 0.0 || trailData(floor(world.xz / trailShape.x + 0.5)).a < 0.5) return vec3(0.0);
+                // Gradient from the baked texture: 4 reads, not 4× full trailAmount.
                 const float E = 0.5;
                 vec2 slope = vec2(
                     readBakedTrail(world.xz + vec2(E, 0.0)) - readBakedTrail(world.xz - vec2(E, 0.0)),
@@ -582,13 +606,8 @@ const TRAIL_GLSL = `
             vec3 trailPaint(vec3 ground, vec3 world, vec3 n, float onSand, vec3 sandTex, out float trodden) {
                 trodden = 0.0;
                 float top = smoothstep(0.7, 0.92, n.y);
-                if (trailShape.z < 0.5 || top <= 0.0) return ground;
-                vec2 _cell = floor(world.xz / trailShape.x + 0.5);
-                vec4 _td = trailData(_cell);
-                if (_td.a < 0.5) return ground;
-                float _layer = (world.y - trailShape.y) / trailShape.x;
-                if (abs(_layer - (floor(_td.g * 255.0 + 0.5) + 0.5)) > 0.45) return ground;
-                float amount = readBakedTrail(world.xz) * top;
+                if (trailShape.z < 0.5 || top <= 0.0 || trailData(floor(world.xz / trailShape.x + 0.5)).a < 0.5) return ground;
+                float amount = trailAmount(world) * top;
                 if (amount <= 0.0) return ground;
                 // The whole strip is cleared of ripples, marked or not.
                 trodden = smoothstep(0.0, 0.45, amount);
@@ -606,7 +625,7 @@ const TRAIL_GLSL = `
                 // Rock takes a footfall far less: a faint scuff.
                 float strength = mix(0.82, 0.85, sand) * (1.0 - 0.68 * rocky);
                 vec3 col = mix(ground, dust, amount * strength);
-                return col; // the pebbles are real geometry now (game side)
+                return col;
             }`;
 // ---- Footprints ----
 // A height map of shoe prints around the player, wrapped over world x/z:
@@ -754,7 +773,7 @@ triplanarMaterial.onBeforeCompile = (shader) => {
                 float onSand = smoothstep(0.35, 0.85, vTexWeightsB.x);
                 vec3 bend = trailBend(vVoxelWorldPos, wn, onSand);
                 float here = trailShape.z > 0.5
-                    ? smoothstep(0.0, 0.45, bakedTrailAmount(vVoxelWorldPos)) : 0.0;
+                    ? smoothstep(0.0, 0.45, trailAmount(vVoxelWorldPos)) : 0.0;
                 float ripple = sandRippleCover(vVoxelWorldPos, wn, vTexWeightsB.x) * (1.0 - here);
                 if (ripple > 0.0) {
                     vec2 w = vVoxelWorldPos.xz;
