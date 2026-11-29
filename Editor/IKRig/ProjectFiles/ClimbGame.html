@@ -4463,12 +4463,20 @@
                         return clip;
                     };
 
+                    // A clip that fails is asked for again, twice, a bit later;
+                    // one that still fails is named on screen rather than
+                    // leaving a T-posed character with nothing said.
+                    const failed = [];
+                    const load = (url, tries = 3) => loader.loadAsync(url).catch(err => {
+                        if (tries <= 1) throw err;
+                        return new Promise(r => setTimeout(r, 4000 - tries * 1000)).then(() => load(url, tries - 1));
+                    });
                     Promise.all(anims.map(anim => {
                         // `url` wins over `file` for clips served from beside
                         // this page rather than from the asset repo - new ones
                         // work the moment they are dropped in, without waiting
                         // on a push.
-                        return loader.loadAsync(anim.url || (baseUrl + anim.file))
+                        return load(anim.url || (baseUrl + anim.file))
                             .then(animObj => {
                                 if (animObj.animations.length > 0) {
                                     if (anim.name === 'punch_charge') {
@@ -4486,8 +4494,15 @@
                             })
                             .catch(err => {
                                 console.error("Failed to load animation:", anim.name, err);
+                                failed.push(anim.name);
                             });
                     })).then(() => {
+                        const msg = document.getElementById('msg-overlay');
+                        if (failed.length && msg) {
+                            msg.textContent = `${failed.length} animations failed to load - reload the page`;
+                            msg.style.display = 'block';
+                            setTimeout(() => { msg.style.display = 'none'; }, 8000);
+                        }
                         this.isLoaded = true;
                         this.buildClips();
                         this.fadeToAction('idle', 0);
