@@ -14824,7 +14824,9 @@ export function startGame(CharacterClass) {
             }
             if (a.t < AMBUSH_WARN) return;
             const heard = 'burst' + cubeSoundName(a.site.x, a.site.y, a.site.z);
-            window.playSound?.(heard, new THREE.Vector3(a.site.wx, a.site.top, a.site.wz));
+            const heardAt = new THREE.Vector3(a.site.wx, a.site.top, a.site.wz);
+            window.playSound?.(heard, heardAt);
+            if (a.site.water) window.playSound?.('splashBig', heardAt);
             breakGround(a.site);
             throwDebris(a.site, 28, voxelMeshBuilder.cubeSize * 0.5, 8);
             fillHole(a.site);
@@ -14948,7 +14950,10 @@ export function startGame(CharacterClass) {
     function cubeSoundName(x, y, z) {
         const covered = voxelMeshBuilder.voxels.has(`${x},${y + 1},${z}`);
         const trail = !!_infWorld && currentLevel === 'local_voxel_stages' && !!_infWorld.trailBits(x, z);
-        return groundName(voxelMeshBuilder.surfaceKind(`${x},${y},${z}`), covered || trail);
+        // No grass under water either.
+        const drowned = window._voxelWaterY != null
+            && (y + 0.5) * voxelMeshBuilder.cubeSize + voxelMeshBuilder.getMesh().parent.position.y < window._voxelWaterY;
+        return groundName(voxelMeshBuilder.surfaceKind(`${x},${y},${z}`), covered || trail || drowned);
     }
     window.footstepVolume = 1;
     function playStep(prefix, at, feet, heardAt, weight = 1) {
@@ -23764,6 +23769,7 @@ export function startGame(CharacterClass) {
         if (digTargetVoxel && voxelMeshBuilder.voxels.has(`${digTargetVoxel.x},${digTargetVoxel.y},${digTargetVoxel.z}`)) {
             const dug = digSite(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
             window.playSound?.('dig' + cubeSoundName(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z));
+            if (dug.water) window.playSound?.('splash');
             voxelMeshBuilder.removeVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
             clearDecorAroundVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
             removeRubbleAt(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);

@@ -2427,6 +2427,9 @@
             burstSand:    { files: [], synth: 'burstSand',  vol: 0.85, semis: 1.5, tone: 5000, vary: 0.1, gap: 0.05, near: 10 },
             burstPath:    { files: [], synth: 'burstPath',  vol: 0.90, semis: 1.5, tone: 5000, vary: 0.1, gap: 0.05, near: 10 },
             burstRock:    { files: [], synth: 'burstRock',  vol: 0.90, semis: 1.5, tone: 7000, vary: 0.1, gap: 0.05, near: 10 },
+            // Water thrown up: digging or bursting below the waterline.
+            splash:       { files: [], synth: 'splash',    vol: 0.50, semis: 2.0, tone: 7000, vary: 0.15, gap: 0.08 },
+            splashBig:    { files: [], synth: 'splashBig', vol: 0.80, semis: 1.5, tone: 6000, vary: 0.1,  gap: 0.08, near: 10 },
         };
         window.sfx = SFX;
         // A recipe is noise layers plus a few tones.
@@ -2469,6 +2472,17 @@
                     layer(500, hi * 0.7, 0.02, 0.18, 35, 0.6, 0.42)],
             };
         }
+        // Water: the slap, the hiss of it going up, drops coming back, and a
+        // few bubbles (tones that rise: negative drop; 5th value = start).
+        GROUND.splash = { len: 0.65,
+            layers: [layer(700, 7000, 0.012, 0.10), layer(250, 1800, 0.004, 0.07, 0, 0.9),
+                     layer(1500, 7000, 0.02, 0.18, 70, 0.7, 0.12), layer(2000, 8000, 0.02, 0.15, 30, 0.5, 0.28)],
+            tones: [[420, 0.18, 0.035, -0.5, 0.07], [650, 0.14, 0.025, -0.5, 0.17], [540, 0.10, 0.030, -0.5, 0.31]] };
+        GROUND.splashBig = { len: 1.1,
+            layers: [layer(500, 6500, 0.015, 0.22), layer(120, 1200, 0.004, 0.14, 0, 1.4),
+                     layer(1200, 7000, 0.03, 0.30, 90, 0.8, 0.20), layer(1800, 8000, 0.03, 0.25, 35, 0.6, 0.55)],
+            tones: [[65, 1.0, 0.12, 1.0], [360, 0.18, 0.045, -0.5, 0.15], [580, 0.14, 0.030, -0.5, 0.33],
+                    [470, 0.12, 0.035, -0.5, 0.52]] };
         const STEP_TAKES = 5, BIG_TAKES = 3;
         function synthGround(ctx, name) {
             const s = GROUND[name], sr = ctx.sampleRate, n = Math.floor(s.len * sr);
@@ -2494,11 +2508,11 @@
                     out[i] += (lp - low) * env * bits * l.level;
                 }
             }
-            for (const [freq, level, decay, drop] of s.tones) {
-                const hz = freq * jitter();
+            for (const [freq, level, decay, drop, at] of s.tones) {
+                const hz = freq * jitter(), start = Math.floor((at || 0) * jitter() * sr);
                 let phase = 0;
-                for (let i = 0; i < n; i++) {
-                    const t = i / sr;
+                for (let i = start; i < n; i++) {
+                    const t = (i - start) / sr;
                     phase += 2 * Math.PI * hz * (1 + (drop || 0) * Math.exp(-t / 0.03)) / sr;
                     out[i] += Math.sin(phase) * level * Math.exp(-t / decay) * Math.min(1, t / 0.002);
                 }
