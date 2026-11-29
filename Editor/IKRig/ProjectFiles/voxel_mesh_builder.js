@@ -545,7 +545,7 @@ export function setTrail(cells, size, lift) {
     });
     trailKindTexture.needsUpdate = true;
     trailTexture.needsUpdate = true;
-    _trailUniforms.trailShape.value.set(size || 1, lift || 0, 0);
+    _trailUniforms.trailShape.value.set(size || 1, lift || 0, cells ? 1 : 0);
     bakeTrailAmount(size);
 }
 const TRAIL_GLSL = `
