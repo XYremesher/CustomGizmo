@@ -363,7 +363,22 @@ const trailKindTexture = new THREE.DataTexture(trailKindPixels, TRAIL_W, TRAIL_H
 trailKindTexture.magFilter = trailKindTexture.minFilter = THREE.LinearFilter;
 trailKindTexture.wrapS = trailKindTexture.wrapT = THREE.RepeatWrapping;
 trailKindTexture.needsUpdate = true;
-const _trailUniforms = { trailKind: { value: trailKindTexture }, trailMask: { value: trailTexture }, trailShape: { value: new THREE.Vector3(1, 0, 0) } };
+// The shader's value noise, read from a texture: one fetch where four sin()
+// hashes were, and the ground asks for it dozens of times a pixel (measured on
+// a phone: the ground shader alone held it under 60 fps). Same hash, so the
+// look is the same; repeats every 256 noise cells, tens of units at the finest.
+const noisePixels = new Uint8Array(256 * 256 * 4);
+for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 256; x++) {
+        const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+        noisePixels[(y * 256 + x) * 4] = Math.round((h - Math.floor(h)) * 255);
+    }
+}
+const noiseTexture = new THREE.DataTexture(noisePixels, 256, 256);
+noiseTexture.magFilter = noiseTexture.minFilter = THREE.LinearFilter;
+noiseTexture.wrapS = noiseTexture.wrapT = THREE.RepeatWrapping;
+noiseTexture.needsUpdate = true;
+const _trailUniforms = { noiseMap: { value: noiseTexture }, trailKind: { value: trailKindTexture }, trailMask: { value: trailTexture }, trailShape: { value: new THREE.Vector3(1, 0, 0) } };
 // cells: [{ x, z, y (top layer), bits: 1 +x, 2 -x, 4 +z, 8 -z, use: 0..1 }]; null = none.
 export function setTrail(cells, size, lift) {
     trailPixels.fill(0);
@@ -402,11 +417,13 @@ const TRAIL_GLSL = `
             uniform sampler2D trailKind;
             uniform vec3 trailShape; // cube size, world y of layer 0's centre, on
             float trailHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+            uniform sampler2D noiseMap;
+            // Value noise: the texture's own filtering does the blend of the
+            // four corners; the smoothstep is put into where it is read.
             float trailNoise(vec2 p) {
                 vec2 i = floor(p), f = fract(p);
                 f = f * f * (3.0 - 2.0 * f);
-                return mix(mix(trailHash(i), trailHash(i + vec2(1.0, 0.0)), f.x),
-                           mix(trailHash(i + vec2(0.0, 1.0)), trailHash(i + vec2(1.0, 1.0)), f.x), f.y);
+                return texture2D(noiseMap, (i + f + 0.5) / 256.0).r;
             }
             vec4 trailData(vec2 cell) {
                 return texture2D(trailMask, vec2((mod(cell.x, 256.0) + 0.5) / 256.0, (mod(cell.y, 64.0) + 0.5) / 64.0));
@@ -665,10 +682,14 @@ triplanarMaterial.onBeforeCompile = (shader) => {
             vec3 voxelTriplanar(sampler2D tex, vec3 pos, vec3 n, float scale) {
                 vec3 bw = abs(n);
                 bw = bw / (bw.x + bw.y + bw.z + 0.00001);
-                vec3 cx = texture2D(tex, pos.yz * scale).rgb;
-                vec3 cy = texture2D(tex, pos.xz * scale).rgb;
-                vec3 cz = texture2D(tex, pos.xy * scale).rgb;
-                return cx * bw.x + cy * bw.y + cz * bw.z;
+                // A flat face shows one plane of the three: don't read the rest.
+                bw = max(bw - 0.03, 0.0);
+                bw = bw / (bw.x + bw.y + bw.z + 0.00001);
+                vec3 c = vec3(0.0);
+                if (bw.x > 0.0) c += texture2D(tex, pos.yz * scale).rgb * bw.x;
+                if (bw.y > 0.0) c += texture2D(tex, pos.xz * scale).rgb * bw.y;
+                if (bw.z > 0.0) c += texture2D(tex, pos.xy * scale).rgb * bw.z;
+                return c;
             }`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
             {
@@ -714,26 +735,30 @@ triplanarMaterial.onBeforeCompile = (shader) => {
                 vec3 n = normalize(vVoxelWorldNormal);
                 vec3 texSum = vec3(0.0);
                 float wUsed = 0.0;
-                if (hasTex0 > 0.5) { texSum += voxelTriplanar(tex0, vVoxelWorldPos, n, texScale) * vTexWeightsA.x; wUsed += vTexWeightsA.x; }
-                if (hasTex1 > 0.5) { texSum += voxelTriplanar(tex1, vVoxelWorldPos, n, texScale) * vTexWeightsA.y; wUsed += vTexWeightsA.y; }
-                if (hasTex2 > 0.5) { texSum += voxelTriplanar(tex2, vVoxelWorldPos, n, texScale) * vTexWeightsA.z; wUsed += vTexWeightsA.z; }
-                if (hasTex3 > 0.5) { texSum += voxelTriplanar(tex3, vVoxelWorldPos, n, texScale) * vTexWeightsA.w; wUsed += vTexWeightsA.w; }
-                if (hasTex4 > 0.5) { texSum += voxelTriplanar(tex4, vVoxelWorldPos, n, texScale) * vTexWeightsB.x; wUsed += vTexWeightsB.x; }
-                if (hasTex5 > 0.5) { texSum += voxelTriplanar(tex5, vVoxelWorldPos, n, texScale) * vTexWeightsB.y; wUsed += vTexWeightsB.y; }
+                if (hasTex0 > 0.5 && vTexWeightsA.x > 0.004) { texSum += voxelTriplanar(tex0, vVoxelWorldPos, n, texScale) * vTexWeightsA.x; wUsed += vTexWeightsA.x; }
+                if (hasTex1 > 0.5 && vTexWeightsA.y > 0.004) { texSum += voxelTriplanar(tex1, vVoxelWorldPos, n, texScale) * vTexWeightsA.y; wUsed += vTexWeightsA.y; }
+                if (hasTex2 > 0.5 && vTexWeightsA.z > 0.004) { texSum += voxelTriplanar(tex2, vVoxelWorldPos, n, texScale) * vTexWeightsA.z; wUsed += vTexWeightsA.z; }
+                if (hasTex3 > 0.5 && vTexWeightsA.w > 0.004) { texSum += voxelTriplanar(tex3, vVoxelWorldPos, n, texScale) * vTexWeightsA.w; wUsed += vTexWeightsA.w; }
+                if (hasTex4 > 0.5 && vTexWeightsB.x > 0.004) { texSum += voxelTriplanar(tex4, vVoxelWorldPos, n, texScale) * vTexWeightsB.x; wUsed += vTexWeightsB.x; }
+                if (hasTex5 > 0.5 && vTexWeightsB.y > 0.004) { texSum += voxelTriplanar(tex5, vVoxelWorldPos, n, texScale) * vTexWeightsB.y; wUsed += vTexWeightsB.y; }
                 wUsed = min(wUsed, 1.0);
                 diffuseColor.rgb = texSum + vColor * (1.0 - wUsed);
                 // Wet sand: darker and browner until it dries.
                 float wet = 0.0;
                 for (int i = 0; i < 12; i++) {
-                    if (wetSpots[i].w <= 0.0) continue;
+                    if (wetSpots[i].w <= 0.0) break;
                     vec3 from = vVoxelWorldPos - wetSpots[i].xyz;
                     float round = 1.0 - smoothstep(wetRadius * 0.82, wetRadius * 1.08, length(from.xz));
                     wet = max(wet, wetSpots[i].w * round * (1.0 - step(wetRadius * 1.1, abs(from.y))));
                 }
                 diffuseColor.rgb *= mix(vec3(1.0), vec3(0.70, 0.57, 0.42), wet * smoothstep(0.2, 0.7, vTexWeightsB.x));
                 float trodden;
+                vec3 pathSand = vec3(0.0);
+                if (trailShape.z > 0.5 && n.y > 0.7 && trailData(floor(vVoxelWorldPos.xz / trailShape.x + 0.5)).a > 0.5) {
+                    pathSand = voxelTriplanar(tex4, vVoxelWorldPos, n, texScale);
+                }
                 diffuseColor.rgb = trailPaint(diffuseColor.rgb, vVoxelWorldPos, n, smoothstep(0.35, 0.85, vTexWeightsB.x),
-                    voxelTriplanar(tex4, vVoxelWorldPos, n, texScale), trodden);
+                    pathSand, trodden);
                 float ripple = sandRippleCover(vVoxelWorldPos, n, vTexWeightsB.x) * (1.0 - trodden);
                 if (ripple > 0.0) diffuseColor.rgb *= 1.0 + 0.075 * ripple * sandRipple(vVoxelWorldPos.xz);
                 // A print, painted as a hollow: the wall away from the camera
