@@ -2048,7 +2048,7 @@ export function startGame(CharacterClass) {
         const bits = _infWorld.trailBits(x, z);
         const arms = [[1, 0, 1], [-1, 0, 2], [0, 1, 4], [0, -1, 8]].filter(a => bits & a[2]);
         const use = bits ? _infWorld.trailUse(x, z) : 0;
-        let count = bits ? Math.round(1 + use * 5 + rand() * 2) : (kind === 'sand' && rand() < 0.14 ? 1 + Math.floor(rand() * 3) : 0);
+        let count = bits ? 0 : (kind === 'sand' && rand() < 0.14 ? 1 + Math.floor(rand() * 3) : 0);
         if (kind === 'stone') count = Math.floor(count * 0.4);
         const half = 0.09 + 0.27 * use;
         // Loose stones off the path lie in little clusters.
