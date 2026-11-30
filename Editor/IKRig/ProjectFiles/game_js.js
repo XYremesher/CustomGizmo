@@ -17147,8 +17147,35 @@ export function startGame(CharacterClass) {
         const cs = voxelMeshBuilder.cubeSize;
         _groundNormalRay.set(_groundNormalOrigin.set(pos.x, pos.y + cs, pos.z), _downVec);
         const hits = _groundNormalRay.intersectObject(m, false);
-        if (!hits.length) return target.set(0, 1, 0);
+        // Capped to within one cube of the Y it was asked about - a
+        // run's lattice points all share one fixed start.y (see
+        // fenceRunPath), which can be well off from the true local
+        // height near a slope or a pool edge. An uncapped ray then
+        // picks up whatever surface happens to be straight down,
+        // however far - a pool bottom, a cliff base - and reports ITS
+        // normal, tilting wildly toward that instead of reading as
+        // "basically flat here". The post/rail "ladder" this produced
+        // is exactly why this cap exists.
+        if (!hits.length || Math.abs(hits[0].point.y - pos.y) > cs) return target.set(0, 1, 0);
         return target.copy(hits[0].face.normal).transformDirection(hits[0].object.matrixWorld);
+    }
+    // Same ray as sampleGroundNormal, but also corrects posRef.y to the
+    // real surface it finds (when one is within reach) - getOrCreatePost
+    // uses this instead of sampleGroundNormal so a run's posts actually
+    // rest on the ground near them rather than sitting at fenceRunPath's
+    // single flat start.y regardless of local terrain height.
+    function snapPostToGround(posRef) {
+        const normal = new THREE.Vector3(0, 1, 0);
+        const m = voxelMeshBuilder.getMesh();
+        if (!m) return normal;
+        const cs = voxelMeshBuilder.cubeSize;
+        _groundNormalRay.set(_groundNormalOrigin.set(posRef.x, posRef.y + cs, posRef.z), _downVec);
+        const hits = _groundNormalRay.intersectObject(m, false);
+        if (hits.length && Math.abs(hits[0].point.y - posRef.y) <= cs) {
+            posRef.y = hits[0].point.y;
+            normal.copy(hits[0].face.normal).transformDirection(hits[0].object.matrixWorld);
+        }
+        return normal;
     }
     // Builds an orthonormal basis with local +Y mapped to the terrain
     // normal and local +X mapped to the yaw-implied facing direction
@@ -23382,12 +23409,17 @@ export function startGame(CharacterClass) {
             if (p.mesh.position.distanceTo(pos) < POST_MERGE_EPS) return p;
         }
         const mesh = makeHexPost();
+        // Corrects the post's own Y to the real terrain under it (a
+        // run's points are all at one fixed start.y - see
+        // fenceRunPath - which can be well off the true local height
+        // near a slope) and tilts flush with that same surface's
+        // normal (own yaw doesn't matter for a hex cylinder, so 0).
+        // One raycast via snapPostToGround, not two, and capped the
+        // same way sampleGroundNormal is - sampled once at creation,
+        // not re-checked later, same as everything else here that
+        // reads the terrain once and commits to it.
         mesh.position.copy(pos);
-        // Tilted flush with the slope right under this exact spot (own
-        // yaw doesn't matter for a hex cylinder, so 0) - sampled once at
-        // creation, not re-checked later, same as everything else here
-        // that reads the terrain once and commits to it.
-        const normal = sampleGroundNormal(pos, new THREE.Vector3());
+        const normal = snapPostToGround(mesh.position);
         tiltToNormal(mesh, normal, 0);
         levelGroup.add(mesh);
         collidables.push(mesh);
