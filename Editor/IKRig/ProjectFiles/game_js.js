@@ -17129,8 +17129,17 @@ export function startGame(CharacterClass) {
     // start Y (see fenceRunPath), which can be a little off the true
     // local height even on an otherwise flat run, leaving posts
     // floating - this is what "a bit far, floating in the air" was.
-    // Capped to one cube so a stray far-away surface (down a slope,
-    // across a gap) can't drag a post down to it.
+    //
+    // Capped to a QUARTER cube, not a whole one - fenceRunPath's own
+    // lattice corners sit at the cube's true, un-pulled-in corner (no
+    // SQRT1_2 pull-in, unlike the single-point aim's own corner), which
+    // is exactly where the bevel rounds off steepest. A full-cube
+    // tolerance there read far enough below the true layer to pass for
+    // a legitimate correction, and fenceRunPath derives the run's own
+    // locked layer straight from the resulting post Y - so the whole
+    // run ended up building on the layer BELOW the player instead of
+    // theirs. A quarter cube is still enough for the bevel's own small
+    // dip, never enough to mistake one layer for the next.
     const _postGroundRay = new THREE.Raycaster();
     const _postGroundOrigin = new THREE.Vector3();
     function snapPostHeightToGround(posRef) {
@@ -17139,7 +17148,7 @@ export function startGame(CharacterClass) {
         const cs = voxelMeshBuilder.cubeSize;
         _postGroundRay.set(_postGroundOrigin.set(posRef.x, posRef.y + cs, posRef.z), _downVec);
         const hits = _postGroundRay.intersectObject(m, false);
-        if (hits.length && Math.abs(hits[0].point.y - posRef.y) <= cs) {
+        if (hits.length && Math.abs(hits[0].point.y - posRef.y) <= cs * 0.25) {
             posRef.y = hits[0].point.y;
         }
     }
@@ -23428,24 +23437,17 @@ export function startGame(CharacterClass) {
         const axis = type === 'edge' ? (sx === 0 ? 'x' : sy === 0 ? 'y' : 'z') : null;
         SNAP_OFFSETS.push({ offset, type, axis });
     }
-    // Precision indicator: a dot for center/corner, a short bar along the
-    // free axis for an edge - only one of the two is visible at a time
-    // (see the per-frame block). Both depth-tested off + outlined so they
-    // read clearly through terrain/the character.
+    // Precision indicator: a single white dot for every snap type now
+    // (center/edge/corner alike) - the separate edge "bar" gizmo is
+    // gone, by request, it was one gizmo too many. Depth-tested off +
+    // outlined so it reads clearly through terrain/the character.
     const buildGizmoDot = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8),
-        new THREE.MeshBasicMaterial({ color: 0xffe14d, depthTest: false }));
+        new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false }));
     buildGizmoDot.renderOrder = 999;
     buildGizmoDot.visible = false;
     buildGizmoDot.raycast = () => {};
     addOutlineRecursive(buildGizmoDot, 0x000000, 1.5);
     scene.add(buildGizmoDot);
-    const buildGizmoEdge = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
-        new THREE.MeshBasicMaterial({ color: 0xffe14d, depthTest: false }));
-    buildGizmoEdge.renderOrder = 999;
-    buildGizmoEdge.visible = false;
-    buildGizmoEdge.raycast = () => {};
-    addOutlineRecursive(buildGizmoEdge, 0x000000, 1.3);
-    scene.add(buildGizmoEdge);
     // Local snap-grid overlay, by request: the top-face diagonals of every
     // nearby cell (own layer only) plus a dot at each corner/edge-mid/
     // center, so the whole local lattice of valid snap points is visible
@@ -23475,6 +23477,29 @@ export function startGame(CharacterClass) {
     // and reused (never re-added/removed, just shown/hidden) - semi-
     // transparent + depth-tested off + outlined so it reads as "what will
     // actually appear here" even stood behind the character.
+    // Fresnel-style rim light for ghost preview materials, by request -
+    // flat transparency alone read as hard to notice against similarly-
+    // colored terrain. Patches the material's own shader via
+    // onBeforeCompile (works on any lit material built from
+    // MeshStandardMaterial, which every ghost here is) rather than a
+    // separate overlay mesh, so it keeps the scene's own lighting
+    // underneath the glow. modelViewMatrix/normalMatrix are built-in
+    // uniforms THREE always provides regardless of which chunks a
+    // shader includes, so they're safe to read directly here.
+    function applyRimLight(material, color = 0xffe14d, power = 2.2, intensity = 1.1) {
+        material.onBeforeCompile = (shader) => {
+            shader.uniforms.rimColor = { value: new THREE.Color(color) };
+            shader.uniforms.rimPower = { value: power };
+            shader.uniforms.rimIntensity = { value: intensity };
+            shader.vertexShader = shader.vertexShader
+                .replace('#include <common>', '#include <common>\nvarying vec3 vRimNormal;\nvarying vec3 vRimView;')
+                .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRimNormal = normalize(normalMatrix * normal);\nvRimView = normalize(-(modelViewMatrix * vec4(position, 1.0)).xyz);');
+            shader.fragmentShader = shader.fragmentShader
+                .replace('#include <common>', '#include <common>\nuniform vec3 rimColor;\nuniform float rimPower;\nuniform float rimIntensity;\nvarying vec3 vRimNormal;\nvarying vec3 vRimView;')
+                .replace('#include <dithering_fragment>', '#include <dithering_fragment>\nfloat rimFactor = pow(1.0 - clamp(dot(normalize(vRimNormal), normalize(vRimView)), 0.0, 1.0), rimPower);\ngl_FragColor.rgb += rimColor * rimFactor * rimIntensity;');
+        };
+        material.needsUpdate = true;
+    }
     const _buildGhosts = {};
     function getBuildGhost(kind) {
         if (_buildGhosts[kind]) return _buildGhosts[kind];
@@ -23483,7 +23508,7 @@ export function startGame(CharacterClass) {
         obj.traverse(child => {
             if (!child.isMesh) return;
             const mats = (Array.isArray(child.material) ? child.material : [child.material]).map(m => m.clone());
-            mats.forEach(m => { m.transparent = true; m.opacity = 0.45; m.depthTest = false; });
+            mats.forEach(m => { m.transparent = true; m.opacity = 0.45; m.depthTest = false; applyRimLight(m); });
             child.material = Array.isArray(child.material) ? mats : mats[0];
             child.renderOrder = 997;
             child.raycast = () => {};
@@ -23696,20 +23721,40 @@ export function startGame(CharacterClass) {
         removeBuildEntry(target);
     }
     if (buildDeleteEl) buildDeleteEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); deleteNearestBuildObject(); });
-    // Preview shown between buildRunStart and the current gizmo while a
-    // run is pending - a ghost FENCE (the same two-rail shape
-    // makeRailBetween actually builds for each segment), not a measuring
-    // line, by request: semi-transparent + depth-tested off like every
-    // other build ghost, and deliberately no outline this time, so it
-    // reads as "the fence that will appear here" rather than a drawn
-    // line. A pool of rail-pair groups, one per path segment, grown as
-    // needed and hidden past however many the current path uses.
+    // Single ghost post shown at the gizmo BEFORE the run has a start
+    // point yet, by request - fence's first tap plants a real post (see
+    // startOrCommitFenceRun), so there should be something previewing
+    // it beforehand, not just the bare dot.
+    const _buildFenceStartGhost = makeHexPost();
+    _buildFenceStartGhost.traverse(c => {
+        if (!c.isMesh) return;
+        c.material = c.material.clone();
+        c.material.transparent = true; c.material.opacity = 0.45; c.material.depthTest = false;
+        applyRimLight(c.material);
+        c.renderOrder = 997;
+        c.raycast = () => {};
+    });
+    addOutlineRecursive(_buildFenceStartGhost, 0xffe14d, 1.06);
+    _buildFenceStartGhost.visible = false;
+    scene.add(_buildFenceStartGhost);
+    // Preview shown between buildRunStart (now a REAL post - see
+    // startOrCommitFenceRun) and the current gizmo while a run is
+    // pending - ghost rails AND ghost posts at every point past the
+    // first, by request ("the rest stays ghost until the operation
+    // completes"), not a measuring line: semi-transparent + depth-
+    // tested off + rim-lit like every other build ghost, deliberately
+    // no outline on the rails so they read as "the fence that will
+    // appear here" rather than a drawn line. Two pools (rails, posts),
+    // one entry per path segment/point, grown as needed and hidden
+    // past however many the current path uses.
     const _buildRunGhostSegs = [];
+    const _buildRunGhostPosts = [];
     const _buildRunGhostDir = new THREE.Vector3();
     function getBuildRunGhostSeg(i) {
         while (_buildRunGhostSegs.length <= i) {
             const g = new THREE.Group();
             const mat = new THREE.MeshStandardMaterial({ color: 0x8a6240, roughness: 0.9, transparent: true, opacity: 0.45, depthTest: false });
+            applyRimLight(mat);
             [0.70, 0.32].forEach(py => {
                 const m = new THREE.Mesh(new THREE.BoxGeometry(1, 0.09, 0.065), mat);
                 m.position.y = py;
@@ -23723,8 +23768,27 @@ export function startGame(CharacterClass) {
         }
         return _buildRunGhostSegs[i];
     }
+    function getBuildRunGhostPost(i) {
+        while (_buildRunGhostPosts.length <= i) {
+            const m = makeHexPost();
+            m.traverse(c => {
+                if (!c.isMesh) return;
+                c.material = c.material.clone();
+                c.material.transparent = true; c.material.opacity = 0.45; c.material.depthTest = false;
+                applyRimLight(c.material);
+                c.renderOrder = 997;
+                c.raycast = () => {};
+            });
+            addOutlineRecursive(m, 0xffe14d, 1.06);
+            m.visible = false;
+            scene.add(m);
+            _buildRunGhostPosts.push(m);
+        }
+        return _buildRunGhostPosts[i];
+    }
     function hideBuildRunLine() {
         for (const seg of _buildRunGhostSegs) seg.visible = false;
+        for (const post of _buildRunGhostPosts) post.visible = false;
     }
     function showBuildRunLine(points) {
         for (let i = 0; i < points.length - 1; i++) {
@@ -23741,6 +23805,15 @@ export function startGame(CharacterClass) {
             seg.visible = true;
         }
         for (let i = points.length - 1; i < _buildRunGhostSegs.length; i++) _buildRunGhostSegs[i].visible = false;
+        // Point 0 is buildRunStart, already a real placed post by the
+        // time any of this shows - only the REST of the path (what
+        // committing now would actually still add) gets a ghost post.
+        for (let i = 1; i < points.length; i++) {
+            const post = getBuildRunGhostPost(i - 1);
+            post.position.copy(points[i]);
+            post.visible = true;
+        }
+        for (let i = points.length - 1; i < _buildRunGhostPosts.length; i++) _buildRunGhostPosts[i].visible = false;
     }
     // A run follows the SAME local octagon-and-spokes lattice the grid
     // overlay already draws (one cell's 4 corners + 4 side-edges + its
@@ -23880,7 +23953,15 @@ export function startGame(CharacterClass) {
     function startOrCommitFenceRun() {
         if (!buildTargetPoint) return;
         if (!buildRunStart) {
-            buildRunStart = buildTargetPoint.clone();
+            // Plants a REAL post right away, by request - the ghost
+            // preview shown up to this point (_buildFenceStartGhost)
+            // promised "a post will go here", so the tap should make
+            // good on that instead of only recording a coordinate.
+            // placeFenceRun's own getOrCreatePost call on commit will
+            // find this same post (within POST_MERGE_EPS) and reuse it
+            // rather than making a second one.
+            const post = getOrCreatePost(buildTargetPoint);
+            buildRunStart = post.mesh.position.clone();
         } else {
             placeFenceRun(buildRunStart, buildTargetPoint.clone());
             buildRunStart = null;
@@ -31679,30 +31760,18 @@ export function startGame(CharacterClass) {
                     }
                     buildTargetType = bestEntry.type; buildTargetAxis = bestEntry.axis;
                     buildTargetPoint = snapPos;
-                    // Precision indicator: a short bar along the edge's own
-                    // free axis, or a dot for center/corner - never both.
-                    if (bestEntry.type === 'edge') {
-                        buildGizmoEdge.position.copy(snapPos);
-                        buildGizmoEdge.scale.set(0.05, 0.05, cs);
-                        buildGizmoEdge.rotation.set(
-                            bestEntry.axis === 'y' ? Math.PI / 2 : 0,
-                            bestEntry.axis === 'x' ? Math.PI / 2 : 0, 0);
-                        buildGizmoEdge.visible = true;
-                        buildGizmoDot.visible = false;
-                    } else {
-                        buildGizmoDot.position.copy(snapPos);
-                        buildGizmoDot.visible = true;
-                        buildGizmoEdge.visible = false;
-                    }
+                    // Precision indicator: one white dot, every snap type.
+                    buildGizmoDot.position.copy(snapPos);
+                    buildGizmoDot.visible = true;
                     // Ghost preview of the actual selected object, at the
-                    // same lift/rotation placing it for real would use -
-                    // skipped for fence, by request: a single floating
-                    // fence-shaped ghost was confusing now that one tap
-                    // never places a complete object any more (it only
-                    // sets the run's start/end point - see
-                    // objectPlaceBtn's pointerup). The run-line ghost
-                    // (showBuildRunLine) is the only preview fence gets,
-                    // and only once a start point exists.
+                    // same lift/rotation placing it for real would use.
+                    // Fence gets its own ghost POST here instead (before
+                    // a start point exists - once it does, the run's own
+                    // post+rail ghost preview takes over, see
+                    // showBuildRunLine), not the whole-fence-shape ghost
+                    // every other kind uses: the first tap plants a REAL
+                    // post (see startOrCommitFenceRun), so the preview is
+                    // "a post will go here", not "a complete fence will".
                     const kind = PLACE_OBJECTS[buildObjectIdx].kind;
                     for (const k in _buildGhosts) _buildGhosts[k].visible = false;
                     if (kind !== 'fence') {
@@ -31711,6 +31780,12 @@ export function startGame(CharacterClass) {
                         ghost.position.y += PLACE_OBJECTS[buildObjectIdx].liftY;
                         ghost.rotation.y = buildFinalRotationY();
                         ghost.visible = true;
+                        _buildFenceStartGhost.visible = false;
+                    } else if (!buildRunStart) {
+                        _buildFenceStartGhost.position.copy(snapPos);
+                        _buildFenceStartGhost.visible = true;
+                    } else {
+                        _buildFenceStartGhost.visible = false;
                     }
                     // Whichever already-placed object the gizmo is nearest
                     // (if any, within range) is the delete target - outlined
@@ -31723,19 +31798,21 @@ export function startGame(CharacterClass) {
                     setBuildDeleteTarget(bdEntry);
                     } else {
                         buildGizmoDot.visible = false;
-                        buildGizmoEdge.visible = false;
                         buildGridLines.visible = false;
                         buildGridDots.visible = false;
                         for (const k in _buildGhosts) _buildGhosts[k].visible = false;
+                        _buildFenceStartGhost.visible = false;
+                        hideBuildRunLine();
                         buildTargetPoint = null;
                         setBuildDeleteTarget(null);
                     }
                 } else {
                     buildGizmoDot.visible = false;
-                    buildGizmoEdge.visible = false;
                     buildGridLines.visible = false;
                     buildGridDots.visible = false;
                     for (const k in _buildGhosts) _buildGhosts[k].visible = false;
+                    _buildFenceStartGhost.visible = false;
+                    hideBuildRunLine();
                     buildTargetPoint = null;
                     _buildBodyLayer = null;
                     setBuildDeleteTarget(null);
@@ -31779,10 +31856,13 @@ export function startGame(CharacterClass) {
                 digBtn.style.display = 'none'; digTargetVoxel = null;
                 placeBtn.style.display = 'none'; placeTargetVoxel = null;
                 if (_digIndicator) _digIndicator.visible = false;
-                buildGizmoDot.visible = false; buildGizmoEdge.visible = false; buildTargetPoint = null;
+                buildGizmoDot.visible = false; buildTargetPoint = null;
                 _buildBodyLayer = null;
                 buildGridLines.visible = false; buildGridDots.visible = false;
                 for (const k in _buildGhosts) _buildGhosts[k].visible = false;
+                _buildFenceStartGhost.visible = false;
+                hideBuildRunLine();
+                buildRunStart = null;
                 setBuildDeleteTarget(null);
                 objectPlaceBtn.style.display = 'none';
                 if (buildDeleteEl) buildDeleteEl.style.display = 'none';
