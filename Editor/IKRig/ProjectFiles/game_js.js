@@ -23382,10 +23382,11 @@ export function startGame(CharacterClass) {
         buildObjectIdx = (buildObjectIdx + dir + PLACE_OBJECTS.length) % PLACE_OBJECTS.length;
         updateBuildBtnLook();
     }
-    // Tracks the camera as you turn, snapped to the nearest 90° - so
-    // walking around placing fence needs no button at all, by request.
+    // Tracks the camera as you turn, snapped to the nearest 45° (same
+    // granularity the manual button steps in) - so walking around placing
+    // fence needs no button at all, by request.
     function buildAutoRotationY() {
-        const step = Math.PI / 2;
+        const step = Math.PI / 4;
         return Math.round(cameraTheta / step) * step;
     }
     function buildFinalRotationY() {
@@ -23547,6 +23548,19 @@ export function startGame(CharacterClass) {
             if (Math.abs(e.clientY - buildTapStartY) < 8) {
                 buildPlacingMode = !buildPlacingMode;
                 buildBtn.classList.toggle('active', buildPlacingMode);
+                // Only one mode at a time, by request - turning B on turns
+                // Mine's off (see its own toggle for the reverse). Mine's
+                // own "turn off" cleanup (hide dig/place, clear the cube)
+                // is exactly what its pointerup already does when tapped
+                // off, so it's reused here rather than duplicated.
+                if (buildPlacingMode && voxelEditMode) {
+                    voxelEditMode = false;
+                    mineBtn.classList.remove('active');
+                    digBtn.style.display = 'none'; digBtn.style.opacity = '';
+                    placeBtn.style.display = 'none'; placeBtn.style.opacity = '';
+                    if (_digIndicator) _digIndicator.visible = false;
+                    digTargetVoxel = null; placeTargetVoxel = null;
+                }
             }
             return;
         }
@@ -24203,6 +24217,9 @@ export function startGame(CharacterClass) {
             mineBtn.classList.toggle('active', voxelEditMode);
             if (voxelEditMode) {
                 voxelEditYOffset = 0;
+                // Only one mode at a time, by request - turning Mine on
+                // turns B's off (see its own toggle for the reverse).
+                if (buildPlacingMode) { buildPlacingMode = false; buildBtn.classList.remove('active'); }
             } else {
                 digBtn.style.display = 'none';
                 digBtn.style.opacity = '';
@@ -31039,8 +31056,17 @@ export function startGame(CharacterClass) {
                     camera.getWorldDirection(_buildAimDir);
                     _buildRaycaster.set(camera.position, _buildAimDir);
                     const hits = mesh ? _buildRaycaster.intersectObject(mesh, false) : [];
+                    // Capped to "the voxel you're basically standing at",
+                    // by request - aiming slightly off a near cell used to
+                    // sometimes skip past it onto a far one instead (where
+                    // a corner you actually wanted could even miss the
+                    // terrain's own near-cell bevel geometry). Camera-
+                    // distance, not character-distance, since that's what
+                    // the ray itself is measuring - the two differ only by
+                    // the camera's own fixed rig offset.
+                    const BUILD_AIM_MAX_RANGE = cs * 2.2;
                     let hitPoint;
-                    if (hits.length) {
+                    if (hits.length && hits[0].distance <= BUILD_AIM_MAX_RANGE) {
                         hitPoint = hits[0].point;
                     } else {
                         const dcx = char.group.position.x - camera.position.x;
