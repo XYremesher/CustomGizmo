@@ -14327,9 +14327,42 @@ export function startGame(CharacterClass) {
     const _debris = [];
     // Little copies of the terrain's own rounded cube for the bigger pieces,
     // and plain low-poly balls (about 80 triangles) for the small ones.
+    // Fallback geometry only now - see _roundCubeSmall/_roundCubeBig below,
+    // used once RoundCubeParticles.glb has loaded, and for the turf pieces
+    // (turfGeo needs this one's simple box UV layout to split top/bottom).
     const _debrisGeo = new RoundedBoxGeometry(0.5, 0.5, 0.5, 2, 0.13);
     const _pebbleGeo = new THREE.SphereGeometry(0.25, 8, 6);
     const pieceSize = () => 0.4 + Math.random() * 1.1; // under 0.95 is a ball
+    // 40 irregular rounded-rock chunks (RoundCubeParticles.glb, ~1120 tris
+    // total, ~28 tris each - cheaper per-piece than the old 80-tri sphere)
+    // sorted by their own baked size into two buckets matching the
+    // small/big split pieceMesh already made on `size`. Node names/materials
+    // in the file are Blender placeholders and are discarded - only the
+    // shapes are used, with the game's own debris materials applied as
+    // usual. 'RoundCubeFormReference' is the assembled preview blob shown in
+    // Blender, not a piece to use. Baking in quaternion+scale but NOT
+    // translation re-centers each piece at its own origin, since the node
+    // positions only existed to lay the pieces out for that preview.
+    let _roundCubeSmall = [], _roundCubeBig = [];
+    (function loadRoundCubeDebris() {
+        new GLTFLoader().load(ASSET_BASE + 'RoundCubeParticles.glb', (gltf) => {
+            const pieces = [];
+            gltf.scene.traverse(child => {
+                if (!child.isMesh || child.name === 'RoundCubeFormReference') return;
+                const geo = child.geometry.clone();
+                geo.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(0, 0, 0), child.quaternion, child.scale));
+                geo.center();
+                geo.computeBoundingSphere();
+                pieces.push(geo);
+            });
+            pieces.sort((a, b) => a.boundingSphere.radius - b.boundingSphere.radius);
+            // ~62% small/~38% big - matches the xs+S vs M+L split the asset
+            // was modeled in.
+            const splitAt = Math.round(pieces.length * 0.625);
+            _roundCubeSmall = pieces.slice(0, splitAt);
+            _roundCubeBig = pieces.slice(splitAt);
+        });
+    })();
     // Pieces wear the terrain's own textures. Earth is mostly bare soil, with
     // some clods that still carry their turf.
     const _elementMats = new Map();
@@ -14407,7 +14440,16 @@ export function startGame(CharacterClass) {
     function pieceMesh(mats, size) {
         const mat = mats[Math.floor(Math.random() * mats.length)];
         const small = size < 0.95;
-        const geo = mat.userData.turf ? (small ? _turfPebbleGeo : _turfDebrisGeo) : (small ? _pebbleGeo : _debrisGeo);
+        let geo;
+        if (mat.userData.turf) {
+            // Needs the plain cube's box UV layout to split top (grass) from
+            // sides (soil) - turfGeo doesn't know how to do that on the
+            // round-cube asset's own irregular UVs.
+            geo = small ? _turfPebbleGeo : _turfDebrisGeo;
+        } else {
+            const bucket = small ? _roundCubeSmall : _roundCubeBig;
+            geo = bucket.length ? bucket[Math.floor(Math.random() * bucket.length)] : (small ? _pebbleGeo : _debrisGeo);
+        }
         const m = new THREE.Mesh(geo, mat);
         m.scale.setScalar(size);
         m.raycast = () => {};
@@ -14430,7 +14472,7 @@ export function startGame(CharacterClass) {
         const mats = new Set([_splashMat]);
         sorts.forEach(([site, later]) => debrisMats(site, later).forEach(m => mats.add(m)));
         mats.forEach(mat => {
-            const m = new THREE.Mesh(mat.userData.turf ? _turfDebrisGeo : _debrisGeo, mat);
+            const m = new THREE.Mesh(mat.userData.turf ? _turfPebbleGeo : _pebbleGeo, mat);
             m.frustumCulled = false;
             m.raycast = () => {};
             group.add(m);
