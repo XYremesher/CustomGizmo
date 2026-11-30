@@ -449,6 +449,19 @@
         #mine-btn.active { background: rgba(60, 180, 60, 0.9); border-color: rgba(255, 255, 255, 0.8); box-shadow: 0 0 8px rgba(100, 255, 100, 0.6); }
         #dig-btn { position: absolute; bottom: 200px; right: 195px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 12px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); touch-action: none; cursor: pointer; z-index: 10; background: rgba(150, 110, 60, 0.8); }
         #place-btn { position: absolute; bottom: 255px; right: 195px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 11px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); touch-action: none; cursor: pointer; z-index: 10; background: rgba(80, 160, 80, 0.8); }
+        /* Map / B / Pickaxe, stacked top to bottom, while a voxel level is
+           active (body.voxel-build-ui, toggled every frame from
+           onVoxelLevel() in game_js.js - does nothing to Build's own
+           separate stairs-level position/behaviour outside this class).
+           UI1's voxel buttons already share one right:195px column, so B
+           slots in above Pickaxe and everything below it (place/dig/drop)
+           shifts down 55px to make room; map itself doesn't move, it was
+           already on top. */
+        body.voxel-build-ui #build-btn { right: 195px; bottom: 310px; }
+        body.voxel-build-ui #mine-btn  { bottom: 255px; }
+        body.voxel-build-ui #place-btn { bottom: 200px; }
+        body.voxel-build-ui #dig-btn   { bottom: 145px; }
+        body.voxel-build-ui #drop-btn  { bottom: 90px; }
         #throw-btn { position: absolute; bottom: 100px; right: 155px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 13px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); touch-action: none; cursor: pointer; z-index: 10; background: rgba(255, 50, 50, 0.8); }
         #reset-cam-btn { position: absolute; bottom: 180px; left: 45px; width: 24px; height: 24px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.3); touch-action: none; cursor: pointer; z-index: 10; background: rgba(100, 100, 255, 0.15); }
         /* Hidden by default (see window.punchButtonEnabled in game_js.js,
@@ -603,6 +616,13 @@
         body.ui-alt #dig-btn   { bottom: 235px; right: 90px; }
         body.ui-alt #place-btn { bottom: 290px; right: 90px; }
         body.ui-alt #map-btn   { bottom: 345px; right: 90px; }
+        /* Voxel level active: B and Map move into Pickaxe's own edge-hugging
+           column (right:27px) instead of Map's usual right:90px spot - the
+           screen room this needs is exactly what Jump gives up here (it's
+           hidden outright in voxel levels, see onVoxelLevel() in
+           game_js.js). dig/place are untouched; nothing asked to move them. */
+        body.ui-alt.voxel-build-ui #build-btn { bottom: 345px; right: 27px; left: auto; width: 45px; height: 45px; }
+        body.ui-alt.voxel-build-ui #map-btn   { bottom: 400px; right: 27px; }
 
         /* Landscape mode: right thumb position is lower. Centre the move stick
            and position the buttons where the thumb naturally falls. */
@@ -635,6 +655,14 @@
             body.ui-alt #dig-btn   { bottom: 245px; right: 120px; }
             body.ui-alt #place-btn { bottom: 245px; right: 175px; }
             body.ui-alt #map-btn   { bottom: 300px; right: 120px; }
+            /* Voxel level, landscape (this is what a PC browser window
+               actually renders under, since it's wide/short rather than
+               tall/narrow - see the PC/mobile parity note above). Mine's
+               own right:65px column gets the same Map/B/Pickaxe stack
+               portrait has, instead of map/build keeping their unrelated
+               horizontal-row spots. dig/place stay in their row. */
+            body.ui-alt.voxel-build-ui #build-btn { bottom: 300px; right: 65px; width: 38px; height: 38px; }
+            body.ui-alt.voxel-build-ui #map-btn   { bottom: 355px; right: 65px; }
         }
         #punch-btn:active, #jump-btn:active, #reset-cam-btn:active, #build-btn:active, #hold-btn:active, #carry-btn:active, #drop-btn:active, #throw-btn:active, #mine-btn:active, #dig-btn:active, #place-btn:active { opacity: 0.8; transform: scale(0.95); }
 

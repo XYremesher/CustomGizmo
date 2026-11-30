@@ -23318,6 +23318,21 @@ export function startGame(CharacterClass) {
     const mineBtn = document.getElementById('mine-btn');
     const digBtn = document.getElementById('dig-btn');
     const placeBtn = document.getElementById('place-btn');
+    // What PLACE puts down - swiped left/right on the button itself rather
+    // than guessed from what's underneath (the old onSand check). No count
+    // shown yet; this is just material choice for now.
+    const PLACE_MATERIALS = [
+        { kind: 'soil', label: 'SOIL', bg: 'rgba(120, 85, 50, 0.85)' },
+        { kind: 'rock', label: 'ROCK', bg: 'rgba(130, 130, 130, 0.85)' },
+        { kind: 'sand', label: 'SAND', bg: 'rgba(210, 180, 110, 0.85)' },
+    ];
+    let placeMaterialIdx = 0;
+    function updatePlaceBtnLook() {
+        const m = PLACE_MATERIALS[placeMaterialIdx];
+        placeBtn.textContent = m.label;
+        placeBtn.style.background = m.bg;
+    }
+    updatePlaceBtnLook();
     // Punch's own click/charge handling lives in ClimbGame.html (tied to
     // the Character class), but its on-screen visibility is driven from
     // here since that's where isLedgeGrabbing/isCarryingObj are already
@@ -23894,18 +23909,44 @@ export function startGame(CharacterClass) {
         }
     });
 
-    placeBtn.addEventListener('pointerdown', () => {
+    // A tap places; a left/right swipe past SWIPE_THRESHOLD instead cycles
+    // PLACE_MATERIALS and does NOT place - the two gestures are told apart
+    // by how far the pointer moved before release, same idea as the
+    // build-btn drag-for-height gesture just above.
+    const PLACE_SWIPE_THRESHOLD = 24;
+    let placeSwipeStartX = 0, placeSwiped = false, placeActivePointerId = null;
+    placeBtn.addEventListener('pointerdown', (e) => {
+        placeSwipeStartX = e.clientX; placeSwiped = false; placeActivePointerId = e.pointerId;
+        placeBtn.setPointerCapture(e.pointerId);
+    });
+    placeBtn.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== placeActivePointerId || placeSwiped) return;
+        const dx = e.clientX - placeSwipeStartX;
+        if (Math.abs(dx) < PLACE_SWIPE_THRESHOLD) return;
+        placeSwiped = true;
+        placeMaterialIdx = (placeMaterialIdx + (dx > 0 ? 1 : -1) + PLACE_MATERIALS.length) % PLACE_MATERIALS.length;
+        updatePlaceBtnLook();
+    });
+    placeBtn.addEventListener('pointerup', (e) => {
+        if (e.pointerId === placeActivePointerId) placeBtn.releasePointerCapture(e.pointerId);
+        placeActivePointerId = null;
+        if (placeSwiped) return;
         if (window._isVoxelRebuilding && window._isVoxelRebuilding()) return;
         if (placeTargetVoxel && !voxelMeshBuilder.voxels.has(`${placeTargetVoxel.x},${placeTargetVoxel.y},${placeTargetVoxel.z}`)) {
             const pv = placeTargetVoxel;
-            // On sand you put down sand, anywhere else earth.
-            const onSand = voxelMeshBuilder.surfaceKind(`${pv.x},${pv.y - 1},${pv.z}`) === 'sand'
-                && voxelMeshBuilder.voxels.has(`${pv.x},${pv.y - 1},${pv.z}`);
-            voxelMeshBuilder.addVoxel(pv.x, pv.y, pv.z, onSand ? undefined : 'soil', onSand ? voxelMeshBuilder.SAND_SLOT : undefined);
-            window.playSound?.(onSand ? 'placeSand' : 'placeSoil');
+            const kind = PLACE_MATERIALS[placeMaterialIdx].kind;
+            const blockType = kind === 'soil' ? 'soil' : undefined;
+            const texSlot = kind === 'rock' ? voxelMeshBuilder.STONE_SLOT : kind === 'sand' ? voxelMeshBuilder.SAND_SLOT : undefined;
+            voxelMeshBuilder.addVoxel(pv.x, pv.y, pv.z, blockType, texSlot);
+            // No placeRock sound yet - placeSoil doubles for it.
+            window.playSound?.(kind === 'sand' ? 'placeSand' : 'placeSoil');
             clearDecorAroundVoxel(pv.x, pv.y, pv.z);
             removeRubbleAt(pv.x, pv.y, pv.z);
-            if (_infWorld) { _editStamp++; _infWorld.recordEdit(pv.x, pv.y, pv.z, onSand ? 'sand' : 'soil'); clearInfiniteTreeAt(pv.x, pv.z); rebuildInfiniteGrass(); }
+            // voxel_infinite.js's own edit-kind convention says 'stone' where
+            // voxelMeshBuilder.getVoxelType says 'rock' for the same slot -
+            // translate rather than unify, since that mismatch predates this
+            // change and isn't this button's to fix.
+            if (_infWorld) { _editStamp++; _infWorld.recordEdit(pv.x, pv.y, pv.z, kind === 'rock' ? 'stone' : kind); clearInfiniteTreeAt(pv.x, pv.z); rebuildInfiniteGrass(); }
             // In mine mode buttons stay up; animate loop refreshes opacity next frame.
             if (!voxelEditMode) {
                 placeTargetVoxel = null;
@@ -23913,6 +23954,7 @@ export function startGame(CharacterClass) {
             }
         }
     });
+    placeBtn.addEventListener('pointercancel', () => { placeActivePointerId = null; });
 
     // Tries a drop/throw immediately; if a wall's close enough in front
     // that the object couldn't land clear of it, steps the player back
@@ -30664,8 +30706,14 @@ export function startGame(CharacterClass) {
             window.isClimbing = isLedgeGrabbing || isClimbingUp;
             const punchUsable = (window.punchButtonEnabled && !window.isClimbing && !window.isCarryingObj && !window.isCarryStarting && !window.isCarryDropping);
             if (punchBtnEl) punchBtnEl.style.display = punchUsable ? 'flex' : 'none';
+            // Map/B/Pickaxe stack (see the body.voxel-build-ui CSS rules) and
+            // Jump's removal both key off the same onVoxelLevel() check, set
+            // here every frame regardless of carry/ragdoll state - unlike
+            // the mine/dig/place block below, which only runs while grounded
+            // and not carrying.
+            document.body.classList.toggle('voxel-build-ui', onVoxelLevel());
             const jumpBtnEl = document.getElementById('jump-btn');
-            if (jumpBtnEl) jumpBtnEl.style.display = window.jumpButtonEnabled ? 'flex' : 'none';
+            if (jumpBtnEl) jumpBtnEl.style.display = (window.jumpButtonEnabled && !onVoxelLevel()) ? 'flex' : 'none';
             // The toggles live and die with the button they modify - a lock
             // control on screen while punching is impossible is a dead switch.
             const lockBtn = document.getElementById('lock-target-btn');
@@ -30686,7 +30734,7 @@ export function startGame(CharacterClass) {
             // are hidden whenever punching is impossible.
             const gapBtn = document.getElementById('auto-jump-gap-btn');
             if (gapBtn) gapBtn.style.display =
-                (window.isCarryingObj || !window.jumpButtonEnabled) ? 'none' : 'flex';
+                (window.isCarryingObj || !window.jumpButtonEnabled || onVoxelLevel()) ? 'none' : 'flex';
             const carryLockBtn = document.getElementById('carry-lock-btn');
             if (carryLockBtn) {
                 carryLockBtn.style.display =
