@@ -17068,14 +17068,15 @@ export function startGame(CharacterClass) {
     // Swap this for a real model whenever one shows up; nothing downstream
     // cares which it is, only that makeFallbackFence() returns an Object3D.
     function makeFallbackFence() {
+        // 1.3x the original - "a bit bigger", by request.
         const g = new THREE.Group();
         const mat = new THREE.MeshStandardMaterial({ color: 0x8a6240, roughness: 0.9 });
-        const post = new THREE.BoxGeometry(0.08, 0.6, 0.08);
-        const rail = new THREE.BoxGeometry(1.0, 0.07, 0.05);
-        [-0.46, 0.46].forEach(px => {
-            const m = new THREE.Mesh(post, mat); m.position.set(px, 0.3, 0); g.add(m);
+        const post = new THREE.BoxGeometry(0.1, 0.78, 0.1);
+        const rail = new THREE.BoxGeometry(1.3, 0.09, 0.065);
+        [-0.6, 0.6].forEach(px => {
+            const m = new THREE.Mesh(post, mat); m.position.set(px, 0.39, 0); g.add(m);
         });
-        [0.45, 0.2].forEach(py => {
+        [0.58, 0.26].forEach(py => {
             const m = new THREE.Mesh(rail, mat); m.position.set(0, py, 0); g.add(m);
         });
         g.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
@@ -23249,7 +23250,12 @@ export function startGame(CharacterClass) {
     let buildTargetType = 'center'; // 'center' | 'edge' | 'corner' - which SNAP_OFFSETS entry won
     let buildTargetAxis = null;     // for 'edge': which axis it runs along ('x'|'y'|'z')
     let buildObjectIdx = 0;
-    let buildObjectRotationY = 0;   // spun by build-btn-rotate before placing
+    // Final object rotation is auto-snap (90°, tracks the camera as you
+    // turn - see buildFinalRotationY below) PLUS this manual 45° offset
+    // from build-btn-rotate, so walking around placing fence straight off
+    // the camera needs no button at all, and the button adds a diagonal
+    // on top when wanted.
+    let buildManualRotationY = 0;
     const _buildRaycaster = new THREE.Raycaster();
     const _buildAimDir = new THREE.Vector3(), _buildCellCenter = new THREE.Vector3(),
         _buildSnapCandidate = new THREE.Vector3(), _buildFallbackPoint = new THREE.Vector3();
@@ -23376,6 +23382,15 @@ export function startGame(CharacterClass) {
         buildObjectIdx = (buildObjectIdx + dir + PLACE_OBJECTS.length) % PLACE_OBJECTS.length;
         updateBuildBtnLook();
     }
+    // Tracks the camera as you turn, snapped to the nearest 90° - so
+    // walking around placing fence needs no button at all, by request.
+    function buildAutoRotationY() {
+        const step = Math.PI / 2;
+        return Math.round(cameraTheta / step) * step;
+    }
+    function buildFinalRotationY() {
+        return buildAutoRotationY() + buildManualRotationY;
+    }
     // stopPropagation so tapping an arrow (half outside the button's own
     // circle, see the CSS) can't also register as the main button's own
     // drag/place gesture.
@@ -23395,7 +23410,7 @@ export function startGame(CharacterClass) {
         const mesh = entry.make();
         mesh.position.copy(buildTargetPoint);
         mesh.position.y += entry.liftY;
-        mesh.rotation.y = buildObjectRotationY;
+        mesh.rotation.y = buildFinalRotationY();
         levelGroup.add(mesh);
         collidables.push(mesh);
         let carryEntry = null;
@@ -23435,6 +23450,7 @@ export function startGame(CharacterClass) {
     }
     if (buildDeleteEl) buildDeleteEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); deleteNearestBuildObject(); });
     const buildRotateEl = document.getElementById('build-btn-rotate');
+    const BUILD_ROTATE_STEP_PX = 30; // pixels of drag per 45° step
     let buildRotateActiveX = 0, buildRotateActivePointerId = null;
     if (buildRotateEl) {
         buildRotateEl.addEventListener('pointerdown', (e) => {
@@ -23444,8 +23460,14 @@ export function startGame(CharacterClass) {
         });
         buildRotateEl.addEventListener('pointermove', (e) => {
             if (e.pointerId !== buildRotateActivePointerId) return;
-            buildObjectRotationY += (e.clientX - buildRotateActiveX) * 0.01;
-            buildRotateActiveX = e.clientX;
+            // 45° per BUILD_ROTATE_STEP_PX of drag, stepped (not
+            // continuous) - dragging further than one step's worth keeps
+            // adding more 45° turns rather than capping at one.
+            const dx = e.clientX - buildRotateActiveX;
+            const steps = Math.trunc(dx / BUILD_ROTATE_STEP_PX);
+            if (steps === 0) return;
+            buildManualRotationY += steps * (Math.PI / 4);
+            buildRotateActiveX += steps * BUILD_ROTATE_STEP_PX;
         });
         buildRotateEl.addEventListener('pointerup', (e) => {
             if (e.pointerId === buildRotateActivePointerId) buildRotateEl.releasePointerCapture(e.pointerId);
@@ -31040,6 +31062,17 @@ export function startGame(CharacterClass) {
                         if (d < best) { best = d; bestEntry = SNAP_OFFSETS[i]; }
                     }
                     const snapPos = _buildSnapCandidate.copy(bestEntry.offset).multiplyScalar(cs * 0.5).add(_buildCellCenter).clone();
+                    // The terrain's corners/edges round off (Edge/Corner
+                    // Radius), so the idealized grid height here can sit
+                    // above the ACTUAL bevelled surface - a straight-down
+                    // ray at the candidate's own X/Z corrects snapPos.y to
+                    // where the mesh really is, not just where the cube
+                    // grid says it should be. Without this an object could
+                    // float just enough to fall, gain velocity, and (for
+                    // the jar) shatter on landing.
+                    _buildRaycaster.set(_buildFallbackPoint.set(snapPos.x, snapPos.y + cs, snapPos.z), _downVec);
+                    const groundHits = _buildRaycaster.intersectObject(mesh, false);
+                    if (groundHits.length) snapPos.y = groundHits[0].point.y;
                     buildTargetType = bestEntry.type; buildTargetAxis = bestEntry.axis;
                     buildTargetPoint = snapPos;
                     // Precision indicator: a short bar along the edge's own
@@ -31064,7 +31097,7 @@ export function startGame(CharacterClass) {
                     const ghost = getBuildGhost(kind);
                     ghost.position.copy(snapPos);
                     ghost.position.y += PLACE_OBJECTS[buildObjectIdx].liftY;
-                    ghost.rotation.y = buildObjectRotationY;
+                    ghost.rotation.y = buildFinalRotationY();
                     ghost.visible = true;
                     // Whichever already-placed object the gizmo is nearest
                     // (if any, within range) is the delete target - outlined
