@@ -23656,35 +23656,121 @@ export function startGame(CharacterClass) {
     }
     if (buildDeleteEl) buildDeleteEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); deleteNearestBuildObject(); });
     // Preview line shown between buildRunStart and the current gizmo
-    // while a run is pending - same outline trick as the other gizmos,
-    // a thin box stretched/rotated to span the two points each frame.
-    const buildRunLine = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
-        new THREE.MeshBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.6 }));
+    // while a run is pending - a LineSegments, not an outlined box like
+    // the other gizmos, since the real path (see buildFenceGraph below)
+    // can bend through several points, not just span two.
+    const buildRunLine = new THREE.LineSegments(new THREE.BufferGeometry(),
+        new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.8, linewidth: 3 }));
     buildRunLine.renderOrder = 998;
     buildRunLine.visible = false;
+    buildRunLine.frustumCulled = false;
     buildRunLine.raycast = () => {};
-    addOutlineRecursive(buildRunLine, 0x000000, 1.25);
     scene.add(buildRunLine);
-    // Fills a straight line of fence between start and end, spaced by the
-    // fence's own rail length so consecutive segments read as one
-    // connected run, each rotated to face along the line rather than
-    // whatever B's own auto/manual rotation currently has.
-    function placeFenceRun(start, end) {
-        const dist = start.distanceTo(end);
-        if (dist < 0.1) return;
-        // Post+rail: a node (reused if one already stands there - see
-        // getOrCreatePost) at every spacing step along the line,
-        // including both ends, with a rail between each consecutive
-        // pair. Sharing nodes with whatever else used getOrCreatePost
-        // (a single fence's own two posts, or another run) is what
-        // actually closes a run onto an existing piece instead of
-        // leaving two unconnected posts standing at the same spot.
-        const count = Math.max(1, Math.round(dist / FENCE_RUN_SPACING));
-        const posts = [];
-        for (let i = 0; i <= count; i++) {
-            const p = start.clone().lerp(end, count === 0 ? 0 : i / count);
-            posts.push(getOrCreatePost(p));
+    // A run follows the SAME local octagon-and-spokes lattice the grid
+    // overlay already draws (one cell's 4 corners + 4 side-edges + its
+    // own center, each corner/edge shared with its neighboring cells)
+    // instead of a raw straight line through it, by request - a bent
+    // line reads as following the grid's own structure with a clean
+    // turn, the way the reference prototype's own shortest-path over its
+    // octagon grid does, rather than cutting a diagonal no edge of the
+    // lattice actually runs along.
+    //
+    // Built fresh per call (not cached) - this only runs when the run
+    // tool's own line is being drawn or committed, not every frame
+    // something else is, and even a generous local area is a few
+    // hundred nodes at most, trivial for the plain O(V^2) Dijkstra scan
+    // below to chew through once.
+    function buildFenceGraph(minCx, maxCx, minCz, maxCz, cs, parentPos) {
+        const h = cs * 0.5;
+        const nodeMap = new Map(), nodeList = [], adj = [];
+        function getNode(x, z) {
+            const k = Math.round(x * 100) + ',' + Math.round(z * 100);
+            let id = nodeMap.get(k);
+            if (id === undefined) { id = nodeList.length; nodeList.push({ x, z }); adj.push([]); nodeMap.set(k, id); }
+            return id;
         }
+        function link(a, b) {
+            if (a === b) return;
+            const d = Math.hypot(nodeList[a].x - nodeList[b].x, nodeList[a].z - nodeList[b].z);
+            adj[a].push({ to: b, d }); adj[b].push({ to: a, d });
+        }
+        for (let cx = minCx; cx <= maxCx; cx++) {
+            for (let cz = minCz; cz <= maxCz; cz++) {
+                const x = cx * cs + parentPos.x, z = cz * cs + parentPos.z;
+                const c1 = getNode(x - h, z - h), c2 = getNode(x + h, z - h),
+                    c3 = getNode(x + h, z + h), c4 = getNode(x - h, z + h);
+                const e1 = getNode(x, z - h), e2 = getNode(x + h, z),
+                    e3 = getNode(x, z + h), e4 = getNode(x - h, z);
+                const ctr = getNode(x, z);
+                const perim = [c1, e1, c2, e2, c3, e3, c4, e4];
+                for (let i = 0; i < 8; i++) { link(perim[i], perim[(i + 1) % 8]); link(perim[i], ctr); }
+            }
+        }
+        return { nodeList, adj };
+    }
+    function nearestGraphNode(graph, x, z) {
+        let best = Infinity, bestId = 0;
+        for (let i = 0; i < graph.nodeList.length; i++) {
+            const d = Math.hypot(graph.nodeList[i].x - x, graph.nodeList[i].z - z);
+            if (d < best) { best = d; bestId = i; }
+        }
+        return bestId;
+    }
+    function dijkstraPath(graph, startId, endId) {
+        const dist = new Array(graph.nodeList.length).fill(Infinity);
+        const prev = new Array(graph.nodeList.length).fill(-1);
+        const visited = new Array(graph.nodeList.length).fill(false);
+        dist[startId] = 0;
+        for (;;) {
+            let u = -1, best = Infinity;
+            for (let i = 0; i < dist.length; i++) if (!visited[i] && dist[i] < best) { best = dist[i]; u = i; }
+            if (u === -1 || u === endId) break;
+            visited[u] = true;
+            for (const e of graph.adj[u]) { const nd = dist[u] + e.d; if (nd < dist[e.to]) { dist[e.to] = nd; prev[e.to] = u; } }
+        }
+        if (dist[endId] === Infinity) return null;
+        const path = [endId];
+        let cur = endId;
+        while (prev[cur] !== -1) { cur = prev[cur]; path.unshift(cur); }
+        return path;
+    }
+    // Finds the lattice path from start to end and returns it as world
+    // points at start's own Y (both ends share B's one locked layer) -
+    // shared by the live preview and the actual commit below so they
+    // always agree on the same route.
+    // Cells each direction the search area is allowed to grow to - this
+    // runs on every frame a run's live preview is showing (not just on
+    // commit), so a player who wanders far before releasing shouldn't
+    // be able to grow the graph without bound.
+    const FENCE_RUN_MAX_CELLS = 10;
+    function fenceRunPath(start, end) {
+        const cs = voxelMeshBuilder.cubeSize;
+        const mesh = voxelMeshBuilder.getMesh();
+        const parentPos = mesh.parent ? mesh.parent.position : { x: 0, y: 0, z: 0 };
+        const minCx = Math.max(Math.floor(Math.min(start.x, end.x) / cs) - 1, Math.floor(start.x / cs) - FENCE_RUN_MAX_CELLS);
+        const maxCx = Math.min(Math.ceil(Math.max(start.x, end.x) / cs) + 1, Math.ceil(start.x / cs) + FENCE_RUN_MAX_CELLS);
+        const minCz = Math.max(Math.floor(Math.min(start.z, end.z) / cs) - 1, Math.floor(start.z / cs) - FENCE_RUN_MAX_CELLS);
+        const maxCz = Math.min(Math.ceil(Math.max(start.z, end.z) / cs) + 1, Math.ceil(start.z / cs) + FENCE_RUN_MAX_CELLS);
+        const graph = buildFenceGraph(minCx, maxCx, minCz, maxCz, cs, parentPos);
+        const startId = nearestGraphNode(graph, start.x, start.z);
+        const endId = nearestGraphNode(graph, end.x, end.z);
+        const path = dijkstraPath(graph, startId, endId);
+        if (!path || path.length < 2) return null;
+        return path.map(id => new THREE.Vector3(graph.nodeList[id].x, start.y, graph.nodeList[id].z));
+    }
+    // Fills fence along the lattice path from start to end (see
+    // fenceRunPath) instead of a straight line through it.
+    function placeFenceRun(start, end) {
+        if (start.distanceTo(end) < 0.1) return;
+        const points = fenceRunPath(start, end);
+        if (!points) return;
+        // Post+rail: a node (reused if one already stands there - see
+        // getOrCreatePost) at every point along the path, with a rail
+        // between each consecutive pair. Sharing nodes with whatever
+        // else used getOrCreatePost (a single fence's own two posts, or
+        // another run) is what actually closes a run onto an existing
+        // piece instead of leaving two unconnected posts at the same spot.
+        const posts = points.map(p => getOrCreatePost(p));
         for (let i = 0; i < posts.length - 1; i++) {
             const rail = makeRailBetween(posts[i].mesh.position, posts[i + 1].mesh.position);
             levelGroup.add(rail);
@@ -31491,12 +31577,20 @@ export function startGame(CharacterClass) {
                     const isFence = PLACE_OBJECTS[buildObjectIdx].kind === 'fence';
                     if (buildRunEl) buildRunEl.style.display = isFence ? 'flex' : 'none';
                     if (isFence && buildRunStart && buildTargetPoint) {
-                        const mid = _buildFallbackPoint.copy(buildRunStart).add(buildTargetPoint).multiplyScalar(0.5);
-                        const dist = buildRunStart.distanceTo(buildTargetPoint);
-                        buildRunLine.position.copy(mid);
-                        buildRunLine.scale.set(0.05, 0.05, Math.max(0.01, dist));
-                        buildRunLine.lookAt(buildTargetPoint);
-                        buildRunLine.visible = true;
+                        // Same lattice path placeFenceRun will actually
+                        // build from, so the preview is never a surprise
+                        // once committed.
+                        const points = fenceRunPath(buildRunStart, buildTargetPoint);
+                        if (points && points.length > 1) {
+                            const verts = [];
+                            for (let i = 0; i < points.length - 1; i++) verts.push(points[i].x, points[i].y, points[i].z, points[i + 1].x, points[i + 1].y, points[i + 1].z);
+                            buildRunLine.geometry.dispose();
+                            buildRunLine.geometry = new THREE.BufferGeometry();
+                            buildRunLine.geometry.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+                            buildRunLine.visible = true;
+                        } else {
+                            buildRunLine.visible = false;
+                        }
                     } else {
                         buildRunLine.visible = false;
                         // Not fence any more, or mode just turned off -
