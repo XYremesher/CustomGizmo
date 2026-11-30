@@ -1,16 +1,14 @@
-// An on-device speed test, behind the FPS TEST button.
+// An on-device speed test, triggered by tapping the bottom-right FPS counter
+// a second time (while it's already expanded) - see fpsCounterEl's handler
+// in game_js.js. No standalone button anymore; this just owns the results
+// box and the run() function that fills it.
 // Turns one thing off at a time, measures, puts it back, and shows a table -
 // a desktop can't tell what a phone's graphics chip finds expensive.
 import * as THREE from 'three';
 
 const SETTLE = 2000, MEASURE = 3000; // ms per row
 
-export function addPerfTest(game) {
-    const button = document.createElement('button');
-    button.textContent = '⏱ FPS';
-    button.style.cssText = 'position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:100000;'
-        + 'padding:8px 14px;font:bold 14px sans-serif;border:0;border-radius:8px;background:#ffd34d;color:#222;touch-action:none;';
-    document.body.appendChild(button);
+export function createPerfTest(game) {
     const box = document.createElement('pre');
     box.style.cssText = 'position:fixed;left:50%;top:54px;transform:translateX(-50%);z-index:100000;display:none;'
         + 'margin:0;padding:10px 14px;font:13px/1.45 monospace;border-radius:8px;background:rgba(0,0,0,.85);color:#fff;';
@@ -18,10 +16,7 @@ export function addPerfTest(game) {
     box.addEventListener('pointerdown', e => { e.stopPropagation(); box.style.display = 'none'; });
 
     let running = false;
-    // pointerdown, as the game's own buttons: a phone may never send a click.
-    button.addEventListener('pointerdown', async e => {
-        e.preventDefault();
-        e.stopPropagation();
+    async function run() {
         if (running) return;
         running = true;
         box.style.display = 'block';
@@ -29,12 +24,10 @@ export function addPerfTest(game) {
         const show = () => { box.textContent = lines.join('\n'); };
         const ambush = window.ambushChance;
         window.ambushChance = 0;
-        // If this was the first tap, the sounds are being made right now.
-        button.textContent = 'warming up...';
         show();
         await sleep(8000);
         for (const [name, apply] of rows(game)) {
-            button.textContent = name + '...';
+            lines[0] = name + '...';
             show();
             const undo = apply();
             if (!undo) continue; // nothing of that kind here
@@ -48,9 +41,9 @@ export function addPerfTest(game) {
         lines.push('', `${s.width}x${s.height} px, ratio ${game.renderer.getPixelRatio()}, enemies ${game.bots().length}`,
             'Screenshot this. Tap to close.');
         show();
-        button.textContent = '⏱ FPS';
         running = false;
-    });
+    }
+    return { run, get running() { return running; } };
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));

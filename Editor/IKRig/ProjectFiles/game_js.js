@@ -15096,16 +15096,19 @@ export function startGame(CharacterClass) {
         voxelMeshBuilder.setPrints([]);
     }
 
-    // A button that measures on the device what costs what. Temporary, like
-    // the ENEMY button; not behind an address parameter, which phones lose.
-    import('./perf_test.js').then(m => m.addPerfTest({
-        renderer, scene,
-        applyResolution: () => applyRenderResolution(),
-        ground: () => voxelMeshBuilder.getMesh(),
-        water: () => [_infWater, voxelWaterPlane],
-        decor: () => [..._infGrass, ..._infRings, ..._infStones],
-        bots: () => aiBots.map(r => r.bot).filter(b => b.group.parent),
-    }));
+    // Measures on the device what costs what. Not behind a button anymore -
+    // triggered from the FPS counter itself (see fpsCounterEl's handler
+    // below), which stores the returned run() on window._perfTest.
+    import('./perf_test.js').then(m => {
+        window._perfTest = m.createPerfTest({
+            renderer, scene,
+            applyResolution: () => applyRenderResolution(),
+            ground: () => voxelMeshBuilder.getMesh(),
+            water: () => [_infWater, voxelWaterPlane],
+            decor: () => [..._infGrass, ..._infRings, ..._infStones],
+            bots: () => aiBots.map(r => r.bot).filter(b => b.group.parent),
+        });
+    });
 
     // ---- Pixel map (voxel_map.js) ----
     const mapBtn = document.getElementById('map-btn');
@@ -27569,6 +27572,15 @@ export function startGame(CharacterClass) {
     if (fpsCounterEl) {
         fpsCounterEl.addEventListener('pointerdown', (e) => {
             e.preventDefault(); e.stopPropagation();
+            // Tapping it open (collapsed -> expanded) just shows the live
+            // numbers, same as always. Tapping it AGAIN while already
+            // expanded instead starts the full on-device perf test (see
+            // perf_test.js) - reusing the one tap gesture for both instead
+            // of keeping that test behind its own separate button.
+            if (!fpsCollapsed && window._perfTest && !window._perfTest.running) {
+                window._perfTest.run();
+                return;
+            }
             fpsCollapsed = !fpsCollapsed;
             if (!fpsCollapsed) { fpsMin = Infinity; fpsSmoothed = 60; }
             // Redrawn next frame rather than after the 0.3s display interval,
