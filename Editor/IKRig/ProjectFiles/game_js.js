@@ -23257,6 +23257,15 @@ export function startGame(CharacterClass) {
     // the camera needs no button at all, and the button adds a diagonal
     // on top when wanted.
     let buildManualRotationY = 0;
+    // Which ground layer B targets - mine-btn's own "half a cube above the
+    // feet" hysteresis (see _mineLayer), minus 1 to land back on the
+    // ground cell itself rather than the one mine-mode deliberately
+    // targets above it. A plain per-frame round/floor on the raw height
+    // is NOT enough here - the feet sit exactly on a rounding boundary
+    // (same reason _mineLayer exists at all), and that read as "the grid
+    // and placement sometimes land a layer below where I'm actually
+    // standing" rather than a clean, stable lock.
+    let _buildBodyLayer = null;
     const _buildRaycaster = new THREE.Raycaster();
     const _buildAimDir = new THREE.Vector3(), _buildCellCenter = new THREE.Vector3(),
         _buildSnapCandidate = new THREE.Vector3(), _buildFallbackPoint = new THREE.Vector3(),
@@ -23361,7 +23370,9 @@ export function startGame(CharacterClass) {
     // every other build gizmo), and rebuilt fresh each frame it's shown -
     // cheap at this scale (a handful of cells) so there's no need to
     // cache it against the player not having moved.
-    const BUILD_GRID_RADIUS = 2; // cells each direction from the player's own
+    // Pulled in from 2 (5x5) to 1 (3x3) - by request, it was covering too
+    // much ground to still read as "around the player", not the whole map.
+    const BUILD_GRID_RADIUS = 1;
     const buildGridLines = new THREE.LineSegments(new THREE.BufferGeometry(),
         new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.55 }));
     buildGridLines.renderOrder = 996;
@@ -31258,10 +31269,14 @@ export function startGame(CharacterClass) {
                     // from the hit point, by request - placement should
                     // never land a level above or below where the player
                     // actually is, however the aim ray happens to land.
-                    // -0.01 nudges off the exact boundary feet usually sit
-                    // on, so this doesn't flip between the two layers it
-                    // touches the same way the old hit-point rounding did.
-                    const gy = Math.floor((char.group.position.y - parentPos.y) / cs - 0.01);
+                    // Same hysteresis mine-btn's own _mineLayer uses (plain
+                    // per-frame rounding chatters right on the boundary
+                    // the feet actually sit on), offset by -1 since that
+                    // one deliberately targets a layer above the feet and
+                    // this one wants the ground cell itself.
+                    const rawBodyLayer = (char.group.position.y - parentPos.y) / cs + 0.5;
+                    if (_buildBodyLayer === null || Math.abs(rawBodyLayer - _buildBodyLayer) > 0.7) _buildBodyLayer = Math.round(rawBodyLayer);
+                    const gy = _buildBodyLayer - 1;
                     const gz = Math.round((hitPoint.z - parentPos.z) / cs);
                     _buildCellCenter.set(gx * cs + parentPos.x, gy * cs + parentPos.y, gz * cs + parentPos.z);
                     updateBuildGrid(gx, gy, gz, cs, parentPos, mesh);
@@ -31363,6 +31378,7 @@ export function startGame(CharacterClass) {
                     buildGridDots.visible = false;
                     for (const k in _buildGhosts) _buildGhosts[k].visible = false;
                     buildTargetPoint = null;
+                    _buildBodyLayer = null;
                     setBuildDeleteTarget(null);
                 }
                 if (onVoxelLevel() && buildPlacingMode) {
@@ -31400,7 +31416,7 @@ export function startGame(CharacterClass) {
                 digBtn.style.display = 'none'; digTargetVoxel = null;
                 placeBtn.style.display = 'none'; placeTargetVoxel = null;
                 if (_digIndicator) _digIndicator.visible = false;
-                buildGizmoDot.visible = false; buildGizmoEdge.visible = false; buildTargetPoint = null;
+                buildGizmoDot.visible = false; buildGizmoEdge.visible = false; buildTargetPoint = null; _buildBodyLayer = null;
                 buildGridLines.visible = false; buildGridDots.visible = false;
                 for (const k in _buildGhosts) _buildGhosts[k].visible = false;
                 setBuildDeleteTarget(null);
