@@ -17106,7 +17106,7 @@ export function startGame(CharacterClass) {
     // matches the real distance between its two posts, since that
     // distance varies (a run's own spacing, or whatever two points a
     // single placement's two posts land on).
-    function makeRailBetween(posA, posB, normalA, normalB) {
+    function makeRailBetween(posA, posB) {
         const g = new THREE.Group();
         const mat = new THREE.MeshStandardMaterial({ color: 0x8a6240, roughness: 0.9 });
         const dist = posA.distanceTo(posB);
@@ -17118,86 +17118,9 @@ export function startGame(CharacterClass) {
         });
         g.position.copy(posA).lerp(posB, 0.5);
         const dir = posB.clone().sub(posA).normalize();
-        const yaw = Math.atan2(-dir.z, dir.x);
-        // Tilted to the AVERAGE of its two posts' own ground normals,
-        // by request - a rail planted bolt upright between two posts on
-        // a slope left one end's corner floating clear of the terrain.
-        // Falls back to a flat yaw-only rotation when normals aren't
-        // given (keeps old callers working).
-        if (normalA && normalB) {
-            tiltToNormal(g, _tempVec1.copy(normalA).add(normalB).normalize(), yaw);
-        } else {
-            g.rotation.y = yaw;
-        }
+        g.rotation.y = Math.atan2(-dir.z, dir.x);
         g.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
         return g;
-    }
-    // Tilts a fence post/rail to lie flush with the slope under it
-    // instead of always standing bolt upright, by request - planted
-    // straight up/down on anything but flat ground left a corner of the
-    // post or rail floating clear of the terrain. Samples the real
-    // voxel mesh's own face normal at the object's own position, so it
-    // only reacts to genuine slope, never guesses.
-    const _groundNormalRay = new THREE.Raycaster();
-    const _groundNormalOrigin = new THREE.Vector3();
-    function sampleGroundNormal(pos, target) {
-        target = target || new THREE.Vector3(0, 1, 0);
-        const m = voxelMeshBuilder.getMesh();
-        if (!m) return target.set(0, 1, 0);
-        const cs = voxelMeshBuilder.cubeSize;
-        _groundNormalRay.set(_groundNormalOrigin.set(pos.x, pos.y + cs, pos.z), _downVec);
-        const hits = _groundNormalRay.intersectObject(m, false);
-        // Capped to within one cube of the Y it was asked about - a
-        // run's lattice points all share one fixed start.y (see
-        // fenceRunPath), which can be well off from the true local
-        // height near a slope or a pool edge. An uncapped ray then
-        // picks up whatever surface happens to be straight down,
-        // however far - a pool bottom, a cliff base - and reports ITS
-        // normal, tilting wildly toward that instead of reading as
-        // "basically flat here". The post/rail "ladder" this produced
-        // is exactly why this cap exists.
-        if (!hits.length || Math.abs(hits[0].point.y - pos.y) > cs) return target.set(0, 1, 0);
-        return target.copy(hits[0].face.normal).transformDirection(hits[0].object.matrixWorld);
-    }
-    // Same ray as sampleGroundNormal, but also corrects posRef.y to the
-    // real surface it finds (when one is within reach) - getOrCreatePost
-    // uses this instead of sampleGroundNormal so a run's posts actually
-    // rest on the ground near them rather than sitting at fenceRunPath's
-    // single flat start.y regardless of local terrain height.
-    function snapPostToGround(posRef) {
-        const normal = new THREE.Vector3(0, 1, 0);
-        const m = voxelMeshBuilder.getMesh();
-        if (!m) return normal;
-        const cs = voxelMeshBuilder.cubeSize;
-        _groundNormalRay.set(_groundNormalOrigin.set(posRef.x, posRef.y + cs, posRef.z), _downVec);
-        const hits = _groundNormalRay.intersectObject(m, false);
-        if (hits.length && Math.abs(hits[0].point.y - posRef.y) <= cs) {
-            posRef.y = hits[0].point.y;
-            normal.copy(hits[0].face.normal).transformDirection(hits[0].object.matrixWorld);
-        }
-        return normal;
-    }
-    // Builds an orthonormal basis with local +Y mapped to the terrain
-    // normal and local +X mapped to the yaw-implied facing direction
-    // (the same cos/-sin convention used everywhere else here),
-    // projected flat onto the tilted plane - so an object still faces
-    // the way its rotation says, just tipped to match the ground under
-    // it rather than staying perfectly vertical.
-    const _tiltX = new THREE.Vector3(), _tiltY = new THREE.Vector3(), _tiltZ = new THREE.Vector3(), _tiltMat = new THREE.Matrix4();
-    function tiltToNormal(obj, normal, yawRotY) {
-        _tiltY.copy(normal).normalize();
-        _tiltX.set(Math.cos(yawRotY), 0, -Math.sin(yawRotY));
-        _tiltX.addScaledVector(_tiltY, -_tiltX.dot(_tiltY));
-        if (_tiltX.lengthSq() < 1e-6) {
-            // Only when the yaw direction and the terrain normal happen
-            // to line up (a near-vertical cliff face) - falls back to
-            // an arbitrary perpendicular so the basis stays valid.
-            _tiltX.set(0, 0, 1).addScaledVector(_tiltY, -_tiltY.z);
-        }
-        _tiltX.normalize();
-        _tiltZ.crossVectors(_tiltX, _tiltY).normalize();
-        _tiltMat.makeBasis(_tiltX, _tiltY, _tiltZ);
-        obj.quaternion.setFromRotationMatrix(_tiltMat);
     }
     function spawnForestJars(x, y, z) {
         const n = FOREST_JAR_COLS * FOREST_JAR_ROWS;
@@ -23366,10 +23289,6 @@ export function startGame(CharacterClass) {
     let buildTargetPoint = null; // THREE.Vector3 world position of the snapped gizmo, or null
     let buildTargetType = 'center'; // 'center' | 'edge' | 'corner' - which SNAP_OFFSETS entry won
     let buildTargetAxis = null;     // for 'edge': which axis it runs along ('x'|'y'|'z')
-    // World-space terrain normal at buildTargetPoint, refreshed every
-    // frame alongside it - the fence ghost tilts to this so the preview
-    // matches what getOrCreatePost will actually sample at commit time.
-    const buildTargetNormal = new THREE.Vector3(0, 1, 0);
     let buildObjectIdx = 0;
     // Final object rotation is auto-snap (90°, tracks the camera as you
     // turn - see buildFinalRotationY below) PLUS this manual 45° offset
@@ -23409,21 +23328,10 @@ export function startGame(CharacterClass) {
             if (p.mesh.position.distanceTo(pos) < POST_MERGE_EPS) return p;
         }
         const mesh = makeHexPost();
-        // Corrects the post's own Y to the real terrain under it (a
-        // run's points are all at one fixed start.y - see
-        // fenceRunPath - which can be well off the true local height
-        // near a slope) and tilts flush with that same surface's
-        // normal (own yaw doesn't matter for a hex cylinder, so 0).
-        // One raycast via snapPostToGround, not two, and capped the
-        // same way sampleGroundNormal is - sampled once at creation,
-        // not re-checked later, same as everything else here that
-        // reads the terrain once and commits to it.
         mesh.position.copy(pos);
-        const normal = snapPostToGround(mesh.position);
-        tiltToNormal(mesh, normal, 0);
         levelGroup.add(mesh);
         collidables.push(mesh);
-        const entry = { mesh, kind: 'fence-post', carryEntry: null, normal };
+        const entry = { mesh, kind: 'fence-post', carryEntry: null };
         _postRegistry.push(entry);
         _placedBuildObjects.push(entry);
         return entry;
@@ -23704,7 +23612,7 @@ export function startGame(CharacterClass) {
             const a = buildTargetPoint.clone().addScaledVector(dir, -FENCE_SPAN / 2);
             const b = buildTargetPoint.clone().addScaledVector(dir, FENCE_SPAN / 2);
             const postA = getOrCreatePost(a), postB = getOrCreatePost(b);
-            const rail = makeRailBetween(postA.mesh.position, postB.mesh.position, postA.normal, postB.normal);
+            const rail = makeRailBetween(postA.mesh.position, postB.mesh.position);
             levelGroup.add(rail);
             collidables.push(rail);
             _placedBuildObjects.push({ mesh: rail, kind: 'fence', carryEntry: null, postA, postB });
@@ -23812,7 +23720,6 @@ export function startGame(CharacterClass) {
     function hideBuildRunLine() {
         for (const seg of _buildRunGhostSegs) seg.visible = false;
     }
-    const _buildRunGhostNormalA = new THREE.Vector3(), _buildRunGhostNormalB = new THREE.Vector3();
     function showBuildRunLine(points) {
         for (let i = 0; i < points.length - 1; i++) {
             const a = points[i], b = points[i + 1];
@@ -23821,14 +23728,9 @@ export function startGame(CharacterClass) {
             seg.position.copy(a).lerp(b, 0.5);
             // Same local-X-is-the-span, atan2(-dir.z, dir.x) convention
             // makeRailBetween uses, so the preview sits exactly where the
-            // real rails would land once placed - tilted the same way
-            // too, off the two endpoints' own sampled ground normals,
-            // so the preview isn't flat where the real fence won't be.
+            // real rails would land once placed.
             _buildRunGhostDir.copy(b).sub(a).normalize();
-            const yaw = Math.atan2(-_buildRunGhostDir.z, _buildRunGhostDir.x);
-            sampleGroundNormal(a, _buildRunGhostNormalA);
-            sampleGroundNormal(b, _buildRunGhostNormalB);
-            tiltToNormal(seg, _buildRunGhostNormalA.add(_buildRunGhostNormalB).normalize(), yaw);
+            seg.rotation.y = Math.atan2(-_buildRunGhostDir.z, _buildRunGhostDir.x);
             for (const m of seg.children) m.scale.x = dist;
             seg.visible = true;
         }
@@ -23940,7 +23842,7 @@ export function startGame(CharacterClass) {
         // piece instead of leaving two unconnected posts at the same spot.
         const posts = points.map(p => getOrCreatePost(p));
         for (let i = 0; i < posts.length - 1; i++) {
-            const rail = makeRailBetween(posts[i].mesh.position, posts[i + 1].mesh.position, posts[i].normal, posts[i + 1].normal);
+            const rail = makeRailBetween(posts[i].mesh.position, posts[i + 1].mesh.position);
             levelGroup.add(rail);
             collidables.push(rail);
             _placedBuildObjects.push({ mesh: rail, kind: 'fence', carryEntry: null, postA: posts[i], postB: posts[i + 1] });
@@ -31723,9 +31625,6 @@ export function startGame(CharacterClass) {
                     const groundHits = _buildRaycaster.intersectObject(mesh, false);
                     if (groundHits.length && Math.abs(groundHits[0].point.y - snapPos.y) <= cs * 0.4) {
                         snapPos.y = groundHits[0].point.y;
-                        buildTargetNormal.copy(groundHits[0].face.normal).transformDirection(groundHits[0].object.matrixWorld);
-                    } else {
-                        buildTargetNormal.set(0, 1, 0);
                     }
                     // A true corner sits on the cell's own DIAGONAL, √2
                     // further out horizontally than a side's own edge
@@ -31765,12 +31664,7 @@ export function startGame(CharacterClass) {
                     const ghost = getBuildGhost(kind);
                     ghost.position.copy(snapPos);
                     ghost.position.y += PLACE_OBJECTS[buildObjectIdx].liftY;
-                    // Fence tilts to match the slope getOrCreatePost will
-                    // actually sample on commit (see tiltToNormal); other
-                    // kinds (jar) stay flat/upright - nothing about them
-                    // is meant to lean with the ground.
-                    if (kind === 'fence') tiltToNormal(ghost, buildTargetNormal, buildFinalRotationY());
-                    else ghost.rotation.y = buildFinalRotationY();
+                    ghost.rotation.y = buildFinalRotationY();
                     ghost.visible = true;
                     // Whichever already-placed object the gizmo is nearest
                     // (if any, within range) is the delete target - outlined
