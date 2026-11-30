@@ -23296,16 +23296,14 @@ export function startGame(CharacterClass) {
     // the camera needs no button at all, and the button adds a diagonal
     // on top when wanted.
     let buildManualRotationY = 0;
-    // Locked ground layer under the character (see the per-frame block's
-    // own downward raycast) - sticky on purpose. Standing right at a
-    // step's edge, the ray can land on either side of it from one frame
-    // to the next on nothing more than which way the character's feet
-    // happen to be facing that instant, and switching on a single frame
-    // of that read as two grids/placements fighting over the same spot,
-    // one a layer off the other. A new reading has to repeat
-    // BUILD_LAYER_CONFIRM_FRAMES times in a row before it's trusted.
-    let _buildBodyLayer = null, _buildBodyLayerCandidate = null, _buildBodyLayerCandidateCount = 0;
-    const BUILD_LAYER_CONFIRM_FRAMES = 12;
+    // Locked ground layer under the character - measured exactly ONCE,
+    // the first frame B's gizmo shows after being off (see the per-frame
+    // block's own downward raycast), then left alone until it goes off
+    // again. Standing right at a step's own edge, re-measuring every
+    // frame never stayed stable (which side a boundary-adjacent ray
+    // lands on can flip on sub-millimeter position noise) - a single
+    // reading simply can't.
+    let _buildBodyLayer = null;
     const _buildRaycaster = new THREE.Raycaster();
     const _buildAimDir = new THREE.Vector3(), _buildCellCenter = new THREE.Vector3(),
         _buildSnapCandidate = new THREE.Vector3(), _buildFallbackPoint = new THREE.Vector3(),
@@ -23609,7 +23607,7 @@ export function startGame(CharacterClass) {
             const rail = makeRailBetween(postA.mesh.position, postB.mesh.position);
             levelGroup.add(rail);
             collidables.push(rail);
-            _placedBuildObjects.push({ mesh: rail, kind: 'fence', carryEntry: null });
+            _placedBuildObjects.push({ mesh: rail, kind: 'fence', carryEntry: null, postA, postB });
             window.playSound?.('placeSoil');
             return;
         }
@@ -23641,36 +23639,84 @@ export function startGame(CharacterClass) {
     // Deletes whichever _placedBuildObjects entry the gizmo is currently
     // nearest (see the per-frame block, which keeps _buildDeleteTarget in
     // sync and highlights it so this is never a surprise).
-    function deleteNearestBuildObject() {
-        if (!_buildDeleteTarget) return;
-        const { mesh, carryEntry } = _buildDeleteTarget;
-        _placedBuildObjects.splice(_placedBuildObjects.indexOf(_buildDeleteTarget), 1);
-        // A post can be a _postRegistry entry too - stale ones there
-        // would otherwise still be "found" and reused for a post that no
-        // longer physically exists.
-        const pi = _postRegistry.indexOf(_buildDeleteTarget);
+    // Removes one _placedBuildObjects entry (scene/collidables/carryables/
+    // _postRegistry), then cascades to whatever that leaves dangling:
+    // removing a post also removes every rail that had an end on it (a
+    // rail missing one post makes no sense to leave standing), and
+    // removing a rail removes either of its own two posts that's left
+    // with no OTHER rail (an orphaned single post nothing connects to).
+    // A post with other rails still attached is a real junction, not an
+    // end, and the cascade correctly stops there - splitting a run in
+    // the middle this way is fine, only its now-disconnected ENDS get
+    // cleaned up. _visited guards against a post/rail pair re-queuing
+    // each other.
+    function removeBuildEntry(entry, _visited) {
+        _visited = _visited || new Set();
+        if (_visited.has(entry) || _placedBuildObjects.indexOf(entry) === -1) return;
+        _visited.add(entry);
+        _placedBuildObjects.splice(_placedBuildObjects.indexOf(entry), 1);
+        const pi = _postRegistry.indexOf(entry);
         if (pi !== -1) _postRegistry.splice(pi, 1);
-        setBuildDeleteTarget(null);
-        levelGroup.remove(mesh);
-        const ci = collidables.indexOf(mesh);
+        levelGroup.remove(entry.mesh);
+        const ci = collidables.indexOf(entry.mesh);
         if (ci !== -1) collidables.splice(ci, 1);
-        if (carryEntry) {
-            const cj = carryables.indexOf(carryEntry);
+        if (entry.carryEntry) {
+            const cj = carryables.indexOf(entry.carryEntry);
             if (cj !== -1) carryables.splice(cj, 1);
         }
+        if (entry.kind === 'fence-post') {
+            _placedBuildObjects.filter(e => e.kind === 'fence' && (e.postA === entry || e.postB === entry))
+                .forEach(rail => removeBuildEntry(rail, _visited));
+        } else if (entry.kind === 'fence' && (entry.postA || entry.postB)) {
+            [entry.postA, entry.postB].forEach(post => {
+                if (!post) return;
+                const stillConnected = _placedBuildObjects.some(e => e.kind === 'fence' && (e.postA === post || e.postB === post));
+                if (!stillConnected) removeBuildEntry(post, _visited);
+            });
+        }
+    }
+    function deleteNearestBuildObject() {
+        if (!_buildDeleteTarget) return;
+        const target = _buildDeleteTarget;
+        setBuildDeleteTarget(null);
+        removeBuildEntry(target);
     }
     if (buildDeleteEl) buildDeleteEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); deleteNearestBuildObject(); });
     // Preview line shown between buildRunStart and the current gizmo
-    // while a run is pending - a LineSegments, not an outlined box like
-    // the other gizmos, since the real path (see buildFenceGraph below)
-    // can bend through several points, not just span two.
-    const buildRunLine = new THREE.LineSegments(new THREE.BufferGeometry(),
-        new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.8, linewidth: 3 }));
-    buildRunLine.renderOrder = 998;
-    buildRunLine.visible = false;
-    buildRunLine.frustumCulled = false;
-    buildRunLine.raycast = () => {};
-    scene.add(buildRunLine);
+    // while a run is pending. A pool of thin outlined boxes (same trick
+    // buildGizmoEdge uses), one per path segment, grown as needed and
+    // hidden past however many the current path uses - LineBasicMaterial's
+    // own linewidth is silently ignored on most GPUs/browsers, which is
+    // why this was a thin, hard-to-see LineSegments before; a box can
+    // actually be made thicker, by request.
+    const _buildRunLineSegs = [];
+    function getBuildRunLineSeg(i) {
+        while (_buildRunLineSegs.length <= i) {
+            const seg = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
+                new THREE.MeshBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.85 }));
+            seg.renderOrder = 998;
+            seg.visible = false;
+            seg.raycast = () => {};
+            addOutlineRecursive(seg, 0x000000, 1.25);
+            scene.add(seg);
+            _buildRunLineSegs.push(seg);
+        }
+        return _buildRunLineSegs[i];
+    }
+    function hideBuildRunLine() {
+        for (const seg of _buildRunLineSegs) seg.visible = false;
+    }
+    function showBuildRunLine(points) {
+        for (let i = 0; i < points.length - 1; i++) {
+            const a = points[i], b = points[i + 1];
+            const seg = getBuildRunLineSeg(i);
+            seg.position.copy(a).lerp(b, 0.5);
+            seg.scale.set(0.12, 0.12, Math.max(0.01, a.distanceTo(b)));
+            seg.lookAt(b);
+            seg.visible = true;
+        }
+        for (let i = points.length - 1; i < _buildRunLineSegs.length; i++) _buildRunLineSegs[i].visible = false;
+    }
     // A run follows the SAME local octagon-and-spokes lattice the grid
     // overlay already draws (one cell's 4 corners + 4 side-edges + its
     // own center, each corner/edge shared with its neighboring cells)
@@ -23780,7 +23826,7 @@ export function startGame(CharacterClass) {
             const rail = makeRailBetween(posts[i].mesh.position, posts[i + 1].mesh.position);
             levelGroup.add(rail);
             collidables.push(rail);
-            _placedBuildObjects.push({ mesh: rail, kind: 'fence', carryEntry: null });
+            _placedBuildObjects.push({ mesh: rail, kind: 'fence', carryEntry: null, postA: posts[i], postB: posts[i + 1] });
         }
         window.playSound?.('placeSoil');
     }
@@ -31445,48 +31491,39 @@ export function startGame(CharacterClass) {
                     // Locked to the character's OWN layer rather than read
                     // from the aim hit, by request - placement should never
                     // land a level above or below where the player actually
-                    // is. Measured directly: a straight-down ray onto the
-                    // terrain finds the real surface the character is
-                    // standing on. Cast from their own CELL'S CENTER, not
-                    // their literal X/Z - standing close enough to a
-                    // bevelled edge/corner, the solid geometry right under
-                    // their exact feet can already have rounded away,
-                    // which let the ray fall straight through to the
-                    // layer below. A cell's center is never bevelled away
-                    // like that.
+                    // is. Measured ONCE - the first frame this shows after
+                    // being off (null _buildBodyLayer) - and then left
+                    // alone completely until B's mode goes off again. No
+                    // amount of per-frame re-checking (plain rounding, then
+                    // a hysteresis lock, then a multi-frame debounce) ever
+                    // stayed fully stable standing anywhere near a step's
+                    // own edge, since which side a boundary-adjacent ray
+                    // lands on can depend on sub-millimeter position noise
+                    // - a single confident reading, taken once, simply
+                    // can't flip afterward.
                     //
-                    // Sticky (BUILD_LAYER_CONFIRM_FRAMES) rather than
-                    // trusted outright - standing right at a step's own
-                    // edge, which side the ray lands on can flip from one
-                    // frame to the next on nothing more than which way the
-                    // feet happen to be facing, and switching on a single
-                    // frame read as two grids/placements fighting over the
-                    // same spot, one a layer off the other.
-                    const charCellX = Math.round((char.group.position.x - parentPos.x) / cs) * cs + parentPos.x;
-                    const charCellZ = Math.round((char.group.position.z - parentPos.z) / cs) * cs + parentPos.z;
-                    _buildRaycaster.set(_buildGridRayOrigin.set(charCellX, char.group.position.y + cs, charCellZ), _downVec);
-                    const underHits = mesh ? _buildRaycaster.intersectObject(mesh, false) : [];
-                    let gy = _buildBodyLayer;
-                    if (underHits.length) {
-                        const un = underHits[0].face.normal.clone().transformDirection(underHits[0].object.matrixWorld);
-                        const underY = underHits[0].point.y - un.y * 0.02;
-                        const measured = Math.round((underY - parentPos.y) / cs);
-                        if (_buildBodyLayer === null) {
-                            _buildBodyLayer = measured;
-                        } else if (measured !== _buildBodyLayer) {
-                            if (measured === _buildBodyLayerCandidate) _buildBodyLayerCandidateCount++;
-                            else { _buildBodyLayerCandidate = measured; _buildBodyLayerCandidateCount = 1; }
-                            if (_buildBodyLayerCandidateCount >= BUILD_LAYER_CONFIRM_FRAMES) {
-                                _buildBodyLayer = measured;
-                                _buildBodyLayerCandidateCount = 0;
-                            }
+                    // That one reading is a straight-down ray from above
+                    // the character's own CELL CENTER (not their literal
+                    // X/Z - the solid geometry right under the exact feet
+                    // can already be bevelled away close enough to an
+                    // edge/corner, letting the ray fall through to the
+                    // layer below; a cell's center never is), nudged a
+                    // hair along its own face normal so landing exactly on
+                    // a boundary face doesn't round to the wrong side of it.
+                    if (_buildBodyLayer === null) {
+                        const charCellX = Math.round((char.group.position.x - parentPos.x) / cs) * cs + parentPos.x;
+                        const charCellZ = Math.round((char.group.position.z - parentPos.z) / cs) * cs + parentPos.z;
+                        _buildRaycaster.set(_buildGridRayOrigin.set(charCellX, char.group.position.y + cs, charCellZ), _downVec);
+                        const underHits = mesh ? _buildRaycaster.intersectObject(mesh, false) : [];
+                        if (underHits.length) {
+                            const un = underHits[0].face.normal.clone().transformDirection(underHits[0].object.matrixWorld);
+                            const underY = underHits[0].point.y - un.y * 0.02;
+                            _buildBodyLayer = Math.round((underY - parentPos.y) / cs);
                         } else {
-                            _buildBodyLayerCandidateCount = 0;
+                            _buildBodyLayer = Math.round((char.group.position.y - parentPos.y) / cs);
                         }
-                        gy = _buildBodyLayer;
-                    } else if (_buildBodyLayer === null) {
-                        gy = Math.round((char.group.position.y - parentPos.y) / cs);
                     }
+                    const gy = _buildBodyLayer;
                     const gz = Math.round((hitPoint.z - parentPos.z) / cs);
                     _buildCellCenter.set(gx * cs + parentPos.x, gy * cs + parentPos.y, gz * cs + parentPos.z);
                     updateBuildGrid(gx, gy, gz, cs, parentPos, mesh);
@@ -31600,7 +31637,7 @@ export function startGame(CharacterClass) {
                     buildGridDots.visible = false;
                     for (const k in _buildGhosts) _buildGhosts[k].visible = false;
                     buildTargetPoint = null;
-                    _buildBodyLayer = null; _buildBodyLayerCandidate = null; _buildBodyLayerCandidateCount = 0;
+                    _buildBodyLayer = null;
                     setBuildDeleteTarget(null);
                 }
                 if (onVoxelLevel() && buildPlacingMode) {
@@ -31614,18 +31651,10 @@ export function startGame(CharacterClass) {
                         // build from, so the preview is never a surprise
                         // once committed.
                         const points = fenceRunPath(buildRunStart, buildTargetPoint);
-                        if (points && points.length > 1) {
-                            const verts = [];
-                            for (let i = 0; i < points.length - 1; i++) verts.push(points[i].x, points[i].y, points[i].z, points[i + 1].x, points[i + 1].y, points[i + 1].z);
-                            buildRunLine.geometry.dispose();
-                            buildRunLine.geometry = new THREE.BufferGeometry();
-                            buildRunLine.geometry.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-                            buildRunLine.visible = true;
-                        } else {
-                            buildRunLine.visible = false;
-                        }
+                        if (points && points.length > 1) showBuildRunLine(points);
+                        else hideBuildRunLine();
                     } else {
-                        buildRunLine.visible = false;
+                        hideBuildRunLine();
                         // Not fence any more, or mode just turned off -
                         // a pending start point from a different object
                         // would be confusing to keep around silently.
@@ -31636,7 +31665,7 @@ export function startGame(CharacterClass) {
                     if (buildDeleteEl) buildDeleteEl.style.display = 'none';
                     if (buildRotateEl) buildRotateEl.style.display = 'none';
                     if (buildRunEl) buildRunEl.style.display = 'none';
-                    buildRunLine.visible = false;
+                    hideBuildRunLine();
                     buildRunStart = null;
                 }
                 buildBtn.classList.toggle('active', onVoxelLevel() && buildPlacingMode);
@@ -31647,7 +31676,7 @@ export function startGame(CharacterClass) {
                 placeBtn.style.display = 'none'; placeTargetVoxel = null;
                 if (_digIndicator) _digIndicator.visible = false;
                 buildGizmoDot.visible = false; buildGizmoEdge.visible = false; buildTargetPoint = null;
-                _buildBodyLayer = null; _buildBodyLayerCandidate = null; _buildBodyLayerCandidateCount = 0;
+                _buildBodyLayer = null;
                 buildGridLines.visible = false; buildGridDots.visible = false;
                 for (const k in _buildGhosts) _buildGhosts[k].visible = false;
                 setBuildDeleteTarget(null);
