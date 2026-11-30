@@ -23543,6 +23543,14 @@ export function startGame(CharacterClass) {
         const h = cs * 0.5, idealY = gy0 * cs + parentPos.y + h;
         for (let cx = gx0 - BUILD_GRID_RADIUS; cx <= gx0 + BUILD_GRID_RADIUS; cx++) {
             for (let cz = gz0 - BUILD_GRID_RADIUS; cz <= gz0 + BUILD_GRID_RADIUS; cz++) {
+                // Real voxel data, not a height guess - a neighbor cell one
+                // full step down/up reads as "within cs" of this layer's
+                // ideal height just as easily as this layer's own bevel
+                // does, which used to let the grid (and a snap point on
+                // it) bleed onto the step below. A cell with no voxel at
+                // this exact layer isn't part of it, however close its
+                // real surface happens to measure.
+                if (!voxelMeshBuilder.voxels.has(`${cx},${gy0},${cz}`)) continue;
                 const x = cx * cs + parentPos.x, z = cz * cs + parentPos.z;
                 // One ground sample per CELL (not per vertex - 9x cheaper
                 // at this radius) at its own center, applied to all of
@@ -23682,40 +23690,51 @@ export function startGame(CharacterClass) {
         removeBuildEntry(target);
     }
     if (buildDeleteEl) buildDeleteEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); deleteNearestBuildObject(); });
-    // Preview line shown between buildRunStart and the current gizmo
-    // while a run is pending. A pool of thin outlined boxes (same trick
-    // buildGizmoEdge uses), one per path segment, grown as needed and
-    // hidden past however many the current path uses - LineBasicMaterial's
-    // own linewidth is silently ignored on most GPUs/browsers, which is
-    // why this was a thin, hard-to-see LineSegments before; a box can
-    // actually be made thicker, by request.
-    const _buildRunLineSegs = [];
-    function getBuildRunLineSeg(i) {
-        while (_buildRunLineSegs.length <= i) {
-            const seg = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
-                new THREE.MeshBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.85 }));
-            seg.renderOrder = 998;
-            seg.visible = false;
-            seg.raycast = () => {};
-            addOutlineRecursive(seg, 0x000000, 1.25);
-            scene.add(seg);
-            _buildRunLineSegs.push(seg);
+    // Preview shown between buildRunStart and the current gizmo while a
+    // run is pending - a ghost FENCE (the same two-rail shape
+    // makeRailBetween actually builds for each segment), not a measuring
+    // line, by request: semi-transparent + depth-tested off like every
+    // other build ghost, and deliberately no outline this time, so it
+    // reads as "the fence that will appear here" rather than a drawn
+    // line. A pool of rail-pair groups, one per path segment, grown as
+    // needed and hidden past however many the current path uses.
+    const _buildRunGhostSegs = [];
+    const _buildRunGhostDir = new THREE.Vector3();
+    function getBuildRunGhostSeg(i) {
+        while (_buildRunGhostSegs.length <= i) {
+            const g = new THREE.Group();
+            const mat = new THREE.MeshStandardMaterial({ color: 0x8a6240, roughness: 0.9, transparent: true, opacity: 0.45, depthTest: false });
+            [0.70, 0.32].forEach(py => {
+                const m = new THREE.Mesh(new THREE.BoxGeometry(1, 0.09, 0.065), mat);
+                m.position.y = py;
+                m.renderOrder = 997;
+                m.raycast = () => {};
+                g.add(m);
+            });
+            g.visible = false;
+            scene.add(g);
+            _buildRunGhostSegs.push(g);
         }
-        return _buildRunLineSegs[i];
+        return _buildRunGhostSegs[i];
     }
     function hideBuildRunLine() {
-        for (const seg of _buildRunLineSegs) seg.visible = false;
+        for (const seg of _buildRunGhostSegs) seg.visible = false;
     }
     function showBuildRunLine(points) {
         for (let i = 0; i < points.length - 1; i++) {
             const a = points[i], b = points[i + 1];
-            const seg = getBuildRunLineSeg(i);
+            const seg = getBuildRunGhostSeg(i);
+            const dist = Math.max(0.01, a.distanceTo(b));
             seg.position.copy(a).lerp(b, 0.5);
-            seg.scale.set(0.12, 0.12, Math.max(0.01, a.distanceTo(b)));
-            seg.lookAt(b);
+            // Same local-X-is-the-span, atan2(-dir.z, dir.x) convention
+            // makeRailBetween uses, so the preview sits exactly where the
+            // real rails would land once placed.
+            _buildRunGhostDir.copy(b).sub(a).normalize();
+            seg.rotation.y = Math.atan2(-_buildRunGhostDir.z, _buildRunGhostDir.x);
+            for (const m of seg.children) m.scale.x = dist;
             seg.visible = true;
         }
-        for (let i = points.length - 1; i < _buildRunLineSegs.length; i++) _buildRunLineSegs[i].visible = false;
+        for (let i = points.length - 1; i < _buildRunGhostSegs.length; i++) _buildRunGhostSegs[i].visible = false;
     }
     // A run follows the SAME local octagon-and-spokes lattice the grid
     // overlay already draws (one cell's 4 corners + 4 side-edges + its
@@ -31487,7 +31506,7 @@ export function startGame(CharacterClass) {
                     // here it made placement feel erratic/scattered rather
                     // than fixing the one-cell-hard-to-target complaint.
                     // Back to reading gx/gz straight from the aim hit.
-                    const gx = Math.round((hitPoint.x - parentPos.x) / cs);
+                    let gx = Math.round((hitPoint.x - parentPos.x) / cs);
                     // Locked to the character's OWN layer rather than read
                     // from the aim hit, by request - placement should never
                     // land a level above or below where the player actually
@@ -31524,7 +31543,28 @@ export function startGame(CharacterClass) {
                         }
                     }
                     const gy = _buildBodyLayer;
-                    const gz = Math.round((hitPoint.z - parentPos.z) / cs);
+                    let gz = Math.round((hitPoint.z - parentPos.z) / cs);
+                    // The aim hit's own X/Z can land on a cell that has no
+                    // voxel at the LOCKED layer at all - its real surface
+                    // a step down or up, same geometry the layer lock
+                    // above exists to ignore. Re-anchor to whichever
+                    // nearby cell actually has a voxel on this layer
+                    // instead, closest to the hit first; with nothing
+                    // solid on this layer within reach, there is no valid
+                    // target this frame - the grid/gizmo simply don't
+                    // show, rather than inventing one off the wrong step.
+                    let cellValid = voxelMeshBuilder.voxels.has(`${gx},${gy},${gz}`);
+                    if (!cellValid) {
+                        let bestCellD = Infinity;
+                        for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+                            const cx = gx + dx, cz = gz + dz;
+                            if (!voxelMeshBuilder.voxels.has(`${cx},${gy},${cz}`)) continue;
+                            const cxw = cx * cs + parentPos.x, czw = cz * cs + parentPos.z;
+                            const d = (cxw - hitPoint.x) * (cxw - hitPoint.x) + (czw - hitPoint.z) * (czw - hitPoint.z);
+                            if (d < bestCellD) { bestCellD = d; gx = cx; gz = cz; cellValid = true; }
+                        }
+                    }
+                    if (cellValid) {
                     _buildCellCenter.set(gx * cs + parentPos.x, gy * cs + parentPos.y, gz * cs + parentPos.z);
                     updateBuildGrid(gx, gy, gz, cs, parentPos, mesh);
                     buildGridLines.visible = true;
@@ -31568,17 +31608,18 @@ export function startGame(CharacterClass) {
                     // distance from center, so they still land at a
                     // matching height.
                     //
-                    // Capped to within one cube of the idealized height -
-                    // a corner/edge right at a step or a ledge's own drop-
-                    // off can have nothing directly below it for several
-                    // cubes, and un-capped this dragged the object down
-                    // onto whatever surface was found first, however far.
+                    // Tight tolerance now (a bevel's own correction, not a
+                    // whole cube of slack) - the cell-validity gate above
+                    // already guarantees this candidate belongs to the
+                    // locked layer, so the only thing left to correct for
+                    // is that layer's own rounded edge, never a drop to
+                    // the step below.
                     const groundSampleScale = bestEntry.type === 'center' ? 1 : 0.85;
                     const sampleX = _buildCellCenter.x + (snapPos.x - _buildCellCenter.x) * groundSampleScale;
                     const sampleZ = _buildCellCenter.z + (snapPos.z - _buildCellCenter.z) * groundSampleScale;
                     _buildRaycaster.set(_buildFallbackPoint.set(sampleX, snapPos.y + cs, sampleZ), _downVec);
                     const groundHits = _buildRaycaster.intersectObject(mesh, false);
-                    if (groundHits.length && Math.abs(groundHits[0].point.y - snapPos.y) <= cs) {
+                    if (groundHits.length && Math.abs(groundHits[0].point.y - snapPos.y) <= cs * 0.4) {
                         snapPos.y = groundHits[0].point.y;
                     }
                     // A true corner sits on the cell's own DIAGONAL, √2
@@ -31630,6 +31671,15 @@ export function startGame(CharacterClass) {
                         if (d < bd) { bd = d; bdEntry = _placedBuildObjects[i]; }
                     }
                     setBuildDeleteTarget(bdEntry);
+                    } else {
+                        buildGizmoDot.visible = false;
+                        buildGizmoEdge.visible = false;
+                        buildGridLines.visible = false;
+                        buildGridDots.visible = false;
+                        for (const k in _buildGhosts) _buildGhosts[k].visible = false;
+                        buildTargetPoint = null;
+                        setBuildDeleteTarget(null);
+                    }
                 } else {
                     buildGizmoDot.visible = false;
                     buildGizmoEdge.visible = false;
