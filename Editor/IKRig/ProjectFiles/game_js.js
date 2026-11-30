@@ -23878,13 +23878,36 @@ export function startGame(CharacterClass) {
     // something else is, and even a generous local area is a few
     // hundred nodes at most, trivial for the plain O(V^2) Dijkstra scan
     // below to chew through once.
-    function buildFenceGraph(minCx, maxCx, minCz, maxCz, gy, cs, parentPos) {
+    function buildFenceGraph(minCx, maxCx, minCz, maxCz, gy, cs, parentPos, mesh) {
         const h = cs * 0.5;
         const nodeMap = new Map(), nodeList = [], adj = [];
-        function getNode(x, z) {
+        // Height is baked in HERE, not left flat for fenceRunPath to
+        // hand out as one shared start.y - a run's own corners/edges
+        // sit at the cube's exact, un-pulled-in boundary, which is
+        // where the terrain's bevel rounds off hardest, especially at
+        // a genuine PERIMETER point (a cliff edge - exactly where a
+        // fence gets asked for most). getOrCreatePost's own height snap
+        // only trusts a quarter cube and samples at that exact raw
+        // spot, so it silently gave up right where it mattered most:
+        // "first post fine, the rest floats/hangs off the edge" was
+        // this. Same fix the single-point aim already uses - sample a
+        // little INWARD of the raw point (toward this cell's own
+        // center), not right at the boundary, with a generous enough
+        // tolerance for a real bevel dip.
+        function getNode(x, z, sampleX, sampleZ, idealY) {
             const k = Math.round(x * 100) + ',' + Math.round(z * 100);
             let id = nodeMap.get(k);
-            if (id === undefined) { id = nodeList.length; nodeList.push({ x, z }); adj.push([]); nodeMap.set(k, id); }
+            if (id !== undefined) return id;
+            id = nodeList.length;
+            let y = idealY;
+            if (mesh) {
+                _groundNormalRay.set(_groundNormalOrigin.set(sampleX, idealY + cs, sampleZ), _downVec);
+                const hit = _groundNormalRay.intersectObject(mesh, false);
+                if (hit.length && Math.abs(hit[0].point.y - idealY) <= cs * 0.4) y = hit[0].point.y;
+            }
+            nodeList.push({ x, z, y });
+            adj.push([]);
+            nodeMap.set(k, id);
             return id;
         }
         function link(a, b) {
@@ -23904,11 +23927,15 @@ export function startGame(CharacterClass) {
                 // real ground, just nowhere near the player's own layer.
                 if (!isWalkableVoxelCell(cx, gy, cz)) continue;
                 const x = cx * cs + parentPos.x, z = cz * cs + parentPos.z;
-                const c1 = getNode(x - h, z - h), c2 = getNode(x + h, z - h),
-                    c3 = getNode(x + h, z + h), c4 = getNode(x - h, z + h);
-                const e1 = getNode(x, z - h), e2 = getNode(x + h, z),
-                    e3 = getNode(x, z + h), e4 = getNode(x - h, z);
-                const ctr = getNode(x, z);
+                const idealY = gy * cs + parentPos.y + h;
+                const pull = (px, pz) => [x + (px - x) * 0.85, z + (pz - z) * 0.85];
+                const c1xz = [x - h, z - h], c2xz = [x + h, z - h], c3xz = [x + h, z + h], c4xz = [x - h, z + h];
+                const e1xz = [x, z - h], e2xz = [x + h, z], e3xz = [x, z + h], e4xz = [x - h, z];
+                const c1 = getNode(...c1xz, ...pull(...c1xz), idealY), c2 = getNode(...c2xz, ...pull(...c2xz), idealY),
+                    c3 = getNode(...c3xz, ...pull(...c3xz), idealY), c4 = getNode(...c4xz, ...pull(...c4xz), idealY);
+                const e1 = getNode(...e1xz, ...pull(...e1xz), idealY), e2 = getNode(...e2xz, ...pull(...e2xz), idealY),
+                    e3 = getNode(...e3xz, ...pull(...e3xz), idealY), e4 = getNode(...e4xz, ...pull(...e4xz), idealY);
+                const ctr = getNode(x, z, x, z, idealY);
                 const perim = [c1, e1, c2, e2, c3, e3, c4, e4];
                 for (let i = 0; i < 8; i++) { link(perim[i], perim[(i + 1) % 8]); link(perim[i], ctr); }
             }
@@ -23942,9 +23969,11 @@ export function startGame(CharacterClass) {
         return path;
     }
     // Finds the lattice path from start to end and returns it as world
-    // points at start's own Y (both ends share B's one locked layer) -
-    // shared by the live preview and the actual commit below so they
-    // always agree on the same route.
+    // points at EACH NODE'S OWN baked height (see buildFenceGraph) -
+    // not one flat Y shared by the whole path, which is what let a
+    // post past the first one land well off the real surface near a
+    // slope or a cliff edge - shared by the live preview and the
+    // actual commit below so they always agree on the same route.
     // Cells each direction the search area is allowed to grow to - this
     // runs on every frame a run's live preview is showing (not just on
     // commit), so a player who wanders far before releasing shouldn't
@@ -23964,7 +23993,7 @@ export function startGame(CharacterClass) {
         // directly, so this still works if ever called with a point
         // that didn't come from that exact lock.
         const gy = Math.round((start.y - parentPos.y) / cs);
-        const graph = buildFenceGraph(minCx, maxCx, minCz, maxCz, gy, cs, parentPos);
+        const graph = buildFenceGraph(minCx, maxCx, minCz, maxCz, gy, cs, parentPos, mesh);
         // Nothing solid on this layer anywhere in range - nearestGraphNode/
         // dijkstraPath both assume at least one node exists.
         if (!graph.nodeList.length) return null;
@@ -23972,7 +24001,7 @@ export function startGame(CharacterClass) {
         const endId = nearestGraphNode(graph, end.x, end.z);
         const path = dijkstraPath(graph, startId, endId);
         if (!path || path.length < 2) return null;
-        return path.map(id => new THREE.Vector3(graph.nodeList[id].x, start.y, graph.nodeList[id].z));
+        return path.map(id => new THREE.Vector3(graph.nodeList[id].x, graph.nodeList[id].y, graph.nodeList[id].z));
     }
     // Fills fence along the lattice path from start to end (see
     // fenceRunPath) instead of a straight line through it.
