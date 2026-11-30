@@ -31452,14 +31452,14 @@ export function startGame(CharacterClass) {
                     }
                 }
 
-                // B (object placement). A real raycast against the voxel
-                // terrain mesh ONLY (never the character - it's simply not
-                // in the ray's target list) finds where you're actually
-                // looking; that hit point's cell gets the 21 SNAP_OFFSETS
-                // candidates, and whichever is nearest the hit point wins.
-                // Looking at the sky (no terrain hit) falls back to the
-                // same "1 voxel in front of the character" cell mine-mode's
-                // own cube uses, so the gizmo still has somewhere to be.
+                // B (object placement). The camera's view ray against the
+                // character's own locked ground plane (see below) finds
+                // where you're actually looking; that aim point's cell
+                // gets the 21 SNAP_OFFSETS candidates, and whichever is
+                // nearest the aim point wins. Looking level or at the sky
+                // falls back to the same "1 voxel in front of the
+                // character" cell mine-mode's own cube uses, so the gizmo
+                // still has somewhere to be.
                 //
                 // The gizmo shows the instant B is pressed, even before
                 // the tap finishes (mine-btn's own cube does the same) -
@@ -31469,57 +31469,17 @@ export function startGame(CharacterClass) {
                     const cs = voxelMeshBuilder.cubeSize;
                     const mesh = voxelMeshBuilder.getMesh();
                     const parentPos = mesh.parent ? mesh.parent.position : { x: 0, y: 0, z: 0 };
-                    camera.getWorldDirection(_buildAimDir);
-                    _buildRaycaster.set(camera.position, _buildAimDir);
-                    const hits = mesh ? _buildRaycaster.intersectObject(mesh, false) : [];
-                    // Capped to "the voxel you're basically standing at", by
-                    // request - measured from the CHARACTER, not the
-                    // camera: the camera rig sits a fixed ~13 units behind,
-                    // so hits[0].distance (camera to hit) is never under
-                    // that regardless of how close the hit really is to the
-                    // player, and the cap was rejecting every real hit and
-                    // silently running on the fallback branch alone.
-                    const BUILD_AIM_MAX_RANGE = cs * 2.2;
-                    let hitPoint;
-                    if (hits.length && hits[0].point.distanceTo(char.group.position) <= BUILD_AIM_MAX_RANGE) {
-                        // Nudged a hair along the NEGATIVE face normal - a
-                        // raycast hit lands exactly ON a cell's boundary
-                        // face, and gx/gy/gz below rounds that to the
-                        // nearest cell index, which is unstable right on a
-                        // 0.5 boundary (flips to the cell on the far side
-                        // of the surface on a coin toss). Pushing slightly
-                        // into the solid first resolves it the same way on
-                        // every axis, not just vertically.
-                        const n = hits[0].face.normal.clone().transformDirection(hits[0].object.matrixWorld);
-                        hitPoint = hits[0].point.clone().addScaledVector(n, -0.02);
-                    } else {
-                        const dcx = char.group.position.x - camera.position.x;
-                        const dcz = char.group.position.z - camera.position.z;
-                        const dlen = Math.sqrt(dcx * dcx + dcz * dcz) || 1;
-                        hitPoint = _buildFallbackPoint.set(
-                            char.group.position.x + (dcx / dlen) * cs,
-                            char.group.position.y - 0.02,
-                            char.group.position.z + (dcz / dlen) * cs);
-                    }
-                    // Reverted the "snap to the player's own cell when aim
-                    // lands close" bias - combined with everything else
-                    // here it made placement feel erratic/scattered rather
-                    // than fixing the one-cell-hard-to-target complaint.
-                    // Back to reading gx/gz straight from the aim hit.
-                    let gx = Math.round((hitPoint.x - parentPos.x) / cs);
-                    // Locked to the character's OWN layer rather than read
-                    // from the aim hit, by request - placement should never
-                    // land a level above or below where the player actually
-                    // is. Measured ONCE - the first frame this shows after
-                    // being off (null _buildBodyLayer) - and then left
-                    // alone completely until B's mode goes off again. No
-                    // amount of per-frame re-checking (plain rounding, then
-                    // a hysteresis lock, then a multi-frame debounce) ever
-                    // stayed fully stable standing anywhere near a step's
-                    // own edge, since which side a boundary-adjacent ray
-                    // lands on can depend on sub-millimeter position noise
-                    // - a single confident reading, taken once, simply
-                    // can't flip afterward.
+                    // Locked to the character's OWN layer, measured ONCE -
+                    // the first frame this shows after being off (null
+                    // _buildBodyLayer) - and left alone completely until
+                    // B's mode goes off again. No amount of per-frame
+                    // re-checking (plain rounding, then a hysteresis lock,
+                    // then a multi-frame debounce) ever stayed fully
+                    // stable standing anywhere near a step's own edge,
+                    // since which side a boundary-adjacent ray lands on
+                    // can depend on sub-millimeter position noise - a
+                    // single confident reading, taken once, simply can't
+                    // flip afterward.
                     //
                     // That one reading is a straight-down ray from above
                     // the character's own CELL CENTER (not their literal
@@ -31543,16 +31503,60 @@ export function startGame(CharacterClass) {
                         }
                     }
                     const gy = _buildBodyLayer;
+                    // Aimed by intersecting the camera's view ray with the
+                    // character's own locked ground PLANE, not by hitting
+                    // the voxel mesh directly. A mesh hit test grazes
+                    // clean past a cliff edge into open air at any normal
+                    // camera pitch - the ray simply never touches a
+                    // triangle out there - so finding an edge/corner right
+                    // at a drop-off used to need tilting the camera
+                    // steeply down until the ray happened to clip real
+                    // geometry somewhere closer. A plane always has
+                    // *something* to intersect at any reasonable downward
+                    // pitch, and reads exactly where the camera is
+                    // pointed horizontally; the voxel-solidity gate right
+                    // below this is what keeps the result on real terrain
+                    // (re-anchoring to the nearest actual voxel), not the
+                    // aim test itself.
+                    const BUILD_AIM_MAX_RANGE = cs * 2.2;
+                    camera.getWorldDirection(_buildAimDir);
+                    const planeY = gy * cs + parentPos.y + cs * 0.5;
+                    let hitPoint = null;
+                    if (_buildAimDir.y < -0.05) {
+                        const t = (planeY - camera.position.y) / _buildAimDir.y;
+                        if (t > 0) {
+                            const px = camera.position.x + _buildAimDir.x * t;
+                            const pz = camera.position.z + _buildAimDir.z * t;
+                            const dx = px - char.group.position.x, dz = pz - char.group.position.z;
+                            const dist = Math.hypot(dx, dz);
+                            const clamp = dist > BUILD_AIM_MAX_RANGE ? BUILD_AIM_MAX_RANGE / dist : 1;
+                            hitPoint = _buildFallbackPoint.set(
+                                char.group.position.x + dx * clamp, planeY, char.group.position.z + dz * clamp);
+                        }
+                    }
+                    if (!hitPoint) {
+                        // Looking level or up - no ground plane ahead to
+                        // read an aim point from. Same "1 voxel in front
+                        // of the character" default mine-mode's own cube
+                        // uses, so the gizmo still has somewhere to be.
+                        const dcx = char.group.position.x - camera.position.x;
+                        const dcz = char.group.position.z - camera.position.z;
+                        const dlen = Math.sqrt(dcx * dcx + dcz * dcz) || 1;
+                        hitPoint = _buildFallbackPoint.set(
+                            char.group.position.x + (dcx / dlen) * cs, planeY,
+                            char.group.position.z + (dcz / dlen) * cs);
+                    }
+                    let gx = Math.round((hitPoint.x - parentPos.x) / cs);
                     let gz = Math.round((hitPoint.z - parentPos.z) / cs);
-                    // The aim hit's own X/Z can land on a cell that has no
-                    // voxel at the LOCKED layer at all - its real surface
-                    // a step down or up, same geometry the layer lock
-                    // above exists to ignore. Re-anchor to whichever
-                    // nearby cell actually has a voxel on this layer
-                    // instead, closest to the hit first; with nothing
-                    // solid on this layer within reach, there is no valid
-                    // target this frame - the grid/gizmo simply don't
-                    // show, rather than inventing one off the wrong step.
+                    // The aim point can still land on a cell with no
+                    // voxel at the LOCKED layer at all (aiming past the
+                    // edge into open air beyond it) - re-anchor to
+                    // whichever nearby cell actually has a voxel on this
+                    // layer instead, closest to the aim point first; with
+                    // nothing solid on this layer within reach, there is
+                    // no valid target this frame - the grid/gizmo simply
+                    // don't show, rather than inventing one off the wrong
+                    // step.
                     let cellValid = voxelMeshBuilder.voxels.has(`${gx},${gy},${gz}`);
                     if (!cellValid) {
                         let bestCellD = Infinity;
