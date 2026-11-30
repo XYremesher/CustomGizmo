@@ -24401,6 +24401,7 @@ export function startGame(CharacterClass) {
     window.cameraCloseStartAngle = 0.7;
     window.cameraMinCloseDistance = 5.0;
     let cameraTheta = 0, cameraPhi = Math.PI/3, cameraRadius = window.cameraDistance, yVelocity = 0;
+    let wasAboveWater = true;
     // The camera's own collision - see where it is used. Off restores the
     // orbit that goes through walls.
     // OFF. Pulling the camera in was worse than the thing it was avoiding:
@@ -25971,6 +25972,9 @@ export function startGame(CharacterClass) {
                 jumpMomentum.addScaledVector(_slideDirScratch, slideSpeed);
             } else {
                 yVelocity = 10;
+            }
+            if (window._voxelWaterY != null && char.group.position.y < window._voxelWaterY) {
+                yVelocity *= 0.5;
             }
             // See airControlMult's own comment - a hop launched mid-climb
             // keeps only a fraction of normal air speed so it stays a
@@ -31251,6 +31255,10 @@ export function startGame(CharacterClass) {
 
                 actualSpeed = resolveRemotePlayerCollision(char.group.position, finalMoveDir, actualSpeed);
 
+                if (window._voxelWaterY != null && char.group.position.y < window._voxelWaterY) {
+                    actualSpeed *= 0.45;
+                }
+
                 // Exposed so a charge punch's projectile (ClimbGame.html,
                 // spawnChargeAttackProjectile) can add the player's own
                 // motion into the throw, same as throwing a ball while
@@ -31868,7 +31876,13 @@ export function startGame(CharacterClass) {
             // snapped back onto the slope before ever leaving it, without
             // this exemption.
             if (yVelocity > 0 || !hasFloor || char.group.position.y + yVelocity*delta > floorY + 0.01) {
-                yVelocity -= 30*delta;
+                const playerInWater = window._voxelWaterY != null && char.group.position.y < window._voxelWaterY;
+                if (playerInWater) {
+                    yVelocity -= 8 * delta;
+                    yVelocity *= (1 - 3 * delta);
+                } else {
+                    yVelocity -= 30 * delta;
+                }
                 if (yVelocity > 0) {
                     const headOrigin = _tempVec3.copy(char.group.position).setY(char.group.position.y + 1.7);
                     const ceilRay = new THREE.Raycaster(headOrigin, _upVec);
@@ -31941,6 +31955,16 @@ export function startGame(CharacterClass) {
             // standing on/climbing it, spuriously shoving the character
             // sideways off ramps they were correctly walking up.
             pushOutOfRampUnderside(char.group.position);
+
+            {
+                const nowAboveWater = window._voxelWaterY == null || char.group.position.y >= window._voxelWaterY;
+                if (wasAboveWater && !nowAboveWater) {
+                    window.playSound?.('splashBig', char.group.position);
+                } else if (!wasAboveWater && nowAboveWater) {
+                    window.playSound?.('splash', char.group.position);
+                }
+                wasAboveWater = nowAboveWater;
+            }
 
             if (landingTimer > 0) landingTimer -= delta;
             
