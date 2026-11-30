@@ -23514,30 +23514,10 @@ export function startGame(CharacterClass) {
         const entry = PLACE_OBJECTS[buildObjectIdx];
         const mesh = entry.make();
         const rotY = buildFinalRotationY();
-        const pos = buildTargetPoint.clone();
-        // A turn/bend - this piece's own rotation disagrees with its
-        // nearest fence neighbor's - leaves a gap at the joint otherwise:
-        // each piece is centered on its own snap point, but a bend's two
-        // directions don't line up the way a straight run's always do, so
-        // neither piece's END actually reaches the shared corner. Nudging
-        // this one part of the way toward that neighbor closes it without
-        // needing to solve the exact mitered endpoint.
-        if (entry.kind === 'fence') {
-            let best = FENCE_ALIGN_RANGE, nearest = null;
-            for (const e of _placedBuildObjects) {
-                if (e.kind !== 'fence') continue;
-                const d = e.mesh.position.distanceTo(buildTargetPoint);
-                if (d < best) { best = d; nearest = e; }
-            }
-            if (nearest) {
-                const turnAngle = Math.abs(((rotY - nearest.mesh.rotation.y + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI);
-                if (turnAngle > 0.1 && turnAngle < Math.PI - 0.1) {
-                    const toward = _tempVec1.copy(nearest.mesh.position).sub(buildTargetPoint);
-                    if (toward.lengthSq() > 0.0001) pos.addScaledVector(toward.normalize(), FENCE_RUN_SPACING * 0.4);
-                }
-            }
-        }
-        mesh.position.copy(pos);
+        // Reverted the turn/bend position nudge - on top of everything
+        // else here it made placement feel scattered rather than closing
+        // corner gaps cleanly. Back to placing exactly at the snap point.
+        mesh.position.copy(buildTargetPoint);
         mesh.position.y += entry.liftY;
         mesh.rotation.y = rotY;
         levelGroup.add(mesh);
@@ -31268,19 +31248,12 @@ export function startGame(CharacterClass) {
                             char.group.position.y - 0.02,
                             char.group.position.z + (dcz / dlen) * cs);
                     }
-                    // A forward-looking aim ray from a 3rd-person camera
-                    // rarely lands squarely on the cell the player is
-                    // actually standing on - it overshoots onto the one
-                    // ahead unless the camera is tipped sharply down. If
-                    // the hit is already close to the player horizontally
-                    // (within most of a cube), snap straight to the
-                    // player's own cell instead of whatever the ray's own
-                    // rounding gives - by request, this was the one cell
-                    // that stayed hard to target an edge/corner of.
-                    const hitDist = Math.hypot(hitPoint.x - char.group.position.x, hitPoint.z - char.group.position.z);
-                    const charGx = Math.round((char.group.position.x - parentPos.x) / cs);
-                    const charGz = Math.round((char.group.position.z - parentPos.z) / cs);
-                    const gx = hitDist < cs * 0.9 ? charGx : Math.round((hitPoint.x - parentPos.x) / cs);
+                    // Reverted the "snap to the player's own cell when aim
+                    // lands close" bias - combined with everything else
+                    // here it made placement feel erratic/scattered rather
+                    // than fixing the one-cell-hard-to-target complaint.
+                    // Back to reading gx/gz straight from the aim hit.
+                    const gx = Math.round((hitPoint.x - parentPos.x) / cs);
                     // Locked to the character's OWN layer rather than read
                     // from the hit point, by request - placement should
                     // never land a level above or below where the player
@@ -31289,7 +31262,7 @@ export function startGame(CharacterClass) {
                     // on, so this doesn't flip between the two layers it
                     // touches the same way the old hit-point rounding did.
                     const gy = Math.floor((char.group.position.y - parentPos.y) / cs - 0.01);
-                    const gz = hitDist < cs * 0.9 ? charGz : Math.round((hitPoint.z - parentPos.z) / cs);
+                    const gz = Math.round((hitPoint.z - parentPos.z) / cs);
                     _buildCellCenter.set(gx * cs + parentPos.x, gy * cs + parentPos.y, gz * cs + parentPos.z);
                     updateBuildGrid(gx, gy, gz, cs, parentPos, mesh);
                     buildGridLines.visible = true;
