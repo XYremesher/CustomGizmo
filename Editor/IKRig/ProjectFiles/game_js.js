@@ -23434,20 +23434,28 @@ export function startGame(CharacterClass) {
         { kind: 'fence', label: 'FENCE', liftY: 0,   make: () => makeFallbackFence() },
         { kind: 'jar',   label: 'JAR',   liftY: 0.5, make: () => jarTemplate ? jarTemplate.clone() : makeFallbackJar() },
     ];
-    // Every point on a voxel cube worth snapping an object to - its
-    // center, its 12 edge midpoints, its 8 corners - but NOT its 6 face
-    // centers (the middle of a wall is not a useful place to stand a
-    // fence post or a jar). offset is in cube-radius units, -1/0/1 per
-    // axis; type/axis drive which gizmo shape shows (see the per-frame
-    // block) - an edge reads as a short LINE along its own free axis
-    // (the one component left at 0), not just a dot in its middle.
+    // Every point worth snapping an object to on the voxel's TOP face
+    // only - its own center, its 4 side-edge midpoints, its 4 corners.
+    // Used to also include the cube's volumetric center (nz===0 in the
+    // old 27-point scheme, literally the middle of the solid block) and
+    // every edge/corner on its sides and bottom too, 21 points in all -
+    // none of those were ever a sane place to stand a fence post or a
+    // jar, and the "center" one is exactly what kept letting an object
+    // land BURIED: it started half a cube below the real surface and
+    // only the ground-height correction below could ever lift it back
+    // out, through a tolerance tuned for an edge/corner's own tiny
+    // bevel dip, not a half-cube jump - so it silently stopped working
+    // the moment that tolerance got tightened for an unrelated reason.
+    // Every point here now starts AT the idealized top surface already,
+    // needing only that same small bevel correction, never a rescue.
+    // offset is in cube-radius units, -1/0/1 per horizontal axis (y is
+    // always +1, the top); axis is which way an edge's own free
+    // direction runs.
     const SNAP_OFFSETS = [];
-    for (let sx = -1; sx <= 1; sx++) for (let sy = -1; sy <= 1; sy++) for (let sz = -1; sz <= 1; sz++) {
-        const nz = (sx !== 0) + (sy !== 0) + (sz !== 0);
-        if (nz === 1) continue; // face centers skipped
-        const offset = new THREE.Vector3(sx, sy, sz);
-        const type = nz === 0 ? 'center' : nz === 2 ? 'edge' : 'corner';
-        const axis = type === 'edge' ? (sx === 0 ? 'x' : sy === 0 ? 'y' : 'z') : null;
+    for (let sx = -1; sx <= 1; sx++) for (let sz = -1; sz <= 1; sz++) {
+        const offset = new THREE.Vector3(sx, 1, sz);
+        const type = (sx === 0 && sz === 0) ? 'center' : (sx === 0 || sz === 0) ? 'edge' : 'corner';
+        const axis = type === 'edge' ? (sx === 0 ? 'x' : 'z') : null;
         SNAP_OFFSETS.push({ offset, type, axis });
     }
     // Precision indicator: a single white dot for every snap type now
@@ -23596,7 +23604,7 @@ export function startGame(CharacterClass) {
     // Rebuilds buildGridLines/buildGridDots for the BUILD_GRID_RADIUS
     // cells around (gx0,gz0) at layer gy0 - the TRUE geometric corners
     // (not the pulled-in ones placeBuildObject's own corner snap uses),
-    // so adjacent cells' diagonals meet exactly at shared points instead
+    // so adjacent cells' octagons meet exactly at shared points instead
     // of leaving a gap - this is a guide, not a placement target.
     function updateBuildGrid(gx0, gy0, gz0, cs, parentPos, mesh) {
         const linePos = [], dotPos = [];
@@ -23635,7 +23643,19 @@ export function startGame(CharacterClass) {
                 if (hit.length && Math.abs(hit[0].point.y - idealY) <= cs) y = hit[0].point.y;
                 const c1 = [x - h, y, z - h], c2 = [x + h, y, z - h], c3 = [x + h, y, z + h], c4 = [x - h, y, z + h];
                 const e1 = [x, y, z - h], e2 = [x + h, y, z], e3 = [x, y, z + h], e4 = [x - h, y, z];
-                linePos.push(...c1, ...c3, ...c2, ...c4);
+                const ctr = [x, y, z];
+                // Octagon perimeter + spokes to center, the same shape
+                // the reference prototype draws and the exact topology
+                // buildFenceGraph's own perim[i]<->perim[i+1]/ctr links
+                // already use internally - by request, replacing the
+                // old "two diagonals per cell" look, which read as a
+                // uniform criss-cross rather than the octagon lattice
+                // a run actually paths along.
+                const perim = [c1, e1, c2, e2, c3, e3, c4, e4];
+                for (let i = 0; i < 8; i++) {
+                    linePos.push(...perim[i], ...perim[(i + 1) % 8]);
+                    linePos.push(...perim[i], ...ctr);
+                }
                 dotPos.push(...c1, ...c2, ...c3, ...c4, ...e1, ...e2, ...e3, ...e4, x, y, z);
             }
         }
@@ -31605,7 +31625,7 @@ export function startGame(CharacterClass) {
                 // B (object placement). The camera's view ray against the
                 // character's own locked ground plane (see below) finds
                 // where you're actually looking; that aim point's cell
-                // gets the 21 SNAP_OFFSETS candidates, and whichever is
+                // gets the 9 top-face SNAP_OFFSETS candidates, and whichever is
                 // nearest the aim point wins. Looking level or at the sky
                 // falls back to the same "1 voxel in front of the
                 // character" cell mine-mode's own cube uses, so the gizmo
@@ -31726,7 +31746,7 @@ export function startGame(CharacterClass) {
                     let best = Infinity, bestEntry = SNAP_OFFSETS[0];
                     for (let i = 0; i < SNAP_OFFSETS.length; i++) {
                         _buildSnapCandidate.copy(SNAP_OFFSETS[i].offset).multiplyScalar(cs * 0.5).add(_buildCellCenter);
-                        // Center gets a slight edge (literally) - with 21
+                        // Center gets a slight edge (literally) - with 9
                         // candidates and only one of them a true center,
                         // a hit square in a face's middle usually had
                         // several same-face edges/corners tie or beat it
