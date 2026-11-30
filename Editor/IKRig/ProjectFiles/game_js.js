@@ -23352,6 +23352,29 @@ export function startGame(CharacterClass) {
     buildGizmoEdge.raycast = () => {};
     addOutlineRecursive(buildGizmoEdge, 0x000000, 1.3);
     scene.add(buildGizmoEdge);
+    // Local snap-grid overlay, by request: the top-face diagonals of every
+    // nearby cell (own layer only) plus a dot at each corner/edge-mid/
+    // center, so the whole local lattice of valid snap points is visible
+    // while B is held, not just the single one currently aimed at. White,
+    // depth-tested off (reads through terrain/the character, same as
+    // every other build gizmo), and rebuilt fresh each frame it's shown -
+    // cheap at this scale (a handful of cells) so there's no need to
+    // cache it against the player not having moved.
+    const BUILD_GRID_RADIUS = 2; // cells each direction from the player's own
+    const buildGridLines = new THREE.LineSegments(new THREE.BufferGeometry(),
+        new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.55 }));
+    buildGridLines.renderOrder = 996;
+    buildGridLines.visible = false;
+    buildGridLines.frustumCulled = false;
+    buildGridLines.raycast = () => {};
+    scene.add(buildGridLines);
+    const buildGridDots = new THREE.Points(new THREE.BufferGeometry(),
+        new THREE.PointsMaterial({ color: 0xffffff, size: 5, sizeAttenuation: false, depthTest: false, transparent: true, opacity: 0.85 }));
+    buildGridDots.renderOrder = 996;
+    buildGridDots.visible = false;
+    buildGridDots.frustumCulled = false;
+    buildGridDots.raycast = () => {};
+    scene.add(buildGridDots);
     // Whole-object ghost preview, one per PLACE_OBJECTS kind, built lazily
     // and reused (never re-added/removed, just shown/hidden) - semi-
     // transparent + depth-tested off + outlined so it reads as "what will
@@ -23431,6 +23454,30 @@ export function startGame(CharacterClass) {
             if (aligned !== null) return aligned + buildManualRotationY;
         }
         return buildAutoRotationY() + buildManualRotationY;
+    }
+    // Rebuilds buildGridLines/buildGridDots for the BUILD_GRID_RADIUS
+    // cells around (gx0,gz0) at layer gy0 - the TRUE geometric corners
+    // (not the pulled-in ones placeBuildObject's own corner snap uses),
+    // so adjacent cells' diagonals meet exactly at shared points instead
+    // of leaving a gap - this is a guide, not a placement target.
+    function updateBuildGrid(gx0, gy0, gz0, cs, parentPos) {
+        const linePos = [], dotPos = [];
+        const h = cs * 0.5, y = gy0 * cs + parentPos.y + h;
+        for (let cx = gx0 - BUILD_GRID_RADIUS; cx <= gx0 + BUILD_GRID_RADIUS; cx++) {
+            for (let cz = gz0 - BUILD_GRID_RADIUS; cz <= gz0 + BUILD_GRID_RADIUS; cz++) {
+                const x = cx * cs + parentPos.x, z = cz * cs + parentPos.z;
+                const c1 = [x - h, y, z - h], c2 = [x + h, y, z - h], c3 = [x + h, y, z + h], c4 = [x - h, y, z + h];
+                const e1 = [x, y, z - h], e2 = [x + h, y, z], e3 = [x, y, z + h], e4 = [x - h, y, z];
+                linePos.push(...c1, ...c3, ...c2, ...c4);
+                dotPos.push(...c1, ...c2, ...c3, ...c4, ...e1, ...e2, ...e3, ...e4, x, y, z);
+            }
+        }
+        buildGridLines.geometry.dispose();
+        buildGridLines.geometry = new THREE.BufferGeometry();
+        buildGridLines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(linePos, 3));
+        buildGridDots.geometry.dispose();
+        buildGridDots.geometry = new THREE.BufferGeometry();
+        buildGridDots.geometry.setAttribute('position', new THREE.Float32BufferAttribute(dotPos, 3));
     }
     // stopPropagation so tapping an arrow (half outside the button's own
     // circle, see the CSS) can't also register as the main button's own
@@ -31191,6 +31238,9 @@ export function startGame(CharacterClass) {
                     const gy = Math.floor((char.group.position.y - parentPos.y) / cs - 0.01);
                     const gz = Math.round((hitPoint.z - parentPos.z) / cs);
                     _buildCellCenter.set(gx * cs + parentPos.x, gy * cs + parentPos.y, gz * cs + parentPos.z);
+                    updateBuildGrid(gx, gy, gz, cs, parentPos);
+                    buildGridLines.visible = true;
+                    buildGridDots.visible = true;
                     let best = Infinity, bestEntry = SNAP_OFFSETS[0];
                     for (let i = 0; i < SNAP_OFFSETS.length; i++) {
                         _buildSnapCandidate.copy(SNAP_OFFSETS[i].offset).multiplyScalar(cs * 0.5).add(_buildCellCenter);
@@ -31275,6 +31325,8 @@ export function startGame(CharacterClass) {
                 } else {
                     buildGizmoDot.visible = false;
                     buildGizmoEdge.visible = false;
+                    buildGridLines.visible = false;
+                    buildGridDots.visible = false;
                     for (const k in _buildGhosts) _buildGhosts[k].visible = false;
                     buildTargetPoint = null;
                     setBuildDeleteTarget(null);
@@ -31315,6 +31367,7 @@ export function startGame(CharacterClass) {
                 placeBtn.style.display = 'none'; placeTargetVoxel = null;
                 if (_digIndicator) _digIndicator.visible = false;
                 buildGizmoDot.visible = false; buildGizmoEdge.visible = false; buildTargetPoint = null;
+                buildGridLines.visible = false; buildGridDots.visible = false;
                 for (const k in _buildGhosts) _buildGhosts[k].visible = false;
                 setBuildDeleteTarget(null);
                 objectPlaceBtn.style.display = 'none';
