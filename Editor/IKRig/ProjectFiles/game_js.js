@@ -23609,41 +23609,50 @@ export function startGame(CharacterClass) {
     function updateBuildGrid(gx0, gy0, gz0, cs, parentPos, mesh) {
         const linePos = [], dotPos = [];
         const h = cs * 0.5, idealY = gy0 * cs + parentPos.y + h;
+        // Every corner/edge-midpoint is SHARED by up to 4 neighboring
+        // cells - sampling height per CELL (applying one cell-wide
+        // reading to all 8 of its own perimeter points) gave each
+        // neighbor its OWN independent reading for what is physically
+        // the exact same point, so the grid literally split apart at
+        // every cell boundary into disconnected pieces sitting at
+        // different heights ("a separate grid per voxel"). Caching by
+        // (x,z) instead - the same dedup buildFenceGraph's own getNode
+        // already does - means a shared point is sampled exactly once
+        // and both neighbors draw it at that one height, so adjacent
+        // octagons actually meet. Radius 1 (3x3 cells) keeps the unique
+        // point count, and so the raycast count, small - nowhere near
+        // the per-frame cost that froze the run preview at a much
+        // larger radius.
+        const heightCache = new Map();
+        function sampleY(x, z) {
+            const k = Math.round(x * 100) + ',' + Math.round(z * 100);
+            if (heightCache.has(k)) return heightCache.get(k);
+            let y = idealY;
+            // A dedicated scratch, not _buildFallbackPoint - that one
+            // can BE hitPoint by reference (the fallback branch above
+            // assigns it, doesn't copy it), and this function runs
+            // before hitPoint's last read further down; reusing it
+            // here would silently corrupt hitPoint for that read.
+            _buildRaycaster.set(_buildGridRayOrigin.set(x, idealY + cs, z), _downVec);
+            const hit = mesh ? _buildRaycaster.intersectObject(mesh, false) : [];
+            if (hit.length && Math.abs(hit[0].point.y - idealY) <= cs) y = hit[0].point.y;
+            heightCache.set(k, y);
+            return y;
+        }
         for (let cx = gx0 - BUILD_GRID_RADIUS; cx <= gx0 + BUILD_GRID_RADIUS; cx++) {
             for (let cz = gz0 - BUILD_GRID_RADIUS; cz <= gz0 + BUILD_GRID_RADIUS; cz++) {
-                // Real voxel data, not a height guess - a neighbor cell one
-                // full step down/up reads as "within cs" of this layer's
-                // ideal height just as easily as this layer's own bevel
-                // does, which used to let the grid (and a snap point on
-                // it) bleed onto the step below. A cell with no voxel at
-                // this exact layer isn't part of it, however close its
-                // real surface happens to measure. isWalkableVoxelCell,
-                // not a plain voxels.has - this gy index can be solid
-                // elsewhere simply because more terrain sits stacked on
-                // top of it there (buried, not an exposed surface), and
-                // plain solidity alone let the grid treat a patch like
-                // that as part of this layer too.
+                // isWalkableVoxelCell, not a plain voxels.has - this gy
+                // index can be solid elsewhere simply because more
+                // terrain sits stacked on top of it there (buried, not
+                // an exposed surface), and plain solidity alone let the
+                // grid treat a patch like that as part of this layer too.
                 if (!isWalkableVoxelCell(cx, gy0, cz)) continue;
                 const x = cx * cs + parentPos.x, z = cz * cs + parentPos.z;
-                // One ground sample per CELL (not per vertex - 9x cheaper
-                // at this radius) at its own center, applied to all of
-                // that cell's vertices - a guide only has to follow the
-                // terrain's overall contour across cells of different
-                // height, not each cell's own bevel detail, and the old
-                // flat idealY read as a grid hanging in the air over any
-                // slope/step instead of lying on the ground.
-                let y = idealY;
-                // A dedicated scratch, not _buildFallbackPoint - that one
-                // can BE hitPoint by reference (the fallback branch above
-                // assigns it, doesn't copy it), and this function runs
-                // before hitPoint's last read further down; reusing it
-                // here would silently corrupt hitPoint for that read.
-                _buildRaycaster.set(_buildGridRayOrigin.set(x, idealY + cs, z), _downVec);
-                const hit = mesh ? _buildRaycaster.intersectObject(mesh, false) : [];
-                if (hit.length && Math.abs(hit[0].point.y - idealY) <= cs) y = hit[0].point.y;
-                const c1 = [x - h, y, z - h], c2 = [x + h, y, z - h], c3 = [x + h, y, z + h], c4 = [x - h, y, z + h];
-                const e1 = [x, y, z - h], e2 = [x + h, y, z], e3 = [x, y, z + h], e4 = [x - h, y, z];
-                const ctr = [x, y, z];
+                const c1 = [x - h, sampleY(x - h, z - h), z - h], c2 = [x + h, sampleY(x + h, z - h), z - h],
+                    c3 = [x + h, sampleY(x + h, z + h), z + h], c4 = [x - h, sampleY(x - h, z + h), z + h];
+                const e1 = [x, sampleY(x, z - h), z - h], e2 = [x + h, sampleY(x + h, z), z],
+                    e3 = [x, sampleY(x, z + h), z + h], e4 = [x - h, sampleY(x - h, z), z];
+                const ctr = [x, sampleY(x, z), z];
                 // Octagon perimeter + spokes to center, the same shape
                 // the reference prototype draws and the exact topology
                 // buildFenceGraph's own perim[i]<->perim[i+1]/ctr links
@@ -23656,7 +23665,7 @@ export function startGame(CharacterClass) {
                     linePos.push(...perim[i], ...perim[(i + 1) % 8]);
                     linePos.push(...perim[i], ...ctr);
                 }
-                dotPos.push(...c1, ...c2, ...c3, ...c4, ...e1, ...e2, ...e3, ...e4, x, y, z);
+                dotPos.push(...c1, ...c2, ...c3, ...c4, ...e1, ...e2, ...e3, ...e4, ...ctr);
             }
         }
         buildGridLines.geometry.dispose();
