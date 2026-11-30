@@ -23417,7 +23417,13 @@ export function startGame(CharacterClass) {
         const dir = _tempVec1.copy(targetPoint).sub(nearest.mesh.position);
         if (dir.lengthSq() < 0.0001) return nearest.mesh.rotation.y;
         dir.normalize();
-        return Math.atan2(-dir.z, dir.x);
+        // Snapped to the nearest 45°, same as everything else here - the
+        // raw angle between two real (float-precision) placed positions
+        // is essentially never an exact multiple, and even a couple
+        // degrees off reads as a visible gap/overlap at the joint between
+        // two fence rails that are each otherwise perfectly straight.
+        const step = Math.PI / 4;
+        return Math.round(Math.atan2(-dir.z, dir.x) / step) * step;
     }
     function buildFinalRotationY() {
         if (PLACE_OBJECTS[buildObjectIdx].kind === 'fence' && buildTargetPoint) {
