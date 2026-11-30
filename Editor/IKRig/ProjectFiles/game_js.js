@@ -23979,7 +23979,16 @@ export function startGame(CharacterClass) {
     // commit), so a player who wanders far before releasing shouldn't
     // be able to grow the graph without bound.
     const FENCE_RUN_MAX_CELLS = 10;
-    function fenceRunPath(start, end) {
+    // preciseHeight: false (default) for the live preview, which calls
+    // this every frame the run's gizmo is being aimed - a raycast per
+    // lattice node (up to several hundred in range) every single frame
+    // is exactly what froze the game on commit 71ed3f0's phone test.
+    // true only at actual commit (placeFenceRun, called once per tap),
+    // where that same per-node raycast is what fixed "first post fine,
+    // the rest floats/hangs off the edge" - the fix was never wrong,
+    // just priced for a one-off, not a per-frame cost. The preview
+    // falls back to the flat idealY it always used before that commit.
+    function fenceRunPath(start, end, preciseHeight) {
         const cs = voxelMeshBuilder.cubeSize;
         const mesh = voxelMeshBuilder.getMesh();
         const parentPos = mesh.parent ? mesh.parent.position : { x: 0, y: 0, z: 0 };
@@ -23993,7 +24002,7 @@ export function startGame(CharacterClass) {
         // directly, so this still works if ever called with a point
         // that didn't come from that exact lock.
         const gy = Math.round((start.y - parentPos.y) / cs);
-        const graph = buildFenceGraph(minCx, maxCx, minCz, maxCz, gy, cs, parentPos, mesh);
+        const graph = buildFenceGraph(minCx, maxCx, minCz, maxCz, gy, cs, parentPos, preciseHeight ? mesh : null);
         // Nothing solid on this layer anywhere in range - nearestGraphNode/
         // dijkstraPath both assume at least one node exists.
         if (!graph.nodeList.length) return null;
@@ -24007,7 +24016,9 @@ export function startGame(CharacterClass) {
     // fenceRunPath) instead of a straight line through it.
     function placeFenceRun(start, end) {
         if (start.distanceTo(end) < 0.1) return;
-        const points = fenceRunPath(start, end);
+        // Precise (raycast-sampled) heights here, at the one-off commit
+        // - cheap, flat heights are what the per-frame preview uses.
+        const points = fenceRunPath(start, end, true);
         if (!points) return;
         // Post+rail: a node (reused if one already stands there - see
         // getOrCreatePost) at every point along the path, with a rail
