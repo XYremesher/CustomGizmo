@@ -31199,6 +31199,20 @@ export function startGame(CharacterClass) {
                         if (d < best) { best = d; bestEntry = SNAP_OFFSETS[i]; }
                     }
                     const snapPos = _buildSnapCandidate.copy(bestEntry.offset).multiplyScalar(cs * 0.5).add(_buildCellCenter).clone();
+                    // A true corner sits on the cell's own DIAGONAL, √2
+                    // further out horizontally than a side's own edge
+                    // midpoint - placing a ring of objects using both
+                    // (an octagon: 4 side-edges + 4 corners) read as the
+                    // corner ones sitting visibly further out than the
+                    // side ones instead of an even ring. Pulling a
+                    // corner's X/Z in by 1/√2 matches its horizontal
+                    // distance from the cell's own center to a side
+                    // edge's, without touching its Y (still the cell's
+                    // real top/bottom).
+                    if (bestEntry.type === 'corner') {
+                        snapPos.x = _buildCellCenter.x + (snapPos.x - _buildCellCenter.x) * Math.SQRT1_2;
+                        snapPos.z = _buildCellCenter.z + (snapPos.z - _buildCellCenter.z) * Math.SQRT1_2;
+                    }
                     // The terrain's corners/edges round off (Edge/Corner
                     // Radius), so the idealized grid height here can sit
                     // above the ACTUAL bevelled surface - a straight-down
