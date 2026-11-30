@@ -23474,7 +23474,12 @@ export function startGame(CharacterClass) {
         const dist = delta.length();
         if (dist < 0.1) return;
         const dir = delta.normalize();
-        const rotY = Math.atan2(dir.x, dir.z);
+        // The fence's own long rail runs along its LOCAL X, not Z - the
+        // usual atan2(dir.x, dir.z) "face this direction" formula aligns
+        // local Z with dir instead, which is why the run came out
+        // sideways (each segment facing across the line rather than
+        // running along it). This aligns local X with dir instead.
+        const rotY = Math.atan2(-dir.z, dir.x);
         const entry = PLACE_OBJECTS.find(e => e.kind === 'fence');
         const count = Math.max(1, Math.round(dist / FENCE_RUN_SPACING));
         for (let i = 0; i <= count; i++) {
@@ -31141,7 +31146,14 @@ export function startGame(CharacterClass) {
                             char.group.position.z + (dcz / dlen) * cs);
                     }
                     const gx = Math.round((hitPoint.x - parentPos.x) / cs);
-                    const gy = Math.round((hitPoint.y - parentPos.y) / cs);
+                    // Locked to the character's OWN layer rather than read
+                    // from the hit point, by request - placement should
+                    // never land a level above or below where the player
+                    // actually is, however the aim ray happens to land.
+                    // -0.01 nudges off the exact boundary feet usually sit
+                    // on, so this doesn't flip between the two layers it
+                    // touches the same way the old hit-point rounding did.
+                    const gy = Math.floor((char.group.position.y - parentPos.y) / cs - 0.01);
                     const gz = Math.round((hitPoint.z - parentPos.z) / cs);
                     _buildCellCenter.set(gx * cs + parentPos.x, gy * cs + parentPos.y, gz * cs + parentPos.z);
                     let best = Infinity, bestEntry = SNAP_OFFSETS[0];
