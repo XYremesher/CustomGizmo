@@ -437,7 +437,9 @@
         /* Mine-mode toggle — always visible on the voxel level (shown/hidden
            by the animate loop), lights up green when active. */
         #mine-btn { position: absolute; bottom: 310px; right: 195px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 20px; touch-action: none; cursor: pointer; z-index: 10; background: rgba(80, 80, 180, 0.8); }
-        #map-btn { position: absolute; bottom: 365px; right: 195px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.5); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 12px; touch-action: none; cursor: pointer; z-index: 31; background: rgba(30, 40, 60, 0.75); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+        /* Docked hard against the right edge, by request - closer in than
+           even mine-btn's own edge-hugging 27px. */
+        #map-btn { position: absolute; bottom: 365px; right: 12px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.5); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 12px; touch-action: none; cursor: pointer; z-index: 31; background: rgba(30, 40, 60, 0.75); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
         #map-warp { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); padding: 10px 22px; border-radius: 22px; border: 2px solid #fff; display: none; color: #201400; background: #ffd24a; font-family: monospace; font-weight: bold; font-size: 14px; cursor: pointer; touch-action: none; user-select: none; z-index: 33; }
         /* Test trigger for the ground-breaking skeleton, voxel levels only. */
         #ambush-btn { position: absolute; top: 8px; left: 180px; padding: 7px 10px; border-radius: 14px; border: 1.5px solid rgba(255,255,255,0.6); display: none; color: #fff; background: rgba(70, 30, 30, 0.8); font-family: monospace; font-weight: bold; font-size: 12px; cursor: pointer; touch-action: none; user-select: none; z-index: 20; }
@@ -486,20 +488,25 @@
         #build-btn-delete { position: absolute; width: 22px; height: 22px; border-radius: 50%; display: none; justify-content: center; align-items: center;
             border: 1.5px solid rgba(255,255,255,0.4); background: rgba(180, 50, 50, 0.75);
             color: #fff; font-size: 11px; touch-action: none; cursor: pointer; z-index: 10; }
-        /* B / object-place-btn / delete, stacked on the LEFT (by request -
-           they used to share the right-side column with mine/dig/place/
-           map). Mirrors that same right-side cluster's own relative
-           layout (mine+place share a row, delete sits under place) just
-           flipped to the left edge; exact numbers are a first pass, happy
-           to retune by eye. */
-        body.voxel-build-ui #build-btn        { left: 27px; right: auto; bottom: 290px; }
-        body.voxel-build-ui #object-place-btn { left: 90px; bottom: 290px; }
-        body.voxel-build-ui #build-btn-delete { left: 90px; bottom: 235px; }
-        /* mine/place/dig/drop keep their original right:195px column/
-           spacing now that B no longer shares it - only the earlier
-           "nudge right" request on place/dig still applies. */
-        body.voxel-build-ui #place-btn { right: 175px; }
-        body.voxel-build-ui #dig-btn   { right: 175px; }
+        /* Hold + drag left/right spins the ghost/placed object around Y -
+           see buildObjectRotationY in game_js.js. Same shown/hidden
+           condition as object-place-btn/delete. */
+        #build-btn-rotate { position: absolute; width: 22px; height: 22px; border-radius: 50%; display: none; justify-content: center; align-items: center;
+            border: 1.5px solid rgba(255,255,255,0.4); background: rgba(70, 110, 180, 0.75);
+            color: #fff; font-size: 13px; touch-action: none; cursor: pointer; z-index: 10; }
+        /* B moved back to the RIGHT (right hand) - takes Pickaxe's old
+           spot, Pickaxe drops to right under it. object-place-btn/delete/
+           rotate stay on the LEFT (opposite hand - hold B with the right
+           thumb, tap the action buttons with the left, with no need to
+           ever let go of B in between). */
+        body.voxel-build-ui #build-btn { right: 195px; bottom: 310px; }
+        body.voxel-build-ui #mine-btn  { bottom: 255px; }
+        body.voxel-build-ui #place-btn { bottom: 200px; right: 175px; }
+        body.voxel-build-ui #dig-btn   { bottom: 145px; right: 175px; }
+        body.voxel-build-ui #drop-btn  { bottom: 90px; }
+        body.voxel-build-ui #object-place-btn { left: 27px; bottom: 290px; }
+        body.voxel-build-ui #build-btn-delete { left: 90px; bottom: 290px; }
+        body.voxel-build-ui #build-btn-rotate  { left: 90px; bottom: 235px; }
         #throw-btn { position: absolute; bottom: 100px; right: 155px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 13px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); touch-action: none; cursor: pointer; z-index: 10; background: rgba(255, 50, 50, 0.8); }
         #reset-cam-btn { position: absolute; bottom: 180px; left: 45px; width: 24px; height: 24px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.3); touch-action: none; cursor: pointer; z-index: 10; background: rgba(100, 100, 255, 0.15); }
         /* Hidden by default (see window.punchButtonEnabled in game_js.js,
@@ -653,16 +660,17 @@
         body.ui-alt #mine-btn  { bottom: 290px; right: 27px; }
         body.ui-alt #dig-btn   { bottom: 235px; right: 90px; }
         body.ui-alt #place-btn { bottom: 290px; right: 90px; }
-        body.ui-alt #map-btn   { bottom: 345px; right: 90px; }
-        /* Voxel level active: B / object-place-btn / delete move to the LEFT
-           edge entirely (by request - they used to share Pickaxe's own
-           right-side column). Mirrors mine+place's own row-and-column
-           relationship (mine outward at its own edge column, place/dig a
-           row inward) just flipped to the left; Map needs no override any
-           more, it keeps its own right:90px spot untouched. */
-        body.ui-alt.voxel-build-ui #build-btn        { bottom: 290px; left: 27px; right: auto; width: 45px; height: 45px; }
-        body.ui-alt.voxel-build-ui #object-place-btn { bottom: 290px; left: 90px; }
-        body.ui-alt.voxel-build-ui #build-btn-delete { bottom: 235px; left: 90px; }
+        /* Docked hard against the right edge, by request. */
+        body.ui-alt #map-btn   { bottom: 345px; right: 12px; }
+        /* Voxel level active: B takes Pickaxe's edge-hugging spot (right
+           hand), Pickaxe drops to right under it. object-place-btn/
+           delete/rotate are on the LEFT (left thumb taps them while the
+           right thumb keeps holding B). */
+        body.ui-alt.voxel-build-ui #build-btn { bottom: 290px; right: 27px; }
+        body.ui-alt.voxel-build-ui #mine-btn  { bottom: 235px; }
+        body.ui-alt.voxel-build-ui #object-place-btn { bottom: 290px; left: 27px; }
+        body.ui-alt.voxel-build-ui #build-btn-delete { bottom: 290px; left: 90px; }
+        body.ui-alt.voxel-build-ui #build-btn-rotate  { bottom: 235px; left: 90px; }
         /* Place/dig nudged a bit further toward the edge, by request. */
         body.ui-alt.voxel-build-ui #place-btn { right: 75px; }
         body.ui-alt.voxel-build-ui #dig-btn   { right: 75px; }
@@ -697,20 +705,23 @@
             body.ui-alt #mine-btn  { bottom: 245px; right: 65px; }
             body.ui-alt #dig-btn   { bottom: 245px; right: 120px; }
             body.ui-alt #place-btn { bottom: 245px; right: 175px; }
-            body.ui-alt #map-btn   { bottom: 300px; right: 120px; }
+            /* Docked hard against the right edge, by request. */
+            body.ui-alt #map-btn   { bottom: 300px; right: 12px; }
             /* Voxel level, landscape (this is what a PC browser window
                actually renders under, since it's wide/short rather than
-               tall/narrow - see the PC/mobile parity note above). B/
-               object-place-btn/delete go to the LEFT, one row (mirroring
-               mine/dig/place's own row on the right); Map needs no
-               override, it keeps its own right:120px spot. */
-            body.ui-alt.voxel-build-ui #build-btn        { bottom: 245px; left: 65px; right: auto; width: 45px; height: 45px; }
-            body.ui-alt.voxel-build-ui #object-place-btn { bottom: 245px; left: 120px; }
-            body.ui-alt.voxel-build-ui #build-btn-delete { bottom: 245px; left: 175px; }
+               tall/narrow - see the PC/mobile parity note above). B takes
+               Mine's row spot (right hand); Mine drops to its own row
+               just under it. object-place-btn/delete/rotate mirror that
+               same row on the LEFT (left thumb, while B stays held). */
+            body.ui-alt.voxel-build-ui #build-btn { bottom: 245px; right: 65px; }
+            body.ui-alt.voxel-build-ui #mine-btn  { bottom: 195px; }
+            body.ui-alt.voxel-build-ui #object-place-btn { bottom: 245px; left: 65px; }
+            body.ui-alt.voxel-build-ui #build-btn-delete { bottom: 245px; left: 120px; }
+            body.ui-alt.voxel-build-ui #build-btn-rotate  { bottom: 245px; left: 175px; }
             body.ui-alt.voxel-build-ui #place-btn { right: 160px; }
             body.ui-alt.voxel-build-ui #dig-btn   { right: 105px; }
         }
-        #punch-btn:active, #jump-btn:active, #reset-cam-btn:active, #build-btn:active, #hold-btn:active, #carry-btn:active, #drop-btn:active, #throw-btn:active, #mine-btn:active, #dig-btn:active, #place-btn:active, #object-place-btn:active, #build-btn-delete:active { opacity: 0.8; transform: scale(0.95); }
+        #punch-btn:active, #jump-btn:active, #reset-cam-btn:active, #build-btn:active, #hold-btn:active, #carry-btn:active, #drop-btn:active, #throw-btn:active, #mine-btn:active, #dig-btn:active, #place-btn:active, #object-place-btn:active, #build-btn-delete:active, #build-btn-rotate:active { opacity: 0.8; transform: scale(0.95); }
 
         .ledge-hint-container { position: absolute; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity 0.2s; border-radius: 50%; overflow: hidden; }
         .ledge-hint-line { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: rgba(255, 0, 0, 0.2); transform: translateX(-50%); }
@@ -2123,6 +2134,11 @@
          character - see deleteNearestBuildObject in game_js.js. Shown
          alongside object-place-btn, same condition. -->
     <div id="build-btn-delete">&#10006;</div>
+    <!-- Hold and drag left/right to spin the ghost preview (and the
+         eventually-placed object) around Y before committing - see
+         buildObjectRotationY in game_js.js. Shown alongside
+         object-place-btn/delete, same condition. -->
+    <div id="build-btn-rotate">&#8635;</div>
     <div id="hold-btn">HOLD</div>
     <div id="carry-btn">CARRY
         <!-- The pickup wait, drawn the way the punch button draws a swing.

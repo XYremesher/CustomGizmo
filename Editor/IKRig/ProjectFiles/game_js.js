@@ -23246,7 +23246,10 @@ export function startGame(CharacterClass) {
     let buildPlacingMode = false;
     let _buildPointerDown = false;
     let buildTargetPoint = null; // THREE.Vector3 world position of the snapped gizmo, or null
+    let buildTargetType = 'center'; // 'center' | 'edge' | 'corner' - which SNAP_OFFSETS entry won
+    let buildTargetAxis = null;     // for 'edge': which axis it runs along ('x'|'y'|'z')
     let buildObjectIdx = 0;
+    let buildObjectRotationY = 0;   // spun by build-btn-rotate before placing
     const _buildRaycaster = new THREE.Raycaster();
     const _buildAimDir = new THREE.Vector3(), _buildCellCenter = new THREE.Vector3(),
         _buildSnapCandidate = new THREE.Vector3(), _buildFallbackPoint = new THREE.Vector3();
@@ -23254,6 +23257,11 @@ export function startGame(CharacterClass) {
     // carryables[] entry for a jar (null for the fence), so the X button
     // can fully undo either kind.
     const _placedBuildObjects = [];
+    // Whichever _placedBuildObjects entry the gizmo is currently nearest -
+    // outlined so it's clear what the X button would delete (see
+    // setBuildDeleteTarget below); deleteNearestBuildObject just acts on
+    // this rather than re-measuring from the character.
+    let _buildDeleteTarget = null;
     const buildBtn = document.getElementById('build-btn');
     const objectPlaceBtn = document.getElementById('object-place-btn');
     // --- B button, voxel levels only: places an OBJECT (not terrain - see
@@ -23261,6 +23269,34 @@ export function startGame(CharacterClass) {
     // new; the stairs-level box-building this button already did
     // (isBuilding/buildPreview/gridHelper above) is untouched and still
     // runs outside voxel levels.
+    //
+    // Outline via the classic backface-silhouette trick: a BackSide,
+    // depth-tested-off copy of each mesh's own geometry, scaled up a
+    // touch and parented to it, draws a solid-color rim around the real
+    // (front-facing) mesh with no shader of its own - and depthTest:false
+    // means it (and whatever it's outlining) reads through the terrain/
+    // character rather than disappearing behind them, same idea as
+    // buildGizmo's own material already uses. Marked userData.isOutline
+    // so removeOutlineRecursive (used to un-highlight a delete target)
+    // can find and strip them again without guessing which children are
+    // real.
+    function addOutlineRecursive(root, color, scaleFactor) {
+        const outlineMat = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide, depthTest: false, transparent: true, opacity: 0.9 });
+        root.traverse(child => {
+            if (!child.isMesh || child.userData.isOutline) return;
+            const outline = new THREE.Mesh(child.geometry, outlineMat);
+            outline.scale.multiplyScalar(scaleFactor);
+            outline.renderOrder = (child.renderOrder || 0) - 1;
+            outline.raycast = () => {};
+            outline.userData.isOutline = true;
+            child.add(outline);
+        });
+    }
+    function removeOutlineRecursive(root) {
+        const toRemove = [];
+        root.traverse(child => { if (child.userData.isOutline) toRemove.push(child); });
+        toRemove.forEach(o => o.parent.remove(o));
+    }
     const PLACE_OBJECTS = [
         // liftY: how far above the snapped point the model's own PIVOT
         // needs to sit so its visible base (not its center) rests there -
@@ -23274,20 +23310,60 @@ export function startGame(CharacterClass) {
     // Every point on a voxel cube worth snapping an object to - its
     // center, its 12 edge midpoints, its 8 corners - but NOT its 6 face
     // centers (the middle of a wall is not a useful place to stand a
-    // fence post or a jar). In cube-radius units, -1/0/1 per axis.
+    // fence post or a jar). offset is in cube-radius units, -1/0/1 per
+    // axis; type/axis drive which gizmo shape shows (see the per-frame
+    // block) - an edge reads as a short LINE along its own free axis
+    // (the one component left at 0), not just a dot in its middle.
     const SNAP_OFFSETS = [];
     for (let sx = -1; sx <= 1; sx++) for (let sy = -1; sy <= 1; sy++) for (let sz = -1; sz <= 1; sz++) {
-        if ((sx !== 0) + (sy !== 0) + (sz !== 0) === 1) continue; // face centers skipped
-        SNAP_OFFSETS.push(new THREE.Vector3(sx, sy, sz));
+        const nz = (sx !== 0) + (sy !== 0) + (sz !== 0);
+        if (nz === 1) continue; // face centers skipped
+        const offset = new THREE.Vector3(sx, sy, sz);
+        const type = nz === 0 ? 'center' : nz === 2 ? 'edge' : 'corner';
+        const axis = type === 'edge' ? (sx === 0 ? 'x' : sy === 0 ? 'y' : 'z') : null;
+        SNAP_OFFSETS.push({ offset, type, axis });
     }
-    // Depth-tested off so it reads through terrain/the character rather
-    // than disappearing behind them - it's a UI cursor, not a scene object.
-    const buildGizmo = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8),
+    // Precision indicator: a dot for center/corner, a short bar along the
+    // free axis for an edge - only one of the two is visible at a time
+    // (see the per-frame block). Both depth-tested off + outlined so they
+    // read clearly through terrain/the character.
+    const buildGizmoDot = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8),
         new THREE.MeshBasicMaterial({ color: 0xffe14d, depthTest: false }));
-    buildGizmo.renderOrder = 999;
-    buildGizmo.visible = false;
-    buildGizmo.raycast = () => {};
-    scene.add(buildGizmo);
+    buildGizmoDot.renderOrder = 999;
+    buildGizmoDot.visible = false;
+    buildGizmoDot.raycast = () => {};
+    addOutlineRecursive(buildGizmoDot, 0x000000, 1.5);
+    scene.add(buildGizmoDot);
+    const buildGizmoEdge = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
+        new THREE.MeshBasicMaterial({ color: 0xffe14d, depthTest: false }));
+    buildGizmoEdge.renderOrder = 999;
+    buildGizmoEdge.visible = false;
+    buildGizmoEdge.raycast = () => {};
+    addOutlineRecursive(buildGizmoEdge, 0x000000, 1.3);
+    scene.add(buildGizmoEdge);
+    // Whole-object ghost preview, one per PLACE_OBJECTS kind, built lazily
+    // and reused (never re-added/removed, just shown/hidden) - semi-
+    // transparent + depth-tested off + outlined so it reads as "what will
+    // actually appear here" even stood behind the character.
+    const _buildGhosts = {};
+    function getBuildGhost(kind) {
+        if (_buildGhosts[kind]) return _buildGhosts[kind];
+        const entry = PLACE_OBJECTS.find(e => e.kind === kind);
+        const obj = entry.make();
+        obj.traverse(child => {
+            if (!child.isMesh) return;
+            const mats = (Array.isArray(child.material) ? child.material : [child.material]).map(m => m.clone());
+            mats.forEach(m => { m.transparent = true; m.opacity = 0.45; m.depthTest = false; });
+            child.material = Array.isArray(child.material) ? mats : mats[0];
+            child.renderOrder = 997;
+            child.raycast = () => {};
+        });
+        addOutlineRecursive(obj, 0xffe14d, 1.06);
+        obj.visible = false;
+        scene.add(obj);
+        _buildGhosts[kind] = obj;
+        return obj;
+    }
     const buildLabelEl = document.getElementById('object-place-btn-label');
     const buildArrowLeftEl = document.getElementById('object-place-btn-arrow-left');
     const buildArrowRightEl = document.getElementById('object-place-btn-arrow-right');
@@ -23310,12 +23386,16 @@ export function startGame(CharacterClass) {
     // other jar in the game (spawnForestJars' own pattern, carryable
     // again afterward); the fence placeholder is static scenery. Tracked
     // in _placedBuildObjects so the X button has something to undo.
+    // How close the gizmo has to be to a placed object before it counts as
+    // "aimed at" for highlight/delete purposes (per-frame block below).
+    const BUILD_DELETE_RANGE = 1.5;
     function placeBuildObject() {
         if (!buildTargetPoint) return;
         const entry = PLACE_OBJECTS[buildObjectIdx];
         const mesh = entry.make();
         mesh.position.copy(buildTargetPoint);
         mesh.position.y += entry.liftY;
+        mesh.rotation.y = buildObjectRotationY;
         levelGroup.add(mesh);
         collidables.push(mesh);
         let carryEntry = null;
@@ -23329,19 +23409,22 @@ export function startGame(CharacterClass) {
         _placedBuildObjects.push({ mesh, kind: entry.kind, carryEntry });
         window.playSound?.('placeSoil');
     }
-    // Removes whichever of _placedBuildObjects (anything placed through B,
-    // this session) is nearest the character, within reach - a plain undo,
-    // not aimed through the gizmo, so it works even with B toggled off.
-    const BUILD_DELETE_RANGE = 3.0;
+    // Un-highlights and clears _buildDeleteTarget - its own function since
+    // both deleteNearestBuildObject and the per-frame retargeting need it.
+    function setBuildDeleteTarget(entry) {
+        if (_buildDeleteTarget === entry) return;
+        if (_buildDeleteTarget) removeOutlineRecursive(_buildDeleteTarget.mesh);
+        if (entry) addOutlineRecursive(entry.mesh, 0xff3030, 1.08);
+        _buildDeleteTarget = entry;
+    }
+    // Deletes whichever _placedBuildObjects entry the gizmo is currently
+    // nearest (see the per-frame block, which keeps _buildDeleteTarget in
+    // sync and highlights it so this is never a surprise).
     function deleteNearestBuildObject() {
-        let best = BUILD_DELETE_RANGE, bestIdx = -1;
-        for (let i = 0; i < _placedBuildObjects.length; i++) {
-            const d = char.group.position.distanceTo(_placedBuildObjects[i].mesh.position);
-            if (d < best) { best = d; bestIdx = i; }
-        }
-        if (bestIdx === -1) return;
-        const { mesh, carryEntry } = _placedBuildObjects[bestIdx];
-        _placedBuildObjects.splice(bestIdx, 1);
+        if (!_buildDeleteTarget) return;
+        const { mesh, carryEntry } = _buildDeleteTarget;
+        _placedBuildObjects.splice(_placedBuildObjects.indexOf(_buildDeleteTarget), 1);
+        setBuildDeleteTarget(null);
         levelGroup.remove(mesh);
         const ci = collidables.indexOf(mesh);
         if (ci !== -1) collidables.splice(ci, 1);
@@ -23351,6 +23434,25 @@ export function startGame(CharacterClass) {
         }
     }
     if (buildDeleteEl) buildDeleteEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); deleteNearestBuildObject(); });
+    const buildRotateEl = document.getElementById('build-btn-rotate');
+    let buildRotateActiveX = 0, buildRotateActivePointerId = null;
+    if (buildRotateEl) {
+        buildRotateEl.addEventListener('pointerdown', (e) => {
+            e.stopPropagation();
+            buildRotateActiveX = e.clientX; buildRotateActivePointerId = e.pointerId;
+            buildRotateEl.setPointerCapture(e.pointerId);
+        });
+        buildRotateEl.addEventListener('pointermove', (e) => {
+            if (e.pointerId !== buildRotateActivePointerId) return;
+            buildObjectRotationY += (e.clientX - buildRotateActiveX) * 0.01;
+            buildRotateActiveX = e.clientX;
+        });
+        buildRotateEl.addEventListener('pointerup', (e) => {
+            if (e.pointerId === buildRotateActivePointerId) buildRotateEl.releasePointerCapture(e.pointerId);
+            buildRotateActivePointerId = null;
+        });
+        buildRotateEl.addEventListener('pointercancel', () => { buildRotateActivePointerId = null; });
+    }
     // B itself: a plain toggle, same tap-detection shape as mine-btn
     // (short press = toggle, see pointerup below). The gizmo shows the
     // instant the button is pressed even before that tap completes (same
@@ -30931,25 +31033,63 @@ export function startGame(CharacterClass) {
                     const gy = Math.round((hitPoint.y - parentPos.y) / cs);
                     const gz = Math.round((hitPoint.z - parentPos.z) / cs);
                     _buildCellCenter.set(gx * cs + parentPos.x, gy * cs + parentPos.y, gz * cs + parentPos.z);
-                    let best = Infinity, bestOffset = SNAP_OFFSETS[0];
+                    let best = Infinity, bestEntry = SNAP_OFFSETS[0];
                     for (let i = 0; i < SNAP_OFFSETS.length; i++) {
-                        _buildSnapCandidate.copy(SNAP_OFFSETS[i]).multiplyScalar(cs * 0.5).add(_buildCellCenter);
+                        _buildSnapCandidate.copy(SNAP_OFFSETS[i].offset).multiplyScalar(cs * 0.5).add(_buildCellCenter);
                         const d = _buildSnapCandidate.distanceToSquared(hitPoint);
-                        if (d < best) { best = d; bestOffset = SNAP_OFFSETS[i]; }
+                        if (d < best) { best = d; bestEntry = SNAP_OFFSETS[i]; }
                     }
-                    buildGizmo.position.copy(bestOffset).multiplyScalar(cs * 0.5).add(_buildCellCenter);
-                    buildGizmo.visible = true;
-                    buildTargetPoint = buildGizmo.position.clone();
+                    const snapPos = _buildSnapCandidate.copy(bestEntry.offset).multiplyScalar(cs * 0.5).add(_buildCellCenter).clone();
+                    buildTargetType = bestEntry.type; buildTargetAxis = bestEntry.axis;
+                    buildTargetPoint = snapPos;
+                    // Precision indicator: a short bar along the edge's own
+                    // free axis, or a dot for center/corner - never both.
+                    if (bestEntry.type === 'edge') {
+                        buildGizmoEdge.position.copy(snapPos);
+                        buildGizmoEdge.scale.set(0.05, 0.05, cs);
+                        buildGizmoEdge.rotation.set(
+                            bestEntry.axis === 'y' ? Math.PI / 2 : 0,
+                            bestEntry.axis === 'x' ? Math.PI / 2 : 0, 0);
+                        buildGizmoEdge.visible = true;
+                        buildGizmoDot.visible = false;
+                    } else {
+                        buildGizmoDot.position.copy(snapPos);
+                        buildGizmoDot.visible = true;
+                        buildGizmoEdge.visible = false;
+                    }
+                    // Ghost preview of the actual selected object, at the
+                    // same lift/rotation placing it for real would use.
+                    const kind = PLACE_OBJECTS[buildObjectIdx].kind;
+                    for (const k in _buildGhosts) _buildGhosts[k].visible = (k === kind);
+                    const ghost = getBuildGhost(kind);
+                    ghost.position.copy(snapPos);
+                    ghost.position.y += PLACE_OBJECTS[buildObjectIdx].liftY;
+                    ghost.rotation.y = buildObjectRotationY;
+                    ghost.visible = true;
+                    // Whichever already-placed object the gizmo is nearest
+                    // (if any, within range) is the delete target - outlined
+                    // so it's clear what the X button would remove.
+                    let bd = BUILD_DELETE_RANGE, bdEntry = null;
+                    for (let i = 0; i < _placedBuildObjects.length; i++) {
+                        const d = snapPos.distanceTo(_placedBuildObjects[i].mesh.position);
+                        if (d < bd) { bd = d; bdEntry = _placedBuildObjects[i]; }
+                    }
+                    setBuildDeleteTarget(bdEntry);
                 } else {
-                    buildGizmo.visible = false;
+                    buildGizmoDot.visible = false;
+                    buildGizmoEdge.visible = false;
+                    for (const k in _buildGhosts) _buildGhosts[k].visible = false;
                     buildTargetPoint = null;
+                    setBuildDeleteTarget(null);
                 }
                 if (onVoxelLevel() && buildPlacingMode) {
                     objectPlaceBtn.style.display = 'flex';
                     if (buildDeleteEl) buildDeleteEl.style.display = 'flex';
+                    if (buildRotateEl) buildRotateEl.style.display = 'flex';
                 } else {
                     objectPlaceBtn.style.display = 'none';
                     if (buildDeleteEl) buildDeleteEl.style.display = 'none';
+                    if (buildRotateEl) buildRotateEl.style.display = 'none';
                 }
                 buildBtn.classList.toggle('active', onVoxelLevel() && buildPlacingMode);
             } else if (isHoldingMovable || window.isCarryingObj || window.isCarryStarting || window.isCarryDropping) {
@@ -30958,9 +31098,12 @@ export function startGame(CharacterClass) {
                 digBtn.style.display = 'none'; digTargetVoxel = null;
                 placeBtn.style.display = 'none'; placeTargetVoxel = null;
                 if (_digIndicator) _digIndicator.visible = false;
-                buildGizmo.visible = false; buildTargetPoint = null;
+                buildGizmoDot.visible = false; buildGizmoEdge.visible = false; buildTargetPoint = null;
+                for (const k in _buildGhosts) _buildGhosts[k].visible = false;
+                setBuildDeleteTarget(null);
                 objectPlaceBtn.style.display = 'none';
                 if (buildDeleteEl) buildDeleteEl.style.display = 'none';
+                if (buildRotateEl) buildRotateEl.style.display = 'none';
             }
             // Here, not earlier: carryTargetObj has just been settled for this
             // frame by the targeting above, and that is the whole input.
