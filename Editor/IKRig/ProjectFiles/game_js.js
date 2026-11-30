@@ -17083,6 +17083,45 @@ export function startGame(CharacterClass) {
         g.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
         return g;
     }
+    // Shared post for the post+rail fence system (getOrCreatePost/
+    // makeRailBetween below) - hexagonal cylinder, by request, same
+    // height as the quick single-piece fence's own posts so the two
+    // systems read as one material/scale even though a post placed this
+    // way can be shared by several rails meeting at it.
+    function makeHexPost() {
+        const geo = new THREE.CylinderGeometry(0.07, 0.07, 0.95, 6);
+        // Baked into the geometry, not mesh.position - getOrCreatePost
+        // sets .position to an arbitrary world point afterward, which
+        // would have overwritten a position-based offset outright. This
+        // way the mesh's own local origin IS the cylinder's base, so
+        // placing it anywhere puts the base there, not the center.
+        geo.translate(0, 0.475, 0);
+        const mat = new THREE.MeshStandardMaterial({ color: 0x8a6240, roughness: 0.9 });
+        const m = new THREE.Mesh(geo, mat);
+        m.castShadow = true; m.receiveShadow = true;
+        return m;
+    }
+    // A pair of rails spanning exactly posA to posB - unlike the quick
+    // single fence's own fixed-width rail, this one's length always
+    // matches the real distance between its two posts, since that
+    // distance varies (a run's own spacing, or whatever two points a
+    // single placement's two posts land on).
+    function makeRailBetween(posA, posB) {
+        const g = new THREE.Group();
+        const mat = new THREE.MeshStandardMaterial({ color: 0x8a6240, roughness: 0.9 });
+        const dist = posA.distanceTo(posB);
+        [0.70, 0.32].forEach(py => {
+            const geo = new THREE.BoxGeometry(dist, 0.09, 0.065);
+            const m = new THREE.Mesh(geo, mat);
+            m.position.y = py;
+            g.add(m);
+        });
+        g.position.copy(posA).lerp(posB, 0.5);
+        const dir = posB.clone().sub(posA).normalize();
+        g.rotation.y = Math.atan2(-dir.z, dir.x);
+        g.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
+        return g;
+    }
     function spawnForestJars(x, y, z) {
         const n = FOREST_JAR_COLS * FOREST_JAR_ROWS;
         for (let i = 0; i < n; i++) {
@@ -23257,14 +23296,10 @@ export function startGame(CharacterClass) {
     // the camera needs no button at all, and the button adds a diagonal
     // on top when wanted.
     let buildManualRotationY = 0;
-    // Which ground layer B targets - mine-btn's own "half a cube above the
-    // feet" hysteresis (see _mineLayer), minus 1 to land back on the
-    // ground cell itself rather than the one mine-mode deliberately
-    // targets above it. A plain per-frame round/floor on the raw height
-    // is NOT enough here - the feet sit exactly on a rounding boundary
-    // (same reason _mineLayer exists at all), and that read as "the grid
-    // and placement sometimes land a layer below where I'm actually
-    // standing" rather than a clean, stable lock.
+    // Last known-good ground layer under the character (see the per-frame
+    // block's own downward raycast) - only fallen back to on a frame
+    // where that ray somehow finds nothing, so placement doesn't just
+    // vanish for an instant.
     let _buildBodyLayer = null;
     const _buildRaycaster = new THREE.Raycaster();
     const _buildAimDir = new THREE.Vector3(), _buildCellCenter = new THREE.Vector3(),
@@ -23274,6 +23309,30 @@ export function startGame(CharacterClass) {
     // carryables[] entry for a jar (null for the fence), so the X button
     // can fully undo either kind.
     const _placedBuildObjects = [];
+    // Shared posts for the post+rail fence system - a post within
+    // POST_MERGE_EPS of a requested point is reused rather than
+    // duplicated, so two fences (or run segments) that meet at the same
+    // corner share one physical post instead of each carrying its own,
+    // which is what left gaps/gave bends nothing to actually touch
+    // before. Posts are their own _placedBuildObjects entries too (kind
+    // 'fence-post', not 'fence' - excluded from the align-to-neighbor
+    // rotation search, since a post has no facing of its own to align
+    // to), so the X button can remove them individually.
+    const _postRegistry = [];
+    const POST_MERGE_EPS = 0.25;
+    function getOrCreatePost(pos) {
+        for (const p of _postRegistry) {
+            if (p.mesh.position.distanceTo(pos) < POST_MERGE_EPS) return p;
+        }
+        const mesh = makeHexPost();
+        mesh.position.copy(pos);
+        levelGroup.add(mesh);
+        collidables.push(mesh);
+        const entry = { mesh, kind: 'fence-post', carryEntry: null };
+        _postRegistry.push(entry);
+        _placedBuildObjects.push(entry);
+        return entry;
+    }
     // Whichever _placedBuildObjects entry the gizmo is currently nearest -
     // outlined so it's clear what the X button would delete (see
     // setBuildDeleteTarget below); deleteNearestBuildObject just acts on
@@ -23438,9 +23497,13 @@ export function startGame(CharacterClass) {
     // enough to align to.
     // A bit wider than the fence's own 1.3-unit width, by request, so
     // consecutive run segments show a visible gap rather than touching
-    // edges - also doubles as the align-to-neighbor search radius below.
+    // edges.
     const FENCE_RUN_SPACING = 1.7;
-    const FENCE_ALIGN_RANGE = FENCE_RUN_SPACING * 1.5;
+    // Pulled in from 1.5x to 1.1x spacing, by request - a wider range was
+    // pulling the rotation of a fence meant to stand on its own (placed
+    // near, but not meant to join, another one) toward that unrelated
+    // neighbor, making it hard to lay two down side by side independently.
+    const FENCE_ALIGN_RANGE = FENCE_RUN_SPACING * 1.1;
     function nearbyFenceAlignRotationY(targetPoint) {
         let best = FENCE_ALIGN_RANGE, nearest = null;
         for (const entry of _placedBuildObjects) {
@@ -23520,14 +23583,32 @@ export function startGame(CharacterClass) {
     // How close the gizmo has to be to a placed object before it counts as
     // "aimed at" for highlight/delete purposes (per-frame block below).
     const BUILD_DELETE_RANGE = 1.5;
+    // Single fence placement's own span, posts centered FENCE_SPAN apart
+    // along its facing - matches the old single-piece fence's own width.
+    const FENCE_SPAN = 1.3;
     function placeBuildObject() {
         if (!buildTargetPoint) return;
         const entry = PLACE_OBJECTS[buildObjectIdx];
-        const mesh = entry.make();
         const rotY = buildFinalRotationY();
-        // Reverted the turn/bend position nudge - on top of everything
-        // else here it made placement feel scattered rather than closing
-        // corner gaps cleanly. Back to placing exactly at the snap point.
+        if (entry.kind === 'fence') {
+            // Post+rail, same system placeFenceRun uses - a single fence
+            // is just a 2-post, 1-rail run with a fixed span instead of
+            // one measured between two taps. Sharing getOrCreatePost
+            // means placing one of these next to an existing post (its
+            // own or a run's) reuses it instead of leaving two separate
+            // posts standing where only one should be.
+            const dir = _tempVec1.set(Math.cos(rotY), 0, -Math.sin(rotY));
+            const a = buildTargetPoint.clone().addScaledVector(dir, -FENCE_SPAN / 2);
+            const b = buildTargetPoint.clone().addScaledVector(dir, FENCE_SPAN / 2);
+            const postA = getOrCreatePost(a), postB = getOrCreatePost(b);
+            const rail = makeRailBetween(postA.mesh.position, postB.mesh.position);
+            levelGroup.add(rail);
+            collidables.push(rail);
+            _placedBuildObjects.push({ mesh: rail, kind: 'fence', carryEntry: null });
+            window.playSound?.('placeSoil');
+            return;
+        }
+        const mesh = entry.make();
         mesh.position.copy(buildTargetPoint);
         mesh.position.y += entry.liftY;
         mesh.rotation.y = rotY;
@@ -23559,6 +23640,11 @@ export function startGame(CharacterClass) {
         if (!_buildDeleteTarget) return;
         const { mesh, carryEntry } = _buildDeleteTarget;
         _placedBuildObjects.splice(_placedBuildObjects.indexOf(_buildDeleteTarget), 1);
+        // A post can be a _postRegistry entry too - stale ones there
+        // would otherwise still be "found" and reused for a post that no
+        // longer physically exists.
+        const pi = _postRegistry.indexOf(_buildDeleteTarget);
+        if (pi !== -1) _postRegistry.splice(pi, 1);
         setBuildDeleteTarget(null);
         levelGroup.remove(mesh);
         const ci = collidables.indexOf(mesh);
@@ -23584,26 +23670,26 @@ export function startGame(CharacterClass) {
     // connected run, each rotated to face along the line rather than
     // whatever B's own auto/manual rotation currently has.
     function placeFenceRun(start, end) {
-        const delta = _tempVec1.copy(end).sub(start);
-        const dist = delta.length();
+        const dist = start.distanceTo(end);
         if (dist < 0.1) return;
-        const dir = delta.normalize();
-        // The fence's own long rail runs along its LOCAL X, not Z - the
-        // usual atan2(dir.x, dir.z) "face this direction" formula aligns
-        // local Z with dir instead, which is why the run came out
-        // sideways (each segment facing across the line rather than
-        // running along it). This aligns local X with dir instead.
-        const rotY = Math.atan2(-dir.z, dir.x);
-        const entry = PLACE_OBJECTS.find(e => e.kind === 'fence');
+        // Post+rail: a node (reused if one already stands there - see
+        // getOrCreatePost) at every spacing step along the line,
+        // including both ends, with a rail between each consecutive
+        // pair. Sharing nodes with whatever else used getOrCreatePost
+        // (a single fence's own two posts, or another run) is what
+        // actually closes a run onto an existing piece instead of
+        // leaving two unconnected posts standing at the same spot.
         const count = Math.max(1, Math.round(dist / FENCE_RUN_SPACING));
+        const posts = [];
         for (let i = 0; i <= count; i++) {
-            const mesh = entry.make();
-            mesh.position.copy(start).lerp(end, count === 0 ? 0 : i / count);
-            mesh.position.y += entry.liftY;
-            mesh.rotation.y = rotY;
-            levelGroup.add(mesh);
-            collidables.push(mesh);
-            _placedBuildObjects.push({ mesh, kind: 'fence', carryEntry: null });
+            const p = start.clone().lerp(end, count === 0 ? 0 : i / count);
+            posts.push(getOrCreatePost(p));
+        }
+        for (let i = 0; i < posts.length - 1; i++) {
+            const rail = makeRailBetween(posts[i].mesh.position, posts[i + 1].mesh.position);
+            levelGroup.add(rail);
+            collidables.push(rail);
+            _placedBuildObjects.push({ mesh: rail, kind: 'fence', carryEntry: null });
         }
         window.playSound?.('placeSoil');
     }
@@ -31266,17 +31352,30 @@ export function startGame(CharacterClass) {
                     // Back to reading gx/gz straight from the aim hit.
                     const gx = Math.round((hitPoint.x - parentPos.x) / cs);
                     // Locked to the character's OWN layer rather than read
-                    // from the hit point, by request - placement should
-                    // never land a level above or below where the player
-                    // actually is, however the aim ray happens to land.
-                    // Same hysteresis mine-btn's own _mineLayer uses (plain
-                    // per-frame rounding chatters right on the boundary
-                    // the feet actually sit on), offset by -1 since that
-                    // one deliberately targets a layer above the feet and
-                    // this one wants the ground cell itself.
-                    const rawBodyLayer = (char.group.position.y - parentPos.y) / cs + 0.5;
-                    if (_buildBodyLayer === null || Math.abs(rawBodyLayer - _buildBodyLayer) > 0.7) _buildBodyLayer = Math.round(rawBodyLayer);
-                    const gy = _buildBodyLayer - 1;
+                    // from the aim hit, by request - placement should never
+                    // land a level above or below where the player actually
+                    // is. Measured directly: a straight-down ray from above
+                    // the character's own head onto the terrain finds the
+                    // real surface they're standing on, nudged a hair along
+                    // its own face normal first (same trick the aim hit
+                    // uses) so landing exactly on a cell's boundary face
+                    // doesn't round to whichever side of it wins a coin
+                    // toss. This replaced an inference from the character's
+                    // raw height plus a hysteresis lock, which was still
+                    // settling a layer low.
+                    _buildRaycaster.set(_buildGridRayOrigin.set(char.group.position.x, char.group.position.y + cs, char.group.position.z), _downVec);
+                    const underHits = mesh ? _buildRaycaster.intersectObject(mesh, false) : [];
+                    let gy;
+                    if (underHits.length) {
+                        const un = underHits[0].face.normal.clone().transformDirection(underHits[0].object.matrixWorld);
+                        const underY = underHits[0].point.y - un.y * 0.02;
+                        gy = Math.round((underY - parentPos.y) / cs);
+                        _buildBodyLayer = gy;
+                    } else if (_buildBodyLayer !== null) {
+                        gy = _buildBodyLayer;
+                    } else {
+                        gy = Math.round((char.group.position.y - parentPos.y) / cs);
+                    }
                     const gz = Math.round((hitPoint.z - parentPos.z) / cs);
                     _buildCellCenter.set(gx * cs + parentPos.x, gy * cs + parentPos.y, gz * cs + parentPos.z);
                     updateBuildGrid(gx, gy, gz, cs, parentPos, mesh);
@@ -31290,9 +31389,13 @@ export function startGame(CharacterClass) {
                         // a hit square in a face's middle usually had
                         // several same-face edges/corners tie or beat it
                         // by a hair, which made the cell's own center all
-                        // but unreachable. This still loses to a clearly
-                        // closer edge/corner.
-                        const d = _buildSnapCandidate.distanceToSquared(hitPoint) * (SNAP_OFFSETS[i].type === 'center' ? 0.5 : 1);
+                        // but unreachable. Corners get a smaller bonus of
+                        // their own, by request - each one only competes
+                        // with 2 same-face edges rather than several, but
+                        // still lost more often than felt right. Both
+                        // still lose to a clearly closer candidate.
+                        const bonus = SNAP_OFFSETS[i].type === 'center' ? 0.5 : SNAP_OFFSETS[i].type === 'corner' ? 0.75 : 1;
+                        const d = _buildSnapCandidate.distanceToSquared(hitPoint) * bonus;
                         if (d < best) { best = d; bestEntry = SNAP_OFFSETS[i]; }
                     }
                     const snapPos = _buildSnapCandidate.copy(bestEntry.offset).multiplyScalar(cs * 0.5).add(_buildCellCenter).clone();
