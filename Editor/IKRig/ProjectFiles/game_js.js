@@ -14325,11 +14325,9 @@ export function startGame(CharacterClass) {
     const AMBUSH_AIRTIME = 0.95;
     let _ambush = null, _ambushCount = 0;
     const _debris = [];
-    // Little copies of the terrain's own rounded cube for the bigger pieces,
-    // and plain low-poly balls (about 80 triangles) for the small ones.
-    // Fallback geometry only now - see _roundCubeSmall/_roundCubeBig below,
-    // used once RoundCubeParticles.glb has loaded, and for the turf pieces
-    // (turfGeo needs this one's simple box UV layout to split top/bottom).
+    // Transient fallback only, for the brief window before
+    // RoundCubeParticles.glb finishes loading (see below) - every debris
+    // piece that actually ships is one of its 40 chunks.
     const _debrisGeo = new RoundedBoxGeometry(0.5, 0.5, 0.5, 2, 0.13);
     const _pebbleGeo = new THREE.SphereGeometry(0.25, 8, 6);
     const pieceSize = () => 0.4 + Math.random() * 1.1; // under 0.95 is a ball
@@ -14339,12 +14337,52 @@ export function startGame(CharacterClass) {
     // small/big split pieceMesh already made on `size`. Node names/materials
     // in the file are Blender placeholders and are discarded - only the
     // shapes are used, with the game's own debris materials applied as
-    // usual. 'RoundCubeFormReference' is the assembled preview blob shown in
-    // Blender, not a piece to use. Baking in quaternion+scale but NOT
-    // translation re-centers each piece at its own origin, since the node
-    // positions only existed to lay the pieces out for that preview.
-    let _roundCubeSmall = [], _roundCubeBig = [];
+    // usual, the same way the old cube/sphere always were. 'RoundCubeFormReference'
+    // is the assembled preview blob shown in Blender, not a piece to use.
+    // Baking in quaternion+scale but NOT translation re-centers each piece
+    // at its own origin, since the node positions only existed to lay the
+    // pieces out for that preview.
+    let _roundCubeSmall = [], _roundCubeBig = [], _roundCubeSmallTurf = [], _roundCubeBigTurf = [];
     (function loadRoundCubeDebris() {
+        // Dresses each piece the same way the old plain cube/sphere always
+        // were instead of keeping Blender's own arbitrary unwrap: U/V come
+        // from whichever two axes the vertex's own normal faces least, the
+        // same projection a box's own faces use, so the tiled dirt/sand/
+        // stone textures read at the scale the rest of the debris system
+        // already assumes.
+        function boxProjectUV(geo) {
+            geo.computeBoundingBox();
+            const bb = geo.boundingBox, size = new THREE.Vector3();
+            bb.getSize(size);
+            const pos = geo.attributes.position, norm = geo.attributes.normal;
+            const uv = new Float32Array(pos.count * 2);
+            for (let i = 0; i < pos.count; i++) {
+                const x = (pos.getX(i) - bb.min.x) / (size.x || 1);
+                const y = (pos.getY(i) - bb.min.y) / (size.y || 1);
+                const z = (pos.getZ(i) - bb.min.z) / (size.z || 1);
+                const nx = Math.abs(norm.getX(i)), ny = Math.abs(norm.getY(i)), nz = Math.abs(norm.getZ(i));
+                if (ny >= nx && ny >= nz) { uv[i * 2] = x; uv[i * 2 + 1] = z; }
+                else if (nx >= nz) { uv[i * 2] = z; uv[i * 2 + 1] = y; }
+                else { uv[i * 2] = x; uv[i * 2 + 1] = y; }
+            }
+            geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+        }
+        // Same turf trick the old cube's removed turfGeo used - a grass
+        // band read on top-facing surface and a soil band on bottom-facing
+        // - but decided per-vertex from the normal instead of from box face
+        // groups, since an irregular piece has none. Side-facing vertices
+        // are left alone: boxProjectUV already ran their V top-to-bottom
+        // like a real box side, which is what gives the grass-fading-to-
+        // dirt look with no further change needed.
+        function turfifyUV(geo) {
+            const g = geo.clone(), uv = g.attributes.uv, norm = g.attributes.normal;
+            for (let i = 0; i < uv.count; i++) {
+                const ny = norm.getY(i);
+                if (ny > 0.6) uv.setY(i, 0.75 + 0.25 * uv.getY(i));
+                else if (ny < -0.6) uv.setY(i, 0.25 * uv.getY(i));
+            }
+            return g;
+        }
         new GLTFLoader().load(ASSET_BASE + 'RoundCubeParticles.glb', (gltf) => {
             const pieces = [];
             gltf.scene.traverse(child => {
@@ -14352,6 +14390,7 @@ export function startGame(CharacterClass) {
                 const geo = child.geometry.clone();
                 geo.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(0, 0, 0), child.quaternion, child.scale));
                 geo.center();
+                boxProjectUV(geo);
                 geo.computeBoundingSphere();
                 pieces.push(geo);
             });
@@ -14359,8 +14398,11 @@ export function startGame(CharacterClass) {
             // ~62% small/~38% big - matches the xs+S vs M+L split the asset
             // was modeled in.
             const splitAt = Math.round(pieces.length * 0.625);
-            _roundCubeSmall = pieces.slice(0, splitAt);
-            _roundCubeBig = pieces.slice(splitAt);
+            const small = pieces.slice(0, splitAt), big = pieces.slice(splitAt);
+            _roundCubeSmall = small;
+            _roundCubeBig = big;
+            _roundCubeSmallTurf = small.map(turfifyUV);
+            _roundCubeBigTurf = big.map(turfifyUV);
         });
     })();
     // Pieces wear the terrain's own textures. Earth is mostly bare soil, with
@@ -14422,34 +14464,13 @@ export function startGame(CharacterClass) {
         return mats;
     }
     const _debrisLater = [];          // { site, wait }
-    // A turf piece is the same cube with its top face reading the grass at the
-    // top of the side texture and its bottom the soil: one material, one draw.
-    function turfGeo(base) {
-        const g = base.clone(), uv = g.attributes.uv;
-        g.groups.forEach(group => {
-            const face = group.materialIndex;
-            if (face !== 2 && face !== 3) return;
-            for (let i = group.start; i < group.start + group.count; i++) {
-                uv.setY(i, face === 2 ? 0.75 + 0.25 * uv.getY(i) : 0.25 * uv.getY(i));
-            }
-        });
-        g.clearGroups();
-        return g;
-    }
-    const _turfDebrisGeo = turfGeo(_debrisGeo), _turfPebbleGeo = _pebbleGeo;
     function pieceMesh(mats, size) {
         const mat = mats[Math.floor(Math.random() * mats.length)];
         const small = size < 0.95;
-        let geo;
-        if (mat.userData.turf) {
-            // Needs the plain cube's box UV layout to split top (grass) from
-            // sides (soil) - turfGeo doesn't know how to do that on the
-            // round-cube asset's own irregular UVs.
-            geo = small ? _turfPebbleGeo : _turfDebrisGeo;
-        } else {
-            const bucket = small ? _roundCubeSmall : _roundCubeBig;
-            geo = bucket.length ? bucket[Math.floor(Math.random() * bucket.length)] : (small ? _pebbleGeo : _debrisGeo);
-        }
+        const bucket = mat.userData.turf
+            ? (small ? _roundCubeSmallTurf : _roundCubeBigTurf)
+            : (small ? _roundCubeSmall : _roundCubeBig);
+        const geo = bucket.length ? bucket[Math.floor(Math.random() * bucket.length)] : (small ? _pebbleGeo : _debrisGeo);
         const m = new THREE.Mesh(geo, mat);
         m.scale.setScalar(size);
         m.raycast = () => {};
@@ -14472,7 +14493,9 @@ export function startGame(CharacterClass) {
         const mats = new Set([_splashMat]);
         sorts.forEach(([site, later]) => debrisMats(site, later).forEach(m => mats.add(m)));
         mats.forEach(mat => {
-            const m = new THREE.Mesh(mat.userData.turf ? _turfPebbleGeo : _pebbleGeo, mat);
+            // Geometry doesn't matter for a shader precompile - _pebbleGeo
+            // for all of them is enough to warm the material/shader combo.
+            const m = new THREE.Mesh(_pebbleGeo, mat);
             m.frustumCulled = false;
             m.raycast = () => {};
             group.add(m);
