@@ -23268,6 +23268,10 @@ export function startGame(CharacterClass) {
     // setBuildDeleteTarget below); deleteNearestBuildObject just acts on
     // this rather than re-measuring from the character.
     let _buildDeleteTarget = null;
+    // Fence-only "run" tool: first tap on build-btn-run records this as
+    // the start point, a second tap fills a straight line of fence
+    // between it and wherever the gizmo is then - see placeFenceRun.
+    let buildRunStart = null;
     const buildBtn = document.getElementById('build-btn');
     const objectPlaceBtn = document.getElementById('object-place-btn');
     // --- B button, voxel levels only: places an OBJECT (not terrain - see
@@ -23450,6 +23454,51 @@ export function startGame(CharacterClass) {
         }
     }
     if (buildDeleteEl) buildDeleteEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); deleteNearestBuildObject(); });
+    // Preview line shown between buildRunStart and the current gizmo
+    // while a run is pending - same outline trick as the other gizmos,
+    // a thin box stretched/rotated to span the two points each frame.
+    const buildRunLine = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1),
+        new THREE.MeshBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.6 }));
+    buildRunLine.renderOrder = 998;
+    buildRunLine.visible = false;
+    buildRunLine.raycast = () => {};
+    addOutlineRecursive(buildRunLine, 0x000000, 1.25);
+    scene.add(buildRunLine);
+    // Fills a straight line of fence between start and end, spaced by the
+    // fence's own rail length so consecutive segments read as one
+    // connected run, each rotated to face along the line rather than
+    // whatever B's own auto/manual rotation currently has.
+    const FENCE_RUN_SPACING = 1.3;
+    function placeFenceRun(start, end) {
+        const delta = _tempVec1.copy(end).sub(start);
+        const dist = delta.length();
+        if (dist < 0.1) return;
+        const dir = delta.normalize();
+        const rotY = Math.atan2(dir.x, dir.z);
+        const entry = PLACE_OBJECTS.find(e => e.kind === 'fence');
+        const count = Math.max(1, Math.round(dist / FENCE_RUN_SPACING));
+        for (let i = 0; i <= count; i++) {
+            const mesh = entry.make();
+            mesh.position.copy(start).lerp(end, count === 0 ? 0 : i / count);
+            mesh.position.y += entry.liftY;
+            mesh.rotation.y = rotY;
+            levelGroup.add(mesh);
+            collidables.push(mesh);
+            _placedBuildObjects.push({ mesh, kind: 'fence', carryEntry: null });
+        }
+        window.playSound?.('placeSoil');
+    }
+    const buildRunEl = document.getElementById('build-btn-run');
+    if (buildRunEl) buildRunEl.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        if (!buildTargetPoint) return;
+        if (!buildRunStart) {
+            buildRunStart = buildTargetPoint.clone();
+        } else {
+            placeFenceRun(buildRunStart, buildTargetPoint.clone());
+            buildRunStart = null;
+        }
+    });
     const buildRotateEl = document.getElementById('build-btn-rotate');
     const BUILD_ROTATE_STEP_PX = 30; // pixels of drag per 45° step
     let buildRotateActiveX = 0, buildRotateActivePointerId = null;
@@ -31117,9 +31166,16 @@ export function startGame(CharacterClass) {
                     // grid says it should be. Without this an object could
                     // float just enough to fall, gain velocity, and (for
                     // the jar) shatter on landing.
+                    // Capped to within one cube of the idealized height -
+                    // a corner/edge right at a step or a ledge's own drop-
+                    // off can have nothing directly below it for several
+                    // cubes, and un-capped this dragged the object down
+                    // onto whatever surface was found first, however far.
                     _buildRaycaster.set(_buildFallbackPoint.set(snapPos.x, snapPos.y + cs, snapPos.z), _downVec);
                     const groundHits = _buildRaycaster.intersectObject(mesh, false);
-                    if (groundHits.length) snapPos.y = groundHits[0].point.y;
+                    if (groundHits.length && Math.abs(groundHits[0].point.y - snapPos.y) <= cs) {
+                        snapPos.y = groundHits[0].point.y;
+                    }
                     buildTargetType = bestEntry.type; buildTargetAxis = bestEntry.axis;
                     buildTargetPoint = snapPos;
                     // Precision indicator: a short bar along the edge's own
@@ -31166,10 +31222,29 @@ export function startGame(CharacterClass) {
                     objectPlaceBtn.style.display = 'flex';
                     if (buildDeleteEl) buildDeleteEl.style.display = 'flex';
                     if (buildRotateEl) buildRotateEl.style.display = 'flex';
+                    const isFence = PLACE_OBJECTS[buildObjectIdx].kind === 'fence';
+                    if (buildRunEl) buildRunEl.style.display = isFence ? 'flex' : 'none';
+                    if (isFence && buildRunStart && buildTargetPoint) {
+                        const mid = _buildFallbackPoint.copy(buildRunStart).add(buildTargetPoint).multiplyScalar(0.5);
+                        const dist = buildRunStart.distanceTo(buildTargetPoint);
+                        buildRunLine.position.copy(mid);
+                        buildRunLine.scale.set(0.05, 0.05, Math.max(0.01, dist));
+                        buildRunLine.lookAt(buildTargetPoint);
+                        buildRunLine.visible = true;
+                    } else {
+                        buildRunLine.visible = false;
+                        // Not fence any more, or mode just turned off -
+                        // a pending start point from a different object
+                        // would be confusing to keep around silently.
+                        if (!isFence) buildRunStart = null;
+                    }
                 } else {
                     objectPlaceBtn.style.display = 'none';
                     if (buildDeleteEl) buildDeleteEl.style.display = 'none';
                     if (buildRotateEl) buildRotateEl.style.display = 'none';
+                    if (buildRunEl) buildRunEl.style.display = 'none';
+                    buildRunLine.visible = false;
+                    buildRunStart = null;
                 }
                 buildBtn.classList.toggle('active', onVoxelLevel() && buildPlacingMode);
             } else if (isHoldingMovable || window.isCarryingObj || window.isCarryStarting || window.isCarryDropping) {

@@ -494,6 +494,14 @@
         #build-btn-rotate { position: absolute; width: 22px; height: 22px; border-radius: 50%; display: none; justify-content: center; align-items: center;
             border: 1.5px solid rgba(255,255,255,0.4); background: rgba(70, 110, 180, 0.75);
             color: #fff; font-size: 13px; touch-action: none; cursor: pointer; z-index: 10; }
+        /* Fence-only run tool - tap to drop a start point, tap again (after
+         walking) to fill a straight line of fence between the two. Shown
+         only while object-place-btn's own current selection is 'fence'
+         (see the per-frame block in game_js.js), in addition to B's mode
+         being on. */
+        #build-btn-run { position: absolute; width: 22px; height: 22px; border-radius: 50%; display: none; justify-content: center; align-items: center;
+            border: 1.5px solid rgba(255,255,255,0.4); background: rgba(150, 120, 60, 0.8);
+            color: #fff; font-size: 14px; touch-action: none; cursor: pointer; z-index: 10; }
         /* B takes Pickaxe's old spot, Pickaxe drops to right under it.
            B and Mine are mutually exclusive now (only one mode at a time,
            by request - see their own toggles in game_js.js), so
@@ -509,6 +517,7 @@
         body.voxel-build-ui #object-place-btn { right: 175px; bottom: 200px; left: auto; }
         body.voxel-build-ui #build-btn-delete { right: 195px; bottom: 145px; left: auto; }
         body.voxel-build-ui #build-btn-rotate  { right: 150px; bottom: 145px; left: auto; }
+        body.voxel-build-ui #build-btn-run     { right: 175px; bottom: 172px; left: auto; }
         #throw-btn { position: absolute; bottom: 100px; right: 155px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 13px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); touch-action: none; cursor: pointer; z-index: 10; background: rgba(255, 50, 50, 0.8); }
         #reset-cam-btn { position: absolute; bottom: 180px; left: 45px; width: 24px; height: 24px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.3); touch-action: none; cursor: pointer; z-index: 10; background: rgba(100, 100, 255, 0.15); }
         /* Hidden by default (see window.punchButtonEnabled in game_js.js,
@@ -674,6 +683,7 @@
         body.ui-alt.voxel-build-ui #object-place-btn { bottom: 290px; right: 75px; left: auto; }
         body.ui-alt.voxel-build-ui #build-btn-delete { bottom: 235px; right: 100px; left: auto; }
         body.ui-alt.voxel-build-ui #build-btn-rotate  { bottom: 235px; right: 75px; left: auto; }
+        body.ui-alt.voxel-build-ui #build-btn-run     { bottom: 262px; right: 75px; left: auto; }
         /* Place/dig nudged a bit further toward the edge, by request. */
         body.ui-alt.voxel-build-ui #place-btn { right: 75px; }
         body.ui-alt.voxel-build-ui #dig-btn   { right: 75px; }
@@ -723,10 +733,11 @@
             body.ui-alt.voxel-build-ui #object-place-btn { bottom: 245px; right: 120px; left: auto; }
             body.ui-alt.voxel-build-ui #build-btn-delete { bottom: 245px; right: 175px; left: auto; }
             body.ui-alt.voxel-build-ui #build-btn-rotate  { bottom: 245px; right: 150px; left: auto; }
+            body.ui-alt.voxel-build-ui #build-btn-run     { bottom: 245px; right: 195px; left: auto; }
             body.ui-alt.voxel-build-ui #place-btn { right: 160px; }
             body.ui-alt.voxel-build-ui #dig-btn   { right: 105px; }
         }
-        #punch-btn:active, #jump-btn:active, #reset-cam-btn:active, #build-btn:active, #hold-btn:active, #carry-btn:active, #drop-btn:active, #throw-btn:active, #mine-btn:active, #dig-btn:active, #place-btn:active, #object-place-btn:active, #build-btn-delete:active, #build-btn-rotate:active { opacity: 0.8; transform: scale(0.95); }
+        #punch-btn:active, #jump-btn:active, #reset-cam-btn:active, #build-btn:active, #hold-btn:active, #carry-btn:active, #drop-btn:active, #throw-btn:active, #mine-btn:active, #dig-btn:active, #place-btn:active, #object-place-btn:active, #build-btn-delete:active, #build-btn-rotate:active, #build-btn-run:active { opacity: 0.8; transform: scale(0.95); }
 
         .ledge-hint-container { position: absolute; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity 0.2s; border-radius: 50%; overflow: hidden; }
         .ledge-hint-line { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: rgba(255, 0, 0, 0.2); transform: translateX(-50%); }
@@ -2135,6 +2146,10 @@
          own material swipe) cycles window._placeObjects (Fence/Jar); a
          plain tap places the current one at the gizmo. -->
     <div id="object-place-btn"><span id="object-place-btn-label"></span><img id="object-place-btn-icon" alt=""><span id="object-place-btn-arrow-left">&#9664;</span><span id="object-place-btn-arrow-right">&#9654;</span></div>
+    <!-- Fence only. Tap once to drop a start point, walk, tap again to
+         fill a straight run of fence between the two - see
+         placeFenceRun/buildRunStart in game_js.js. -->
+    <div id="build-btn-run">&#8942;</div>
     <!-- Deletes whichever placed-via-B object (fence/jar) is nearest the
          character - see deleteNearestBuildObject in game_js.js. Shown
          alongside object-place-btn, same condition. -->
