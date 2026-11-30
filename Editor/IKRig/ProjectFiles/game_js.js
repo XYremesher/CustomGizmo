@@ -17122,6 +17122,27 @@ export function startGame(CharacterClass) {
         g.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
         return g;
     }
+    // Corrects a fence post's Y to the real terrain right under it -
+    // height only, no tilt (the tilt attempt was reverted; it read the
+    // ground right at an edge/corner's own bevel and produced visibly
+    // wrong results twice). A run's own points are all at one fixed
+    // start Y (see fenceRunPath), which can be a little off the true
+    // local height even on an otherwise flat run, leaving posts
+    // floating - this is what "a bit far, floating in the air" was.
+    // Capped to one cube so a stray far-away surface (down a slope,
+    // across a gap) can't drag a post down to it.
+    const _postGroundRay = new THREE.Raycaster();
+    const _postGroundOrigin = new THREE.Vector3();
+    function snapPostHeightToGround(posRef) {
+        const m = voxelMeshBuilder.getMesh();
+        if (!m) return;
+        const cs = voxelMeshBuilder.cubeSize;
+        _postGroundRay.set(_postGroundOrigin.set(posRef.x, posRef.y + cs, posRef.z), _downVec);
+        const hits = _postGroundRay.intersectObject(m, false);
+        if (hits.length && Math.abs(hits[0].point.y - posRef.y) <= cs) {
+            posRef.y = hits[0].point.y;
+        }
+    }
     function spawnForestJars(x, y, z) {
         const n = FOREST_JAR_COLS * FOREST_JAR_ROWS;
         for (let i = 0; i < n; i++) {
@@ -23329,6 +23350,7 @@ export function startGame(CharacterClass) {
         }
         const mesh = makeHexPost();
         mesh.position.copy(pos);
+        snapPostHeightToGround(mesh.position);
         levelGroup.add(mesh);
         collidables.push(mesh);
         const entry = { mesh, kind: 'fence-post', carryEntry: null };
@@ -23594,31 +23616,15 @@ export function startGame(CharacterClass) {
     // How close the gizmo has to be to a placed object before it counts as
     // "aimed at" for highlight/delete purposes (per-frame block below).
     const BUILD_DELETE_RANGE = 1.5;
-    // Single fence placement's own span, posts centered FENCE_SPAN apart
-    // along its facing - matches the old single-piece fence's own width.
-    const FENCE_SPAN = 1.3;
+    // Fence no longer places through here at all, by request - the main
+    // object-place button now runs the same start/commit two-tap flow
+    // the dedicated run button used to (see objectPlaceBtn's pointerup
+    // below), even for what used to be "just one" fence. This function
+    // is for every OTHER kind now.
     function placeBuildObject() {
         if (!buildTargetPoint) return;
         const entry = PLACE_OBJECTS[buildObjectIdx];
         const rotY = buildFinalRotationY();
-        if (entry.kind === 'fence') {
-            // Post+rail, same system placeFenceRun uses - a single fence
-            // is just a 2-post, 1-rail run with a fixed span instead of
-            // one measured between two taps. Sharing getOrCreatePost
-            // means placing one of these next to an existing post (its
-            // own or a run's) reuses it instead of leaving two separate
-            // posts standing where only one should be.
-            const dir = _tempVec1.set(Math.cos(rotY), 0, -Math.sin(rotY));
-            const a = buildTargetPoint.clone().addScaledVector(dir, -FENCE_SPAN / 2);
-            const b = buildTargetPoint.clone().addScaledVector(dir, FENCE_SPAN / 2);
-            const postA = getOrCreatePost(a), postB = getOrCreatePost(b);
-            const rail = makeRailBetween(postA.mesh.position, postB.mesh.position);
-            levelGroup.add(rail);
-            collidables.push(rail);
-            _placedBuildObjects.push({ mesh: rail, kind: 'fence', carryEntry: null, postA, postB });
-            window.playSound?.('placeSoil');
-            return;
-        }
         const mesh = entry.make();
         mesh.position.copy(buildTargetPoint);
         mesh.position.y += entry.liftY;
@@ -23750,7 +23756,7 @@ export function startGame(CharacterClass) {
     // something else is, and even a generous local area is a few
     // hundred nodes at most, trivial for the plain O(V^2) Dijkstra scan
     // below to chew through once.
-    function buildFenceGraph(minCx, maxCx, minCz, maxCz, cs, parentPos) {
+    function buildFenceGraph(minCx, maxCx, minCz, maxCz, gy, cs, parentPos) {
         const h = cs * 0.5;
         const nodeMap = new Map(), nodeList = [], adj = [];
         function getNode(x, z) {
@@ -23766,6 +23772,12 @@ export function startGame(CharacterClass) {
         }
         for (let cx = minCx; cx <= maxCx; cx++) {
             for (let cz = minCz; cz <= maxCz; cz++) {
+                // Real voxel data, same gate the grid overlay and the
+                // single-point aim use - without it the path could cut
+                // through a cell that's empty on this layer, carrying a
+                // run straight off the edge into open air (exactly what
+                // "fence continued from outside" was).
+                if (!voxelMeshBuilder.voxels.has(`${cx},${gy},${cz}`)) continue;
                 const x = cx * cs + parentPos.x, z = cz * cs + parentPos.z;
                 const c1 = getNode(x - h, z - h), c2 = getNode(x + h, z - h),
                     c3 = getNode(x + h, z + h), c4 = getNode(x - h, z + h);
@@ -23821,7 +23833,16 @@ export function startGame(CharacterClass) {
         const maxCx = Math.min(Math.ceil(Math.max(start.x, end.x) / cs) + 1, Math.ceil(start.x / cs) + FENCE_RUN_MAX_CELLS);
         const minCz = Math.max(Math.floor(Math.min(start.z, end.z) / cs) - 1, Math.floor(start.z / cs) - FENCE_RUN_MAX_CELLS);
         const maxCz = Math.min(Math.ceil(Math.max(start.z, end.z) / cs) + 1, Math.ceil(start.z / cs) + FENCE_RUN_MAX_CELLS);
-        const graph = buildFenceGraph(minCx, maxCx, minCz, maxCz, cs, parentPos);
+        // start/end are both already on B's one locked layer (see
+        // _buildBodyLayer) - round start.y the same way the per-frame
+        // block derives gy, rather than re-reading _buildBodyLayer
+        // directly, so this still works if ever called with a point
+        // that didn't come from that exact lock.
+        const gy = Math.round((start.y - parentPos.y) / cs);
+        const graph = buildFenceGraph(minCx, maxCx, minCz, maxCz, gy, cs, parentPos);
+        // Nothing solid on this layer anywhere in range - nearestGraphNode/
+        // dijkstraPath both assume at least one node exists.
+        if (!graph.nodeList.length) return null;
         const startId = nearestGraphNode(graph, start.x, start.z);
         const endId = nearestGraphNode(graph, end.x, end.z);
         const path = dijkstraPath(graph, startId, endId);
@@ -23849,9 +23870,14 @@ export function startGame(CharacterClass) {
         }
         window.playSound?.('placeSoil');
     }
-    const buildRunEl = document.getElementById('build-btn-run');
-    if (buildRunEl) buildRunEl.addEventListener('pointerdown', (e) => {
-        e.stopPropagation();
+    // First tap sets the run's start point, second commits the run
+    // between it and wherever the gizmo currently sits - fence's ONLY
+    // placement path now (see objectPlaceBtn's pointerup and
+    // placeBuildObject's own comment), not a separate button's gesture
+    // any more. Kept as its own function since build-btn-run (now
+    // always hidden) still wires to it too, in case that slot gets
+    // reused for another object kind later.
+    function startOrCommitFenceRun() {
         if (!buildTargetPoint) return;
         if (!buildRunStart) {
             buildRunStart = buildTargetPoint.clone();
@@ -23859,6 +23885,11 @@ export function startGame(CharacterClass) {
             placeFenceRun(buildRunStart, buildTargetPoint.clone());
             buildRunStart = null;
         }
+    }
+    const buildRunEl = document.getElementById('build-btn-run');
+    if (buildRunEl) buildRunEl.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        startOrCommitFenceRun();
     });
     const buildRotateEl = document.getElementById('build-btn-rotate');
     const BUILD_ROTATE_STEP_PX = 30; // pixels of drag per 45° step
@@ -23926,7 +23957,13 @@ export function startGame(CharacterClass) {
         if (e.pointerId !== objectActivePointerId) return;
         objectPlaceBtn.releasePointerCapture(e.pointerId);
         objectActivePointerId = null;
-        if (!objectDragged) placeBuildObject();
+        if (objectDragged) return;
+        // Fence has no immediate single-object placement any more, by
+        // request - the main button runs the same start/commit flow the
+        // dedicated run button used to (startOrCommitFenceRun), so even
+        // "just one" fence is a 2-tap run of length 1.
+        if (PLACE_OBJECTS[buildObjectIdx].kind === 'fence') startOrCommitFenceRun();
+        else placeBuildObject();
     });
     objectPlaceBtn.addEventListener('pointercancel', () => { objectActivePointerId = null; });
     function placeCube(position) {
@@ -31658,14 +31695,23 @@ export function startGame(CharacterClass) {
                         buildGizmoEdge.visible = false;
                     }
                     // Ghost preview of the actual selected object, at the
-                    // same lift/rotation placing it for real would use.
+                    // same lift/rotation placing it for real would use -
+                    // skipped for fence, by request: a single floating
+                    // fence-shaped ghost was confusing now that one tap
+                    // never places a complete object any more (it only
+                    // sets the run's start/end point - see
+                    // objectPlaceBtn's pointerup). The run-line ghost
+                    // (showBuildRunLine) is the only preview fence gets,
+                    // and only once a start point exists.
                     const kind = PLACE_OBJECTS[buildObjectIdx].kind;
-                    for (const k in _buildGhosts) _buildGhosts[k].visible = (k === kind);
-                    const ghost = getBuildGhost(kind);
-                    ghost.position.copy(snapPos);
-                    ghost.position.y += PLACE_OBJECTS[buildObjectIdx].liftY;
-                    ghost.rotation.y = buildFinalRotationY();
-                    ghost.visible = true;
+                    for (const k in _buildGhosts) _buildGhosts[k].visible = false;
+                    if (kind !== 'fence') {
+                        const ghost = getBuildGhost(kind);
+                        ghost.position.copy(snapPos);
+                        ghost.position.y += PLACE_OBJECTS[buildObjectIdx].liftY;
+                        ghost.rotation.y = buildFinalRotationY();
+                        ghost.visible = true;
+                    }
                     // Whichever already-placed object the gizmo is nearest
                     // (if any, within range) is the delete target - outlined
                     // so it's clear what the X button would remove.
@@ -31699,7 +31745,11 @@ export function startGame(CharacterClass) {
                     if (buildDeleteEl) buildDeleteEl.style.display = 'flex';
                     if (buildRotateEl) buildRotateEl.style.display = 'flex';
                     const isFence = PLACE_OBJECTS[buildObjectIdx].kind === 'fence';
-                    if (buildRunEl) buildRunEl.style.display = isFence ? 'flex' : 'none';
+                    // No longer its own button - objectPlaceBtn now runs
+                    // this same start/commit flow directly for fence
+                    // (see its pointerup below), freeing this slot for a
+                    // future object kind that wants it.
+                    if (buildRunEl) buildRunEl.style.display = 'none';
                     if (isFence && buildRunStart && buildTargetPoint) {
                         // Same lattice path placeFenceRun will actually
                         // build from, so the preview is never a surprise
