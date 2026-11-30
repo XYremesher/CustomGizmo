@@ -24484,7 +24484,13 @@ export function startGame(CharacterClass) {
         // tight limit rejected those spots and pulled the drop all the way
         // back to the player's own feet.
         const MAX_STEP_DOWN = reach;
+        // The voxel terrain is its own mesh, never a member of
+        // collidables (that's the stairs-level object system) - without
+        // it here, dropping anything in a voxel level found "nothing
+        // below" every candidate and fell all the way back to the
+        // player's own feet instead of the real ground beneath it.
         const probeTargets = collidables.filter(c => c !== heldCarryable);
+        if (onVoxelLevel() && voxelMeshBuilder.getMesh()) probeTargets.push(voxelMeshBuilder.getMesh());
         let fallback = null;
         // Why each candidate distance was passed over, for _dbgLastDrop. Cheap
         // (a few short strings on a button press) and it is the difference
@@ -31056,25 +31062,33 @@ export function startGame(CharacterClass) {
                     camera.getWorldDirection(_buildAimDir);
                     _buildRaycaster.set(camera.position, _buildAimDir);
                     const hits = mesh ? _buildRaycaster.intersectObject(mesh, false) : [];
-                    // Capped to "the voxel you're basically standing at",
-                    // by request - aiming slightly off a near cell used to
-                    // sometimes skip past it onto a far one instead (where
-                    // a corner you actually wanted could even miss the
-                    // terrain's own near-cell bevel geometry). Camera-
-                    // distance, not character-distance, since that's what
-                    // the ray itself is measuring - the two differ only by
-                    // the camera's own fixed rig offset.
+                    // Capped to "the voxel you're basically standing at", by
+                    // request - measured from the CHARACTER, not the
+                    // camera: the camera rig sits a fixed ~13 units behind,
+                    // so hits[0].distance (camera to hit) is never under
+                    // that regardless of how close the hit really is to the
+                    // player, and the cap was rejecting every real hit and
+                    // silently running on the fallback branch alone.
                     const BUILD_AIM_MAX_RANGE = cs * 2.2;
                     let hitPoint;
-                    if (hits.length && hits[0].distance <= BUILD_AIM_MAX_RANGE) {
-                        hitPoint = hits[0].point;
+                    if (hits.length && hits[0].point.distanceTo(char.group.position) <= BUILD_AIM_MAX_RANGE) {
+                        // Nudged a hair along the NEGATIVE face normal - a
+                        // raycast hit lands exactly ON a cell's boundary
+                        // face, and gx/gy/gz below rounds that to the
+                        // nearest cell index, which is unstable right on a
+                        // 0.5 boundary (flips to the cell on the far side
+                        // of the surface on a coin toss). Pushing slightly
+                        // into the solid first resolves it the same way on
+                        // every axis, not just vertically.
+                        const n = hits[0].face.normal.clone().transformDirection(hits[0].object.matrixWorld);
+                        hitPoint = hits[0].point.clone().addScaledVector(n, -0.02);
                     } else {
                         const dcx = char.group.position.x - camera.position.x;
                         const dcz = char.group.position.z - camera.position.z;
                         const dlen = Math.sqrt(dcx * dcx + dcz * dcz) || 1;
                         hitPoint = _buildFallbackPoint.set(
                             char.group.position.x + (dcx / dlen) * cs,
-                            char.group.position.y,
+                            char.group.position.y - 0.02,
                             char.group.position.z + (dcz / dlen) * cs);
                     }
                     const gx = Math.round((hitPoint.x - parentPos.x) / cs);
@@ -31084,7 +31098,14 @@ export function startGame(CharacterClass) {
                     let best = Infinity, bestEntry = SNAP_OFFSETS[0];
                     for (let i = 0; i < SNAP_OFFSETS.length; i++) {
                         _buildSnapCandidate.copy(SNAP_OFFSETS[i].offset).multiplyScalar(cs * 0.5).add(_buildCellCenter);
-                        const d = _buildSnapCandidate.distanceToSquared(hitPoint);
+                        // Center gets a slight edge (literally) - with 21
+                        // candidates and only one of them a true center,
+                        // a hit square in a face's middle usually had
+                        // several same-face edges/corners tie or beat it
+                        // by a hair, which made the cell's own center all
+                        // but unreachable. This still loses to a clearly
+                        // closer edge/corner.
+                        const d = _buildSnapCandidate.distanceToSquared(hitPoint) * (SNAP_OFFSETS[i].type === 'center' ? 0.5 : 1);
                         if (d < best) { best = d; bestEntry = SNAP_OFFSETS[i]; }
                     }
                     const snapPos = _buildSnapCandidate.copy(bestEntry.offset).multiplyScalar(cs * 0.5).add(_buildCellCenter).clone();
