@@ -14346,26 +14346,40 @@ export function startGame(CharacterClass) {
     (function loadRoundCubeDebris() {
         // Dresses each piece the same way the old plain cube/sphere always
         // were instead of keeping Blender's own arbitrary unwrap: U/V come
-        // from whichever two axes the vertex's own normal faces least, the
-        // same projection a box's own faces use, so the tiled dirt/sand/
-        // stone textures read at the scale the rest of the debris system
-        // already assumes.
-        function boxProjectUV(geo) {
-            geo.computeBoundingBox();
-            const bb = geo.boundingBox, size = new THREE.Vector3();
-            bb.getSize(size);
-            const pos = geo.attributes.position, norm = geo.attributes.normal;
+        // from local position, picked from whichever two axes the face
+        // normal faces least - the same projection a box's own faces use,
+        // so the tiled dirt/sand/stone textures read at real-world scale
+        // (a bigger piece shows proportionally more of the tile, same as
+        // the terrain itself does) instead of every piece showing the same
+        // fixed crop regardless of size.
+        //
+        // De-indexed FIRST: picking the axis from the smoothed per-vertex
+        // normal (this mesh is rounded, not flat-faced) let two triangles
+        // sharing a seam vertex disagree on which axis that vertex should
+        // use, smearing the texture across the curve. One flat face normal
+        // per triangle, shared by its own 3 corners (never the shared
+        // indexed copy another triangle also reads), removes that - the
+        // seam is now a clean break between faces instead of a warped
+        // gradient through one.
+        function boxProjectUV(geoIn) {
+            const geo = geoIn.toNonIndexed();
+            const pos = geo.attributes.position;
             const uv = new Float32Array(pos.count * 2);
-            for (let i = 0; i < pos.count; i++) {
-                const x = (pos.getX(i) - bb.min.x) / (size.x || 1);
-                const y = (pos.getY(i) - bb.min.y) / (size.y || 1);
-                const z = (pos.getZ(i) - bb.min.z) / (size.z || 1);
-                const nx = Math.abs(norm.getX(i)), ny = Math.abs(norm.getY(i)), nz = Math.abs(norm.getZ(i));
-                if (ny >= nx && ny >= nz) { uv[i * 2] = x; uv[i * 2 + 1] = z; }
-                else if (nx >= nz) { uv[i * 2] = z; uv[i * 2 + 1] = y; }
-                else { uv[i * 2] = x; uv[i * 2 + 1] = y; }
+            const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(),
+                e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), n = new THREE.Vector3();
+            for (let t = 0; t < pos.count; t += 3) {
+                a.fromBufferAttribute(pos, t); b.fromBufferAttribute(pos, t + 1); c.fromBufferAttribute(pos, t + 2);
+                n.crossVectors(e1.subVectors(c, b), e2.subVectors(a, b)).normalize();
+                const nx = Math.abs(n.x), ny = Math.abs(n.y), nz = Math.abs(n.z);
+                for (let k = 0; k < 3; k++) {
+                    const i = t + k, x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+                    if (ny >= nx && ny >= nz) { uv[i * 2] = x; uv[i * 2 + 1] = z; }
+                    else if (nx >= nz) { uv[i * 2] = z; uv[i * 2 + 1] = y; }
+                    else { uv[i * 2] = x; uv[i * 2 + 1] = y; }
+                }
             }
             geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+            return geo;
         }
         // Same turf trick the old cube's removed turfGeo used - a grass
         // band read on top-facing surface and a soil band on bottom-facing
@@ -14387,10 +14401,10 @@ export function startGame(CharacterClass) {
             const pieces = [];
             gltf.scene.traverse(child => {
                 if (!child.isMesh || child.name === 'RoundCubeFormReference') return;
-                const geo = child.geometry.clone();
+                let geo = child.geometry.clone();
                 geo.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(0, 0, 0), child.quaternion, child.scale));
                 geo.center();
-                boxProjectUV(geo);
+                geo = boxProjectUV(geo);
                 geo.computeBoundingSphere();
                 pieces.push(geo);
             });
@@ -14470,9 +14484,19 @@ export function startGame(CharacterClass) {
         const bucket = mat.userData.turf
             ? (small ? _roundCubeSmallTurf : _roundCubeBigTurf)
             : (small ? _roundCubeSmall : _roundCubeBig);
-        const geo = bucket.length ? bucket[Math.floor(Math.random() * bucket.length)] : (small ? _pebbleGeo : _debrisGeo);
+        const fromGlb = bucket.length > 0;
+        const geo = fromGlb ? bucket[Math.floor(Math.random() * bucket.length)] : (small ? _pebbleGeo : _debrisGeo);
         const m = new THREE.Mesh(geo, mat);
-        m.scale.setScalar(size);
+        // The GLB pieces already carry real xs/S/M/L size variety baked in -
+        // `size` still decides which bucket (so a burst still mixes small
+        // and big chunks the way it always did), but on top of that only a
+        // mild instance jitter now, not the old 0.4-1.5 squash/stretch. That
+        // old range fought the asset's own proportions and made same-bucket
+        // pieces read as randomly inconsistent sizes instead of a
+        // believable mixed rubble pile. The fallback (before the GLB has
+        // loaded) keeps the old behaviour, since it's the only thing
+        // tuned for that geometry's scale.
+        m.scale.setScalar(fromGlb ? 0.85 + Math.random() * 0.3 : size);
         m.raycast = () => {};
         return m;
     }
