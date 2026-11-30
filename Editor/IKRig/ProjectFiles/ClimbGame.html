@@ -447,6 +447,10 @@
         #voxel-map { overflow: hidden; position: absolute; inset: 0; display: none; justify-content: center; align-items: center; background: rgba(10, 14, 22, 0.8); z-index: 30; touch-action: none; }
         #voxel-map canvas { image-rendering: pixelated; border: 2px solid #fff; }
         #mine-btn.active { background: rgba(60, 180, 60, 0.9); border-color: rgba(255, 255, 255, 0.8); box-shadow: 0 0 8px rgba(100, 255, 100, 0.6); }
+        /* B's placing-mode toggle (voxel levels), same convention as mine's
+           - lit while buildPlacingMode is on (see the per-frame sync in
+           game_js.js), color matched to the dot gizmo itself (0xffe14d). */
+        body.voxel-build-ui #build-btn.active { background: rgba(255, 196, 20, 0.85); border-color: rgba(255, 255, 255, 0.8); box-shadow: 0 0 8px rgba(255, 196, 20, 0.6); }
         #dig-btn { position: absolute; bottom: 200px; right: 195px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 12px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); touch-action: none; cursor: pointer; z-index: 10; background: rgba(150, 110, 60, 0.8); }
         #place-btn { position: absolute; bottom: 255px; right: 195px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 11px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); touch-action: none; cursor: pointer; z-index: 10; background: rgba(80, 160, 80, 0.8); }
         /* Map / B / Pickaxe, stacked top to bottom, while a voxel level is
@@ -459,9 +463,27 @@
            already on top. */
         body.voxel-build-ui #build-btn { right: 195px; bottom: 310px; }
         body.voxel-build-ui #mine-btn  { bottom: 255px; }
-        body.voxel-build-ui #place-btn { bottom: 200px; }
-        body.voxel-build-ui #dig-btn   { bottom: 145px; }
+        /* A bit further right than dig/place's own right:195px, by request. */
+        body.voxel-build-ui #place-btn { bottom: 200px; right: 175px; }
+        body.voxel-build-ui #dig-btn   { bottom: 145px; right: 175px; }
         body.voxel-build-ui #drop-btn  { bottom: 90px; }
+        /* B's plain 'B' label only shows OUTSIDE voxel levels (its own
+           stairs-level box-build icon); the voxel-only sub-elements
+           (object label/icon/arrows - see updateBuildBtnLook/toggleBuildBtnLabel
+           in game_js.js) are the reverse. Laid out by hand rather than
+           flex, since the arrows sit at the button's left/right EDGES
+           (half outside its circle, like a carousel's) rather than inline
+           with the label/icon in the middle. */
+        #build-btn-label, #build-btn-icon, #build-btn-arrow-left, #build-btn-arrow-right { display: none; }
+        body.voxel-build-ui #build-btn-b { display: none; }
+        body.voxel-build-ui #build-btn-label { display: block; position: absolute; top: 4px; left: 0; right: 0; text-align: center; font-size: 8px; letter-spacing: 0.5px; }
+        /* Empty placeholder - a future per-object icon lands here; sized
+           and positioned but deliberately blank (no src) until then. */
+        body.voxel-build-ui #build-btn-icon { display: block; position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%); width: 16px; height: 16px; }
+        body.voxel-build-ui #build-btn-arrow-left,
+        body.voxel-build-ui #build-btn-arrow-right { display: flex; justify-content: center; align-items: center; position: absolute; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; font-size: 9px; color: rgba(255,255,255,0.85); z-index: 1; }
+        body.voxel-build-ui #build-btn-arrow-left  { left: -14px; }
+        body.voxel-build-ui #build-btn-arrow-right { right: -14px; }
         #throw-btn { position: absolute; bottom: 100px; right: 155px; width: 45px; height: 45px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.4); display: none; justify-content: center; align-items: center; color: white; font-family: monospace; font-weight: bold; font-size: 13px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); touch-action: none; cursor: pointer; z-index: 10; background: rgba(255, 50, 50, 0.8); }
         #reset-cam-btn { position: absolute; bottom: 180px; left: 45px; width: 24px; height: 24px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.3); touch-action: none; cursor: pointer; z-index: 10; background: rgba(100, 100, 255, 0.15); }
         /* Hidden by default (see window.punchButtonEnabled in game_js.js,
@@ -623,6 +645,9 @@
            game_js.js). dig/place are untouched; nothing asked to move them. */
         body.ui-alt.voxel-build-ui #build-btn { bottom: 345px; right: 27px; left: auto; width: 45px; height: 45px; }
         body.ui-alt.voxel-build-ui #map-btn   { bottom: 400px; right: 27px; }
+        /* Place/dig nudged a bit further toward the edge, by request. */
+        body.ui-alt.voxel-build-ui #place-btn { right: 75px; }
+        body.ui-alt.voxel-build-ui #dig-btn   { right: 75px; }
 
         /* Landscape mode: right thumb position is lower. Centre the move stick
            and position the buttons where the thumb naturally falls. */
@@ -663,6 +688,8 @@
                horizontal-row spots. dig/place stay in their row. */
             body.ui-alt.voxel-build-ui #build-btn { bottom: 300px; right: 65px; width: 38px; height: 38px; }
             body.ui-alt.voxel-build-ui #map-btn   { bottom: 355px; right: 65px; }
+            body.ui-alt.voxel-build-ui #place-btn { right: 160px; }
+            body.ui-alt.voxel-build-ui #dig-btn   { right: 105px; }
         }
         #punch-btn:active, #jump-btn:active, #reset-cam-btn:active, #build-btn:active, #hold-btn:active, #carry-btn:active, #drop-btn:active, #throw-btn:active, #mine-btn:active, #dig-btn:active, #place-btn:active { opacity: 0.8; transform: scale(0.95); }
 
@@ -2053,7 +2080,17 @@
         </div>
     </div>
     <div id="jump-btn">JUMP</div>
-    <div id="build-btn">B</div>
+    <!-- Voxel levels only (see body.voxel-build-ui): places an object from
+         window._placeObjects (Fence/Jar for now) instead of B's own
+         stairs-level box-build behaviour. #build-btn-label sits at the top
+         (set from updateBuildBtnLook in game_js.js); #build-btn-icon is an
+         empty placeholder for a future per-object icon, bottom-centre;
+         the two arrows are separate tap targets (left/right through the
+         object list) so they don't fight the main button's own
+         toggle/hold-to-place/hold-to-rotate-camera gesture. All three are
+         hidden outside voxel levels the same way the button's own old 'B'
+         text is (toggleBuildBtnLabel in game_js.js). -->
+    <div id="build-btn"><span id="build-btn-b">B</span><span id="build-btn-label"></span><img id="build-btn-icon" alt=""><span id="build-btn-arrow-left">&#9664;</span><span id="build-btn-arrow-right">&#9654;</span></div>
     <div id="hold-btn">HOLD</div>
     <div id="carry-btn">CARRY
         <!-- The pickup wait, drawn the way the punch button draws a swing.
