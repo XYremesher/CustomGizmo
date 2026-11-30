@@ -1903,6 +1903,19 @@ export function startGame(CharacterClass) {
         const cs = voxelMeshBuilder.cubeSize, p = m.parent ? m.parent.position : { x: 0, y: 0, z: 0 };
         return voxelMeshBuilder.voxels.has(`${Math.round((x - p.x) / cs)},${Math.round((y - p.y) / cs)},${Math.round((z - p.z) / cs)}`);
     }
+    // A cell belongs to a layer only if it's actually the EXPOSED TOP of
+    // it there - solid grid coordinates alone, used by B's build system
+    // (grid overlay/single-point aim/the fence run's lattice), aren't
+    // enough: the same gy index can be solid somewhere else in the level
+    // simply because more terrain is stacked on top of it there (buried,
+    // not a walkable surface), and a run's path could cross straight
+    // through a patch like that - landing posts somewhere real but
+    // nowhere near "our ground level", with nothing wrong by the plain
+    // solidity check alone. Same has()-then-has(y+1) idiom voxelFlatAt
+    // already uses elsewhere in the file.
+    function isWalkableVoxelCell(cx, gy, cz) {
+        return voxelMeshBuilder.voxels.has(`${cx},${gy},${cz}`) && !voxelMeshBuilder.voxels.has(`${cx},${gy + 1},${cz}`);
+    }
     // A ledge-top ray that starts inside a stacked cube sees no outer face
     // (the voxel mesh is one-sided) and reports some surface INSIDE the level.
     // The grid knows better: everything from just above the "ledge" up to
@@ -23596,8 +23609,13 @@ export function startGame(CharacterClass) {
                 // does, which used to let the grid (and a snap point on
                 // it) bleed onto the step below. A cell with no voxel at
                 // this exact layer isn't part of it, however close its
-                // real surface happens to measure.
-                if (!voxelMeshBuilder.voxels.has(`${cx},${gy0},${cz}`)) continue;
+                // real surface happens to measure. isWalkableVoxelCell,
+                // not a plain voxels.has - this gy index can be solid
+                // elsewhere simply because more terrain sits stacked on
+                // top of it there (buried, not an exposed surface), and
+                // plain solidity alone let the grid treat a patch like
+                // that as part of this layer too.
+                if (!isWalkableVoxelCell(cx, gy0, cz)) continue;
                 const x = cx * cs + parentPos.x, z = cz * cs + parentPos.z;
                 // One ground sample per CELL (not per vertex - 9x cheaper
                 // at this radius) at its own center, applied to all of
@@ -23715,6 +23733,17 @@ export function startGame(CharacterClass) {
         }
     }
     function deleteNearestBuildObject() {
+        // X cancels a pending fence run instead, by request, while one
+        // is open - the real post startOrCommitFenceRun planted for the
+        // start point goes too, so cancelling actually undoes the
+        // operation rather than leaving that post stray.
+        if (buildRunStart) {
+            const startPost = _postRegistry.find(p => p.mesh.position.distanceTo(buildRunStart) < POST_MERGE_EPS);
+            buildRunStart = null;
+            if (startPost) removeBuildEntry(startPost);
+            hideBuildRunLine();
+            return;
+        }
         if (!_buildDeleteTarget) return;
         const target = _buildDeleteTarget;
         setBuildDeleteTarget(null);
@@ -23845,12 +23874,15 @@ export function startGame(CharacterClass) {
         }
         for (let cx = minCx; cx <= maxCx; cx++) {
             for (let cz = minCz; cz <= maxCz; cz++) {
-                // Real voxel data, same gate the grid overlay and the
-                // single-point aim use - without it the path could cut
-                // through a cell that's empty on this layer, carrying a
-                // run straight off the edge into open air (exactly what
-                // "fence continued from outside" was).
-                if (!voxelMeshBuilder.voxels.has(`${cx},${gy},${cz}`)) continue;
+                // isWalkableVoxelCell, same gate the grid overlay and
+                // the single-point aim use - plain solidity alone let
+                // the path cut through a cell that's empty on this
+                // layer (carrying a run straight off the edge into open
+                // air, "fence continued from outside") OR through one
+                // that's solid at this gy only because it's BURIED under
+                // more terrain elsewhere in the level - landing posts on
+                // real ground, just nowhere near the player's own layer.
+                if (!isWalkableVoxelCell(cx, gy, cz)) continue;
                 const x = cx * cs + parentPos.x, z = cz * cs + parentPos.z;
                 const c1 = getNode(x - h, z - h), c2 = getNode(x + h, z - h),
                     c3 = getNode(x + h, z + h), c4 = getNode(x - h, z + h);
@@ -31675,12 +31707,12 @@ export function startGame(CharacterClass) {
                     // no valid target this frame - the grid/gizmo simply
                     // don't show, rather than inventing one off the wrong
                     // step.
-                    let cellValid = voxelMeshBuilder.voxels.has(`${gx},${gy},${gz}`);
+                    let cellValid = isWalkableVoxelCell(gx, gy, gz);
                     if (!cellValid) {
                         let bestCellD = Infinity;
                         for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
                             const cx = gx + dx, cz = gz + dz;
-                            if (!voxelMeshBuilder.voxels.has(`${cx},${gy},${cz}`)) continue;
+                            if (!isWalkableVoxelCell(cx, gy, cz)) continue;
                             const cxw = cx * cs + parentPos.x, czw = cz * cs + parentPos.z;
                             const d = (cxw - hitPoint.x) * (cxw - hitPoint.x) + (czw - hitPoint.z) * (czw - hitPoint.z);
                             if (d < bestCellD) { bestCellD = d; gx = cx; gz = cz; cellValid = true; }
