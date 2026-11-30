@@ -17068,15 +17068,16 @@ export function startGame(CharacterClass) {
     // Swap this for a real model whenever one shows up; nothing downstream
     // cares which it is, only that makeFallbackFence() returns an Object3D.
     function makeFallbackFence() {
-        // 1.3x the original - "a bit bigger", by request.
+        // 1.3x the original, then a further ~20% taller on top - "a bit
+        // bigger" then "a bit taller", by request.
         const g = new THREE.Group();
         const mat = new THREE.MeshStandardMaterial({ color: 0x8a6240, roughness: 0.9 });
-        const post = new THREE.BoxGeometry(0.1, 0.78, 0.1);
+        const post = new THREE.BoxGeometry(0.1, 0.95, 0.1);
         const rail = new THREE.BoxGeometry(1.3, 0.09, 0.065);
         [-0.6, 0.6].forEach(px => {
-            const m = new THREE.Mesh(post, mat); m.position.set(px, 0.39, 0); g.add(m);
+            const m = new THREE.Mesh(post, mat); m.position.set(px, 0.475, 0); g.add(m);
         });
-        [0.58, 0.26].forEach(py => {
+        [0.70, 0.32].forEach(py => {
             const m = new THREE.Mesh(rail, mat); m.position.set(0, py, 0); g.add(m);
         });
         g.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
@@ -23393,7 +23394,36 @@ export function startGame(CharacterClass) {
         const step = Math.PI / 4;
         return Math.round(cameraTheta / step) * step;
     }
+    // Fence only: if there's already a placed fence close enough to read
+    // as "the one this new piece continues", face toward/away from it
+    // (same atan2 the run tool uses) instead of whatever the camera
+    // happens to be pointed at - so individually placing fence around a
+    // single voxel (one tap per side) still lines up edge to edge, the
+    // way the run tool's own line always does. Null if nothing's close
+    // enough to align to.
+    // A bit wider than the fence's own 1.3-unit width, by request, so
+    // consecutive run segments show a visible gap rather than touching
+    // edges - also doubles as the align-to-neighbor search radius below.
+    const FENCE_RUN_SPACING = 1.7;
+    const FENCE_ALIGN_RANGE = FENCE_RUN_SPACING * 1.5;
+    function nearbyFenceAlignRotationY(targetPoint) {
+        let best = FENCE_ALIGN_RANGE, nearest = null;
+        for (const entry of _placedBuildObjects) {
+            if (entry.kind !== 'fence') continue;
+            const d = entry.mesh.position.distanceTo(targetPoint);
+            if (d < best) { best = d; nearest = entry; }
+        }
+        if (!nearest) return null;
+        const dir = _tempVec1.copy(targetPoint).sub(nearest.mesh.position);
+        if (dir.lengthSq() < 0.0001) return nearest.mesh.rotation.y;
+        dir.normalize();
+        return Math.atan2(-dir.z, dir.x);
+    }
     function buildFinalRotationY() {
+        if (PLACE_OBJECTS[buildObjectIdx].kind === 'fence' && buildTargetPoint) {
+            const aligned = nearbyFenceAlignRotationY(buildTargetPoint);
+            if (aligned !== null) return aligned + buildManualRotationY;
+        }
         return buildAutoRotationY() + buildManualRotationY;
     }
     // stopPropagation so tapping an arrow (half outside the button's own
@@ -23468,7 +23498,6 @@ export function startGame(CharacterClass) {
     // fence's own rail length so consecutive segments read as one
     // connected run, each rotated to face along the line rather than
     // whatever B's own auto/manual rotation currently has.
-    const FENCE_RUN_SPACING = 1.3;
     function placeFenceRun(start, end) {
         const delta = _tempVec1.copy(end).sub(start);
         const dist = delta.length();
