@@ -23296,11 +23296,16 @@ export function startGame(CharacterClass) {
     // the camera needs no button at all, and the button adds a diagonal
     // on top when wanted.
     let buildManualRotationY = 0;
-    // Last known-good ground layer under the character (see the per-frame
-    // block's own downward raycast) - only fallen back to on a frame
-    // where that ray somehow finds nothing, so placement doesn't just
-    // vanish for an instant.
-    let _buildBodyLayer = null;
+    // Locked ground layer under the character (see the per-frame block's
+    // own downward raycast) - sticky on purpose. Standing right at a
+    // step's edge, the ray can land on either side of it from one frame
+    // to the next on nothing more than which way the character's feet
+    // happen to be facing that instant, and switching on a single frame
+    // of that read as two grids/placements fighting over the same spot,
+    // one a layer off the other. A new reading has to repeat
+    // BUILD_LAYER_CONFIRM_FRAMES times in a row before it's trusted.
+    let _buildBodyLayer = null, _buildBodyLayerCandidate = null, _buildBodyLayerCandidateCount = 0;
+    const BUILD_LAYER_CONFIRM_FRAMES = 12;
     const _buildRaycaster = new THREE.Raycaster();
     const _buildAimDir = new THREE.Vector3(), _buildCellCenter = new THREE.Vector3(),
         _buildSnapCandidate = new THREE.Vector3(), _buildFallbackPoint = new THREE.Vector3(),
@@ -31440,26 +31445,46 @@ export function startGame(CharacterClass) {
                     // Locked to the character's OWN layer rather than read
                     // from the aim hit, by request - placement should never
                     // land a level above or below where the player actually
-                    // is. Measured directly: a straight-down ray from above
-                    // the character's own head onto the terrain finds the
-                    // real surface they're standing on, nudged a hair along
-                    // its own face normal first (same trick the aim hit
-                    // uses) so landing exactly on a cell's boundary face
-                    // doesn't round to whichever side of it wins a coin
-                    // toss. This replaced an inference from the character's
-                    // raw height plus a hysteresis lock, which was still
-                    // settling a layer low.
-                    _buildRaycaster.set(_buildGridRayOrigin.set(char.group.position.x, char.group.position.y + cs, char.group.position.z), _downVec);
+                    // is. Measured directly: a straight-down ray onto the
+                    // terrain finds the real surface the character is
+                    // standing on. Cast from their own CELL'S CENTER, not
+                    // their literal X/Z - standing close enough to a
+                    // bevelled edge/corner, the solid geometry right under
+                    // their exact feet can already have rounded away,
+                    // which let the ray fall straight through to the
+                    // layer below. A cell's center is never bevelled away
+                    // like that.
+                    //
+                    // Sticky (BUILD_LAYER_CONFIRM_FRAMES) rather than
+                    // trusted outright - standing right at a step's own
+                    // edge, which side the ray lands on can flip from one
+                    // frame to the next on nothing more than which way the
+                    // feet happen to be facing, and switching on a single
+                    // frame read as two grids/placements fighting over the
+                    // same spot, one a layer off the other.
+                    const charCellX = Math.round((char.group.position.x - parentPos.x) / cs) * cs + parentPos.x;
+                    const charCellZ = Math.round((char.group.position.z - parentPos.z) / cs) * cs + parentPos.z;
+                    _buildRaycaster.set(_buildGridRayOrigin.set(charCellX, char.group.position.y + cs, charCellZ), _downVec);
                     const underHits = mesh ? _buildRaycaster.intersectObject(mesh, false) : [];
-                    let gy;
+                    let gy = _buildBodyLayer;
                     if (underHits.length) {
                         const un = underHits[0].face.normal.clone().transformDirection(underHits[0].object.matrixWorld);
                         const underY = underHits[0].point.y - un.y * 0.02;
-                        gy = Math.round((underY - parentPos.y) / cs);
-                        _buildBodyLayer = gy;
-                    } else if (_buildBodyLayer !== null) {
+                        const measured = Math.round((underY - parentPos.y) / cs);
+                        if (_buildBodyLayer === null) {
+                            _buildBodyLayer = measured;
+                        } else if (measured !== _buildBodyLayer) {
+                            if (measured === _buildBodyLayerCandidate) _buildBodyLayerCandidateCount++;
+                            else { _buildBodyLayerCandidate = measured; _buildBodyLayerCandidateCount = 1; }
+                            if (_buildBodyLayerCandidateCount >= BUILD_LAYER_CONFIRM_FRAMES) {
+                                _buildBodyLayer = measured;
+                                _buildBodyLayerCandidateCount = 0;
+                            }
+                        } else {
+                            _buildBodyLayerCandidateCount = 0;
+                        }
                         gy = _buildBodyLayer;
-                    } else {
+                    } else if (_buildBodyLayer === null) {
                         gy = Math.round((char.group.position.y - parentPos.y) / cs);
                     }
                     const gz = Math.round((hitPoint.z - parentPos.z) / cs);
@@ -31494,19 +31519,27 @@ export function startGame(CharacterClass) {
                     // float just enough to fall, gain velocity, and (for
                     // the jar) shatter on landing.
                     //
-                    // Done BEFORE the corner pull-in below, at the TRUE
-                    // corner X/Z, not the pulled-in one - sampling ground
-                    // height at the pulled-in spot (further from the real
-                    // edge, so less bevel-rounded) read as a visible height
-                    // mismatch against the neighboring side-edge objects,
-                    // which do sample right at their own true position.
+                    // Sampled a little inward of the TRUE edge/corner
+                    // X/Z, not right at it - a steep bevel's own slope at
+                    // the literal boundary can read well below the flat
+                    // top it's rounding off, dragging the object down the
+                    // slope instead of leaving it near the top of the
+                    // radius the way it visually should sit. The SAME
+                    // 0.85 pull for both edge and corner (not just
+                    // corner's own separate, larger spacing pull-in
+                    // below) keeps the two sampling at the same relative
+                    // distance from center, so they still land at a
+                    // matching height.
                     //
                     // Capped to within one cube of the idealized height -
                     // a corner/edge right at a step or a ledge's own drop-
                     // off can have nothing directly below it for several
                     // cubes, and un-capped this dragged the object down
                     // onto whatever surface was found first, however far.
-                    _buildRaycaster.set(_buildFallbackPoint.set(snapPos.x, snapPos.y + cs, snapPos.z), _downVec);
+                    const groundSampleScale = bestEntry.type === 'center' ? 1 : 0.85;
+                    const sampleX = _buildCellCenter.x + (snapPos.x - _buildCellCenter.x) * groundSampleScale;
+                    const sampleZ = _buildCellCenter.z + (snapPos.z - _buildCellCenter.z) * groundSampleScale;
+                    _buildRaycaster.set(_buildFallbackPoint.set(sampleX, snapPos.y + cs, sampleZ), _downVec);
                     const groundHits = _buildRaycaster.intersectObject(mesh, false);
                     if (groundHits.length && Math.abs(groundHits[0].point.y - snapPos.y) <= cs) {
                         snapPos.y = groundHits[0].point.y;
@@ -31567,7 +31600,7 @@ export function startGame(CharacterClass) {
                     buildGridDots.visible = false;
                     for (const k in _buildGhosts) _buildGhosts[k].visible = false;
                     buildTargetPoint = null;
-                    _buildBodyLayer = null;
+                    _buildBodyLayer = null; _buildBodyLayerCandidate = null; _buildBodyLayerCandidateCount = 0;
                     setBuildDeleteTarget(null);
                 }
                 if (onVoxelLevel() && buildPlacingMode) {
@@ -31613,7 +31646,8 @@ export function startGame(CharacterClass) {
                 digBtn.style.display = 'none'; digTargetVoxel = null;
                 placeBtn.style.display = 'none'; placeTargetVoxel = null;
                 if (_digIndicator) _digIndicator.visible = false;
-                buildGizmoDot.visible = false; buildGizmoEdge.visible = false; buildTargetPoint = null; _buildBodyLayer = null;
+                buildGizmoDot.visible = false; buildGizmoEdge.visible = false; buildTargetPoint = null;
+                _buildBodyLayer = null; _buildBodyLayerCandidate = null; _buildBodyLayerCandidateCount = 0;
                 buildGridLines.visible = false; buildGridDots.visible = false;
                 for (const k in _buildGhosts) _buildGhosts[k].visible = false;
                 setBuildDeleteTarget(null);
