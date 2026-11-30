@@ -23239,16 +23239,20 @@ export function startGame(CharacterClass) {
 
     let isBuilding = false, canPlace = false, buildStartY = 0, buildHeightOffset = 0, buildActivePointerId = null;
     // B (object placement, voxel levels only - see buildBtn's own voxel
-    // branch below). buildPlacingMode is the toggle; _buildLayer is the
-    // same "measured body height, held until it clearly moves on" trick
-    // _mineLayer uses, kept separate so toggling mine mode on/off can't
-    // reset B's own layer out from under it.
-    let buildPlacingMode = false;
+    // branch below). No persistent toggle - the gizmo shows live for as
+    // long as the button is held (buildActivePointerId !== null), same as
+    // mine-btn's own cube now does. _buildLayer is the same "measured
+    // body height, held until it clearly moves on" trick _mineLayer uses,
+    // kept separate so toggling mine mode on/off can't reset B's own
+    // layer out from under it.
     let _buildLayer = null;
     let buildTargetPoint = null; // THREE.Vector3 world position of the snapped gizmo, or null
     let buildObjectIdx = 0;
-    const _buildCellCenter = new THREE.Vector3(), _buildAimDir = new THREE.Vector3(), _buildSnapCandidate = new THREE.Vector3();
-    const _buildAimRay = new THREE.Ray();
+    const _buildCellCenter = new THREE.Vector3(), _buildAimDir = new THREE.Vector3();
+    // Placed via B - {mesh, kind, carryEntry} - carryEntry is the matching
+    // carryables[] entry for a jar (null for the fence), so the X button
+    // can fully undo either kind.
+    const _placedBuildObjects = [];
     const buildBtn = document.getElementById('build-btn');
     // --- B button, voxel levels only: places an OBJECT (not terrain - see
     // Place/dig above for that), swiped between like Place's materials.
@@ -23279,6 +23283,7 @@ export function startGame(CharacterClass) {
     const buildLabelEl = document.getElementById('build-btn-label');
     const buildArrowLeftEl = document.getElementById('build-btn-arrow-left');
     const buildArrowRightEl = document.getElementById('build-btn-arrow-right');
+    const buildDeleteEl = document.getElementById('build-btn-delete');
     function updateBuildBtnLook() {
         if (buildLabelEl) buildLabelEl.textContent = PLACE_OBJECTS[buildObjectIdx].label;
     }
@@ -23289,13 +23294,14 @@ export function startGame(CharacterClass) {
     }
     // stopPropagation so tapping an arrow (half outside the button's own
     // circle, see the CSS) can't also register as the main button's own
-    // toggle/place tap.
+    // drag/place gesture.
     if (buildArrowLeftEl) buildArrowLeftEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); cycleBuildObject(-1); });
     if (buildArrowRightEl) buildArrowRightEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); cycleBuildObject(1); });
     // Places whatever PLACE_OBJECTS[buildObjectIdx] currently is at the
     // gizmo's last snapped position. Jar is registered exactly like every
     // other jar in the game (spawnForestJars' own pattern, carryable
-    // again afterward); the fence placeholder is static scenery.
+    // again afterward); the fence placeholder is static scenery. Tracked
+    // in _placedBuildObjects so the X button has something to undo.
     function placeBuildObject() {
         if (!buildTargetPoint) return;
         const entry = PLACE_OBJECTS[buildObjectIdx];
@@ -23303,20 +23309,45 @@ export function startGame(CharacterClass) {
         mesh.position.copy(buildTargetPoint);
         levelGroup.add(mesh);
         collidables.push(mesh);
+        let carryEntry = null;
         if (entry.kind === 'jar') {
             mesh.userData.isCarryable = true;
             mesh.userData.isJar = true;
-            const carryJar = { mesh, velocity: new THREE.Vector3(), isCarried: false, wasThrown: false, netId: nextCarryNetId++, restStatic: true };
-            carryables.push(carryJar);
-            addCarryableDebugHelper(carryJar);
+            carryEntry = { mesh, velocity: new THREE.Vector3(), isCarried: false, wasThrown: false, netId: nextCarryNetId++, restStatic: true };
+            carryables.push(carryEntry);
+            addCarryableDebugHelper(carryEntry);
         }
+        _placedBuildObjects.push({ mesh, kind: entry.kind, carryEntry });
         window.playSound?.('placeSoil');
     }
-    // A tap toggles placing mode on, then places on every tap after that
-    // (mirrors how mine-mode's own dig/place buttons "stay up" for
-    // repeated use); a horizontal drag past BUILD_DRAG_THRESHOLD instead
-    // rotates the camera for as long as it's held (mine-btn's own trick,
-    // reused here) and is not a tap, so it neither toggles nor places.
+    // Removes whichever of _placedBuildObjects (anything placed through B,
+    // this session) is nearest the character, within reach - a plain undo,
+    // not aimed through the gizmo, since the gizmo is only live while B is
+    // actively held and the delete button is a separate tap.
+    const BUILD_DELETE_RANGE = 3.0;
+    function deleteNearestBuildObject() {
+        let best = BUILD_DELETE_RANGE, bestIdx = -1;
+        for (let i = 0; i < _placedBuildObjects.length; i++) {
+            const d = char.group.position.distanceTo(_placedBuildObjects[i].mesh.position);
+            if (d < best) { best = d; bestIdx = i; }
+        }
+        if (bestIdx === -1) return;
+        const { mesh, carryEntry } = _placedBuildObjects[bestIdx];
+        _placedBuildObjects.splice(bestIdx, 1);
+        levelGroup.remove(mesh);
+        const ci = collidables.indexOf(mesh);
+        if (ci !== -1) collidables.splice(ci, 1);
+        if (carryEntry) {
+            const cj = carryables.indexOf(carryEntry);
+            if (cj !== -1) carryables.splice(cj, 1);
+        }
+    }
+    if (buildDeleteEl) buildDeleteEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); deleteNearestBuildObject(); });
+    // No persistent toggle: the gizmo is live for as long as the button is
+    // held (see buildActivePointerId in the per-frame targeting block). A
+    // horizontal drag past BUILD_DRAG_THRESHOLD cycles the object list
+    // ONCE per gesture (same latched swipe Place's own material picker
+    // uses) instead of placing; release with no such drag places.
     const BUILD_DRAG_THRESHOLD = 10;
     let buildActiveX = 0, buildDragged = false;
     buildBtn.addEventListener('pointerdown', (e) => {
@@ -23331,11 +23362,11 @@ export function startGame(CharacterClass) {
     buildBtn.addEventListener('pointermove', (e) => {
         if (e.pointerId !== buildActivePointerId) return;
         if (onVoxelLevel()) {
+            if (buildDragged) return;
             const dx = e.clientX - buildActiveX;
-            if (!buildDragged && Math.abs(dx) < BUILD_DRAG_THRESHOLD) return;
+            if (Math.abs(dx) < BUILD_DRAG_THRESHOLD) return;
             buildDragged = true;
-            cameraTheta -= dx * (0.005 * window.dragRotateSensitivity);
-            buildActiveX = e.clientX;
+            cycleBuildObject(dx > 0 ? 1 : -1);
             return;
         }
         if (isBuilding) buildHeightOffset = Math.round((buildStartY - e.clientY) / 30) * cubeSize;
@@ -23361,10 +23392,7 @@ export function startGame(CharacterClass) {
         buildBtn.releasePointerCapture(e.pointerId);
         buildActivePointerId = null;
         if (onVoxelLevel()) {
-            if (!buildDragged) {
-                if (!buildPlacingMode) buildPlacingMode = true;
-                else placeBuildObject();
-            }
+            if (!buildDragged) placeBuildObject();
             return;
         }
         if (isBuilding) {
@@ -26082,11 +26110,6 @@ export function startGame(CharacterClass) {
     let _minePointerDown = false;
     let _minePointerStartY = 0;
     let _mineYAtDrag = 0;
-    // B (object placement, voxel levels only - see buildBtn's own voxel
-    // branch further down). buildPlacingMode is the toggle; _buildLayer is
-    // the same "measured body height, held until it clearly moves on"
-    // trick _mineLayer uses, kept separate so toggling mine mode on/off
-    // can't reset B's own layer out from under it.
     // carry-tick probe scratch - see the block that writes window.carryTickReport
     const _ctLocal = new THREE.Vector3(), _ctPrevLocal = new THREE.Vector3();
     const _ctPrevGroup = new THREE.Vector3(), _ctGroupV = new THREE.Vector3();
@@ -30768,7 +30791,12 @@ export function startGame(CharacterClass) {
                 // voxel exists at the cube; ADD when the slot is empty.
                 if ((currentLevel === 'local_voxel' || isGridVoxelLevel()) && voxelMeshBuilder.getMesh()) {
                     if (mineBtn) mineBtn.style.display = 'flex';
-                    if (voxelEditMode) {
+                    // _minePointerDown shows the cube the instant the button
+                    // is pressed/dragged, without waiting for a completed
+                    // tap to actually toggle voxelEditMode on - by request.
+                    // Letting go without that tap (a drag, dy>=8) leaves
+                    // voxelEditMode exactly as it was, same as always.
+                    if (voxelEditMode || _minePointerDown) {
                         const cs = voxelMeshBuilder.cubeSize;
                         const mesh = voxelMeshBuilder.getMesh();
                         const parentPos = mesh.parent ? mesh.parent.position : { x: 0, y: 0, z: 0 };
@@ -30827,14 +30855,19 @@ export function startGame(CharacterClass) {
                     }
                 }
 
-                // B (object placement). Same "cell follows the camera
-                // live" targeting mine-mode's own cube uses just above,
-                // but narrowed from the whole cell down to the single
-                // SNAP_OFFSETS point nearest the camera's own sightline -
-                // nearest-point-to-RAY rather than nearest-point-to-camera,
-                // so looking straight at a far corner still finds it over
-                // a near one off to the side.
-                if (onVoxelLevel() && buildPlacingMode) {
+                // B (object placement). Same "cell follows the camera live"
+                // targeting mine-mode's own cube uses just above, but
+                // narrowed from the whole cell down to the single
+                // SNAP_OFFSETS point whose direction from the cell's
+                // center best agrees with the camera's own look direction
+                // (highest dot product) - a direction match, not a
+                // nearest-point-to-ray distance match. The candidates sit
+                // barely half a cube from the camera/character cluster, so
+                // distance-to-ray picked whichever point was simply closest
+                // to the RAY'S ORIGIN (almost always one right by the
+                // character's own head) rather than the one actually being
+                // looked toward; direction has no such bias.
+                if (onVoxelLevel() && buildActivePointerId !== null) {
                     const cs = voxelMeshBuilder.cubeSize;
                     const mesh = voxelMeshBuilder.getMesh();
                     const parentPos = mesh.parent ? mesh.parent.position : { x: 0, y: 0, z: 0 };
@@ -30849,12 +30882,10 @@ export function startGame(CharacterClass) {
                     const gy = _buildLayer, gz = Math.round((twz - parentPos.z) / cs);
                     _buildCellCenter.set(gx * cs + parentPos.x, gy * cs + parentPos.y, gz * cs + parentPos.z);
                     camera.getWorldDirection(_buildAimDir);
-                    _buildAimRay.set(camera.position, _buildAimDir);
-                    let best = Infinity, bestOffset = SNAP_OFFSETS[0];
+                    let best = -Infinity, bestOffset = SNAP_OFFSETS[0];
                     for (let i = 0; i < SNAP_OFFSETS.length; i++) {
-                        _buildSnapCandidate.copy(SNAP_OFFSETS[i]).multiplyScalar(cs * 0.5).add(_buildCellCenter);
-                        const d = _buildAimRay.distanceToPoint(_buildSnapCandidate);
-                        if (d < best) { best = d; bestOffset = SNAP_OFFSETS[i]; }
+                        const score = SNAP_OFFSETS[i].dot(_buildAimDir);
+                        if (score > best) { best = score; bestOffset = SNAP_OFFSETS[i]; }
                     }
                     buildGizmo.position.copy(bestOffset).multiplyScalar(cs * 0.5).add(_buildCellCenter);
                     buildGizmo.visible = true;
@@ -30864,7 +30895,7 @@ export function startGame(CharacterClass) {
                     buildTargetPoint = null;
                     _buildLayer = null;
                 }
-                buildBtn.classList.toggle('active', buildPlacingMode && onVoxelLevel());
+                buildBtn.classList.toggle('active', onVoxelLevel() && buildActivePointerId !== null);
             } else if (isHoldingMovable || window.isCarryingObj || window.isCarryStarting || window.isCarryDropping) {
                 holdBtn.style.display = isHoldingMovable ? 'flex' : 'none';
                 carryBtn.style.display = 'none';
