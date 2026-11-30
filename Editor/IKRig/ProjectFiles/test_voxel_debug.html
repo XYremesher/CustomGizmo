@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Voxel Diagnostic - Loading Game</title>
+    <style>
+        body { 
+            font-family: monospace; 
+            margin: 0; 
+            display: flex;
+            height: 100vh;
+        }
+        #game {
+            flex: 1;
+            border-right: 2px solid #ccc;
+        }
+        #status {
+            width: 300px;
+            overflow-y: auto;
+            background: #f8f8f8;
+            padding: 15px;
+            white-space: pre-wrap;
+            word-break: break-all;
+            font-size: 12px;
+        }
+        .ready { color: green; font-weight: bold; }
+        .failed { color: red; font-weight: bold; }
+        .pending { color: orange; }
+    </style>
+</head>
+<body>
+    <iframe id="game" src="ClimbGame.html?skin=1&level=local_voxel"></iframe>
+    <div id="status">
+        <strong>Status:</strong>
+        <div id="info">Waiting for game to load...</div>
+    </div>
+    
+    <script>
+    function checkStatus() {
+        const gameFrame = document.getElementById('game');
+        const infoDiv = document.getElementById('info');
+        
+        try {
+            const gameWindow = gameFrame.contentWindow;
+            
+            // Check the loading conditions
+            const overlayHidden = !!gameWindow.gameReadyOverlayHidden;
+            let charLoaded = 'unknown';
+            try {
+                // Try to access char.isLoaded via window.localChar
+                charLoaded = gameWindow.localChar && gameWindow.localChar.isLoaded ? true : false;
+            } catch (e) {
+                charLoaded = 'error: ' + e.message;
+            }
+            
+            const readyWaitT = gameWindow._readyWaitT || 0;
+            const readyWaitMax = gameWindow.READY_WAIT_MAX || 0;
+            let castReady = 'unknown';
+            try {
+                castReady = readyWaitT > readyWaitMax || (gameWindow.companions && gameWindow.aiBots && gameWindow.companions.every(r => r.comp && r.comp.isLoaded) && gameWindow.aiBots.every(r => r.bot && r.bot.isLoaded));
+            } catch (e) {
+                castReady = 'error: ' + e.message;
+            }
+            const propsReady = gameWindow._cubesLoaded || readyWaitT > readyWaitMax;
+            
+            const info = {
+                timestamp: new Date().toISOString(),
+                windowStartLevel: gameWindow.startLevel || 'undefined',
+                cubesLoaded: gameWindow._cubesLoaded || false,
+                voxelWorkerReady: gameWindow._voxelWorkerReady !== undefined ? gameWindow._voxelWorkerReady : '?',
+                terrainGenInProgress: gameWindow._voxelTerrainGenInProgress || false,
+                // Loading conditions
+                overlayHidden: overlayHidden,
+                charLoaded: charLoaded,
+                propsReady: propsReady,
+                castReady: castReady,
+                readyWaitT: readyWaitT.toFixed(1),
+                readyWaitMax: readyWaitMax,
+                // Debug
+                "localChar exists": !!gameWindow.localChar,
+                "_cubesLoaded": gameWindow._cubesLoaded
+            };
+            
+            let statusClass = 'pending';
+            if (overlayHidden) statusClass = 'ready';
+            else if (gameWindow._voxelWorkerFailed) statusClass = 'failed';
+            
+            infoDiv.className = statusClass;
+            infoDiv.textContent = JSON.stringify(info, null, 2);
+        } catch (e) {
+            infoDiv.textContent = 'Error: ' + e.message;
+        }
+        
+        // Update every 500ms
+        setTimeout(checkStatus, 500);
+    }
+    
+    // Start checking after a moment
+    setTimeout(checkStatus, 2000);
+    </script>
+</body>
+</html>

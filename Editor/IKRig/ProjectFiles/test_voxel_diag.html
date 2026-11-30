@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Voxel Diagnostic</title>
+    <style>
+        body { font-family: monospace; white-space: pre; margin: 20px; }
+        #status { background: #f0f0f0; padding: 10px; border-radius: 5px; }
+        .ready { color: green; }
+        .failed { color: red; }
+        .pending { color: orange; }
+    </style>
+</head>
+<body>
+    <h1>Voxel Loading Diagnostic</h1>
+    <div id="status" class="pending">Loading...</div>
+    
+    <script>
+    async function checkStatus() {
+        const status = document.getElementById('status');
+        
+        const info = {
+            timestamp: new Date().toISOString(),
+            windowStartLevel: window.startLevel || 'undefined',
+            currentLevel: window.currentLevel || 'undefined',
+            cubesLoaded: window._cubesLoaded || false,
+            voxelWorkerReady: window._voxelWorkerReady !== undefined ? window._voxelWorkerReady : 'unknown',
+            voxelWorkerFailed: window._voxelWorkerFailed || 'none',
+            hasVoxelData: !!window._voxelArchipelagoData,
+            voxelDataSize: window._voxelArchipelagoData ? (window._voxelArchipelagoData.voxels ? window._voxelArchipelagoData.voxels.size : '?') : 0
+        };
+        
+        let statusClass = 'pending';
+        if (info.cubesLoaded) statusClass = 'ready';
+        else if (info.voxelWorkerFailed !== 'none') statusClass = 'failed';
+        
+        status.className = statusClass;
+        status.textContent = JSON.stringify(info, null, 2);
+        
+        // Update every second
+        setTimeout(checkStatus, 1000);
+    }
+    
+    // Start checking after a moment to let game load
+    setTimeout(checkStatus, 2000);
+    </script>
+</body>
+</html>
