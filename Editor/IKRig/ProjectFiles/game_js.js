@@ -23259,7 +23259,8 @@ export function startGame(CharacterClass) {
     let buildManualRotationY = 0;
     const _buildRaycaster = new THREE.Raycaster();
     const _buildAimDir = new THREE.Vector3(), _buildCellCenter = new THREE.Vector3(),
-        _buildSnapCandidate = new THREE.Vector3(), _buildFallbackPoint = new THREE.Vector3();
+        _buildSnapCandidate = new THREE.Vector3(), _buildFallbackPoint = new THREE.Vector3(),
+        _buildGridRayOrigin = new THREE.Vector3();
     // Placed via B - {mesh, kind, carryEntry} - carryEntry is the matching
     // carryables[] entry for a jar (null for the fence), so the X button
     // can fully undo either kind.
@@ -23460,12 +23461,28 @@ export function startGame(CharacterClass) {
     // (not the pulled-in ones placeBuildObject's own corner snap uses),
     // so adjacent cells' diagonals meet exactly at shared points instead
     // of leaving a gap - this is a guide, not a placement target.
-    function updateBuildGrid(gx0, gy0, gz0, cs, parentPos) {
+    function updateBuildGrid(gx0, gy0, gz0, cs, parentPos, mesh) {
         const linePos = [], dotPos = [];
-        const h = cs * 0.5, y = gy0 * cs + parentPos.y + h;
+        const h = cs * 0.5, idealY = gy0 * cs + parentPos.y + h;
         for (let cx = gx0 - BUILD_GRID_RADIUS; cx <= gx0 + BUILD_GRID_RADIUS; cx++) {
             for (let cz = gz0 - BUILD_GRID_RADIUS; cz <= gz0 + BUILD_GRID_RADIUS; cz++) {
                 const x = cx * cs + parentPos.x, z = cz * cs + parentPos.z;
+                // One ground sample per CELL (not per vertex - 9x cheaper
+                // at this radius) at its own center, applied to all of
+                // that cell's vertices - a guide only has to follow the
+                // terrain's overall contour across cells of different
+                // height, not each cell's own bevel detail, and the old
+                // flat idealY read as a grid hanging in the air over any
+                // slope/step instead of lying on the ground.
+                let y = idealY;
+                // A dedicated scratch, not _buildFallbackPoint - that one
+                // can BE hitPoint by reference (the fallback branch above
+                // assigns it, doesn't copy it), and this function runs
+                // before hitPoint's last read further down; reusing it
+                // here would silently corrupt hitPoint for that read.
+                _buildRaycaster.set(_buildGridRayOrigin.set(x, idealY + cs, z), _downVec);
+                const hit = mesh ? _buildRaycaster.intersectObject(mesh, false) : [];
+                if (hit.length && Math.abs(hit[0].point.y - idealY) <= cs) y = hit[0].point.y;
                 const c1 = [x - h, y, z - h], c2 = [x + h, y, z - h], c3 = [x + h, y, z + h], c4 = [x - h, y, z + h];
                 const e1 = [x, y, z - h], e2 = [x + h, y, z], e3 = [x, y, z + h], e4 = [x - h, y, z];
                 linePos.push(...c1, ...c3, ...c2, ...c4);
@@ -23496,9 +23513,33 @@ export function startGame(CharacterClass) {
         if (!buildTargetPoint) return;
         const entry = PLACE_OBJECTS[buildObjectIdx];
         const mesh = entry.make();
-        mesh.position.copy(buildTargetPoint);
+        const rotY = buildFinalRotationY();
+        const pos = buildTargetPoint.clone();
+        // A turn/bend - this piece's own rotation disagrees with its
+        // nearest fence neighbor's - leaves a gap at the joint otherwise:
+        // each piece is centered on its own snap point, but a bend's two
+        // directions don't line up the way a straight run's always do, so
+        // neither piece's END actually reaches the shared corner. Nudging
+        // this one part of the way toward that neighbor closes it without
+        // needing to solve the exact mitered endpoint.
+        if (entry.kind === 'fence') {
+            let best = FENCE_ALIGN_RANGE, nearest = null;
+            for (const e of _placedBuildObjects) {
+                if (e.kind !== 'fence') continue;
+                const d = e.mesh.position.distanceTo(buildTargetPoint);
+                if (d < best) { best = d; nearest = e; }
+            }
+            if (nearest) {
+                const turnAngle = Math.abs(((rotY - nearest.mesh.rotation.y + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI);
+                if (turnAngle > 0.1 && turnAngle < Math.PI - 0.1) {
+                    const toward = _tempVec1.copy(nearest.mesh.position).sub(buildTargetPoint);
+                    if (toward.lengthSq() > 0.0001) pos.addScaledVector(toward.normalize(), FENCE_RUN_SPACING * 0.4);
+                }
+            }
+        }
+        mesh.position.copy(pos);
         mesh.position.y += entry.liftY;
-        mesh.rotation.y = buildFinalRotationY();
+        mesh.rotation.y = rotY;
         levelGroup.add(mesh);
         collidables.push(mesh);
         let carryEntry = null;
@@ -31227,7 +31268,19 @@ export function startGame(CharacterClass) {
                             char.group.position.y - 0.02,
                             char.group.position.z + (dcz / dlen) * cs);
                     }
-                    const gx = Math.round((hitPoint.x - parentPos.x) / cs);
+                    // A forward-looking aim ray from a 3rd-person camera
+                    // rarely lands squarely on the cell the player is
+                    // actually standing on - it overshoots onto the one
+                    // ahead unless the camera is tipped sharply down. If
+                    // the hit is already close to the player horizontally
+                    // (within most of a cube), snap straight to the
+                    // player's own cell instead of whatever the ray's own
+                    // rounding gives - by request, this was the one cell
+                    // that stayed hard to target an edge/corner of.
+                    const hitDist = Math.hypot(hitPoint.x - char.group.position.x, hitPoint.z - char.group.position.z);
+                    const charGx = Math.round((char.group.position.x - parentPos.x) / cs);
+                    const charGz = Math.round((char.group.position.z - parentPos.z) / cs);
+                    const gx = hitDist < cs * 0.9 ? charGx : Math.round((hitPoint.x - parentPos.x) / cs);
                     // Locked to the character's OWN layer rather than read
                     // from the hit point, by request - placement should
                     // never land a level above or below where the player
@@ -31236,9 +31289,9 @@ export function startGame(CharacterClass) {
                     // on, so this doesn't flip between the two layers it
                     // touches the same way the old hit-point rounding did.
                     const gy = Math.floor((char.group.position.y - parentPos.y) / cs - 0.01);
-                    const gz = Math.round((hitPoint.z - parentPos.z) / cs);
+                    const gz = hitDist < cs * 0.9 ? charGz : Math.round((hitPoint.z - parentPos.z) / cs);
                     _buildCellCenter.set(gx * cs + parentPos.x, gy * cs + parentPos.y, gz * cs + parentPos.z);
-                    updateBuildGrid(gx, gy, gz, cs, parentPos);
+                    updateBuildGrid(gx, gy, gz, cs, parentPos, mesh);
                     buildGridLines.visible = true;
                     buildGridDots.visible = true;
                     let best = Infinity, bestEntry = SNAP_OFFSETS[0];
@@ -31255,20 +31308,6 @@ export function startGame(CharacterClass) {
                         if (d < best) { best = d; bestEntry = SNAP_OFFSETS[i]; }
                     }
                     const snapPos = _buildSnapCandidate.copy(bestEntry.offset).multiplyScalar(cs * 0.5).add(_buildCellCenter).clone();
-                    // A true corner sits on the cell's own DIAGONAL, √2
-                    // further out horizontally than a side's own edge
-                    // midpoint - placing a ring of objects using both
-                    // (an octagon: 4 side-edges + 4 corners) read as the
-                    // corner ones sitting visibly further out than the
-                    // side ones instead of an even ring. Pulling a
-                    // corner's X/Z in by 1/√2 matches its horizontal
-                    // distance from the cell's own center to a side
-                    // edge's, without touching its Y (still the cell's
-                    // real top/bottom).
-                    if (bestEntry.type === 'corner') {
-                        snapPos.x = _buildCellCenter.x + (snapPos.x - _buildCellCenter.x) * Math.SQRT1_2;
-                        snapPos.z = _buildCellCenter.z + (snapPos.z - _buildCellCenter.z) * Math.SQRT1_2;
-                    }
                     // The terrain's corners/edges round off (Edge/Corner
                     // Radius), so the idealized grid height here can sit
                     // above the ACTUAL bevelled surface - a straight-down
@@ -31277,6 +31316,14 @@ export function startGame(CharacterClass) {
                     // grid says it should be. Without this an object could
                     // float just enough to fall, gain velocity, and (for
                     // the jar) shatter on landing.
+                    //
+                    // Done BEFORE the corner pull-in below, at the TRUE
+                    // corner X/Z, not the pulled-in one - sampling ground
+                    // height at the pulled-in spot (further from the real
+                    // edge, so less bevel-rounded) read as a visible height
+                    // mismatch against the neighboring side-edge objects,
+                    // which do sample right at their own true position.
+                    //
                     // Capped to within one cube of the idealized height -
                     // a corner/edge right at a step or a ledge's own drop-
                     // off can have nothing directly below it for several
@@ -31286,6 +31333,20 @@ export function startGame(CharacterClass) {
                     const groundHits = _buildRaycaster.intersectObject(mesh, false);
                     if (groundHits.length && Math.abs(groundHits[0].point.y - snapPos.y) <= cs) {
                         snapPos.y = groundHits[0].point.y;
+                    }
+                    // A true corner sits on the cell's own DIAGONAL, √2
+                    // further out horizontally than a side's own edge
+                    // midpoint - placing a ring of objects using both
+                    // (an octagon: 4 side-edges + 4 corners) read as the
+                    // corner ones sitting visibly further out than the
+                    // side ones instead of an even ring. Pulling a
+                    // corner's X/Z in by 1/√2 matches its horizontal
+                    // distance from the cell's own center to a side
+                    // edge's, without touching its Y (already settled
+                    // above).
+                    if (bestEntry.type === 'corner') {
+                        snapPos.x = _buildCellCenter.x + (snapPos.x - _buildCellCenter.x) * Math.SQRT1_2;
+                        snapPos.z = _buildCellCenter.z + (snapPos.z - _buildCellCenter.z) * Math.SQRT1_2;
                     }
                     buildTargetType = bestEntry.type; buildTargetAxis = bestEntry.axis;
                     buildTargetPoint = snapPos;
