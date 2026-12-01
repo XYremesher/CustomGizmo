@@ -718,6 +718,7 @@ export function startGame(CharacterClass) {
     // horizon; too high (e.g. 0.008) and it starts visibly hazing nearby
     // mid-ground before the player even gets close to the true horizon.
     scene.fog = new THREE.FogExp2(0xffffff, 0.0045);
+    const _sceneNightFactor = { value: 0 };
 
     // Gradient sky dome (classic three.js "webgl_shaders_sky" approach):
     // a huge inward-facing sphere shaded white at the horizon fading up to
@@ -10198,6 +10199,7 @@ export function startGame(CharacterClass) {
     // - that read as still fading immediately off the ground rather than
     // sitting flush with it); the fade itself runs from there up to
     // treeGroundBlendHeight, where it reaches pure bark again.
+    window.treeGroundBlendEnabled = false;
     window.treeGroundBlendStart = 0.0;
     window.treeGroundBlendHeight = 2.2;
     window.treeGroundBlendAmt = 0.3;
@@ -10224,6 +10226,7 @@ export function startGame(CharacterClass) {
     // numerous. 1.0 = plain Multiply, unchanged from before.
     window.treeGroundDarkPower = 5.0;
     const _treeGroundUniforms = {
+        uTreeGroundEnabled: { value: 0 },
         uTreeGroundStart: { value: window.treeGroundBlendStart },
         uTreeGroundHeight: { value: window.treeGroundBlendHeight },
         uTreeGroundHeightBeige: { value: window.treeGroundBlendHeightBeige },
@@ -10353,6 +10356,7 @@ export function startGame(CharacterClass) {
                     // See window.treeGroundBlendHeight/Amt above for the
                     // live-tunable reach/strength.
                     mat.onBeforeCompile = (shader) => {
+                        shader.uniforms.uTreeGroundEnabled = _treeGroundUniforms.uTreeGroundEnabled;
                         shader.uniforms.uTreeGroundStart = _treeGroundUniforms.uTreeGroundStart;
                         shader.uniforms.uTreeGroundHeight = _treeGroundUniforms.uTreeGroundHeight;
                         shader.uniforms.uTreeGroundHeightBeige = _treeGroundUniforms.uTreeGroundHeightBeige;
@@ -10420,6 +10424,7 @@ export function startGame(CharacterClass) {
                         shader.fragmentShader = shader.fragmentShader
                             .replace('#include <common>', `#include <common>
                                 uniform float uTreeGroundStart;
+                                uniform float uTreeGroundEnabled;
                                 uniform float uTreeGroundHeight;
                                 uniform float uTreeGroundHeightBeige;
                                 uniform float uTreeGroundAmt;
@@ -10478,6 +10483,7 @@ export function startGame(CharacterClass) {
                             // band or shadow state the fragment is in,
                             // trading shadow-accuracy for a clean edge.
                             .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+                                if (uTreeGroundEnabled > 0.5) {
                                 // Same groundTex tiling the ground plane itself
                                 // uses (repeat 150 over a 1000-unit plane =
                                 // 0.15 tiles/unit) and the same forest worn-path
@@ -10561,7 +10567,8 @@ export function startGame(CharacterClass) {
                                 // the tint, not starved by it.
                                 float _treeDarkMask = 1.0 - smoothstep(0.0, max(uTreeGroundDarkThreshold, 0.001), _treeLum(gl_FragColor.rgb));
                                 vec3 _treeMultiplied = pow(clamp(_treeBase * _localGround, 0.0, 1.0), vec3(uTreeGroundDarkPower));
-                                gl_FragColor.rgb = mix(_treeBase, _treeMultiplied, _treeDarkMask * uTreeGroundDarkAmt * _groundBlend);`);
+                                gl_FragColor.rgb = mix(_treeBase, _treeMultiplied, _treeDarkMask * uTreeGroundDarkAmt * _groundBlend);
+                                }`);
                     };
                     // onBeforeCompile is NOT part of three's program cache
                     // key (see ground.material's own 'ground-forest-tint' key
@@ -12290,6 +12297,7 @@ export function startGame(CharacterClass) {
         material.onBeforeCompile = (shader, renderer) => {
             if (previousOnBeforeCompile) previousOnBeforeCompile(shader, renderer);
             Object.assign(shader.uniforms, foamSharedUniforms);
+            shader.uniforms.uWaterNight = _sceneNightFactor;
             shader.uniforms.uFoamObjScale = objScaleUniform;
             shader.vertexShader = shader.vertexShader
                 .replace('#include <common>', '#include <common>\nvarying vec3 vFoamPositionW;\nvarying vec3 vFoamNormalW;')
@@ -12312,6 +12320,7 @@ export function startGame(CharacterClass) {
                     varying vec3 vFoamPositionW;
                     varying vec3 vFoamNormalW;
                     uniform float uFoamTime, uFoamCount, uFoamGlobalScale, uFoamObjScale;
+                    uniform float uWaterNight;
                     uniform float uFoamLevel[${MAX_WATER_BODIES}];
                     uniform float uFoamSpeed[${MAX_WATER_BODIES}];
                     uniform float uFoamAmp[${MAX_WATER_BODIES}];
@@ -12398,7 +12407,8 @@ export function startGame(CharacterClass) {
                     float shorelineAbove = smoothstep(shorelineWaterHeight - 0.01, shorelineWaterHeight + 0.01, vFoamPositionW.y);
                     float shorelineAboveBand = smoothstep(shorelineWaterHeight + shorelineDepth - 0.01, shorelineWaterHeight + shorelineDepth + 0.01, vFoamPositionW.y);
                     float shorelineMask = (shorelineAbove - shorelineAboveBand) * fFoamOn;
-                    gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0), shorelineMask);
+                    vec3 foamColor = mix(vec3(1.0), vec3(0.12, 0.18, 0.28), uWaterNight);
+                    gl_FragColor.rgb = mix(gl_FragColor.rgb, foamColor, shorelineMask);
                     #include <dithering_fragment>`);
         };
         // Distinguishes this material's compiled program from an otherwise-
@@ -12493,6 +12503,7 @@ export function startGame(CharacterClass) {
                 uTextureSize: { value: textureSize },
                 uColorNear: { value: new THREE.Color(colorNearHex) },
                 uColorFar: { value: new THREE.Color(colorFarHex) },
+                uWaterNight: _sceneNightFactor,
                 // Live-tunable from the debug panel (see the Water sliders
                 // and the sync loop in animate()) - Scale is a multiplier
                 // ON TOP of this body's own uTextureSize base frequency,
@@ -12528,6 +12539,7 @@ export function startGame(CharacterClass) {
                 uniform float uTime;
                 uniform vec3 uColorNear;
                 uniform vec3 uColorFar;
+                uniform float uWaterNight;
                 uniform float uTextureSize;
                 uniform float uLinesScale;
                 uniform float uLinesOpacity;
@@ -12627,6 +12639,7 @@ export function startGame(CharacterClass) {
                     float patternLift = linesPattern * uLinesOpacity;
                     float alpha = mix(depthAlpha, min(depthAlpha + 0.25, 1.0), patternLift);
 
+                    color *= mix(vec3(1.0), vec3(0.12, 0.18, 0.28), uWaterNight);
                     gl_FragColor = vec4(color, alpha);
                 }
             `,
@@ -22735,9 +22748,43 @@ export function startGame(CharacterClass) {
         buildRunStartAnchor = null;
         buildRunStartPost = null;
     }
+    const cloudSettings = {
+        resolution: 0.5, steps: 18, count: 7, spread: 1, density: 1.35,
+        coverage: 0.56, scatter: 1.25, sunAngle: 215, size: 1.25, wind: 1,
+        scattering: true, shadows: false, dither: false, box: false, style: 0
+    };
+    const cloudSliders = [
+        ['resolution', value => `${Math.round(value * 100)}%`],
+        ['steps', value => `${value}`], ['count', value => `${value}`],
+        ['spread', value => `${value.toFixed(2)}x`], ['density', value => value.toFixed(2)],
+        ['coverage', value => value.toFixed(2)], ['scatter', value => value.toFixed(2)],
+        ['sun-angle', value => `${value}\u00b0`], ['size', value => `${value.toFixed(2)}x`],
+        ['wind', value => `${value.toFixed(1)}x`]
+    ];
+    for (const [id, format] of cloudSliders) {
+        const key = id === 'sun-angle' ? 'sunAngle' : id;
+        const input = document.getElementById(`cloud-${id}`);
+        input.addEventListener('input', () => {
+            cloudSettings[key] = Number(input.value);
+            document.getElementById(`cloud-${id}-val`).textContent = format(cloudSettings[key]);
+        });
+    }
+    for (const key of ['scattering', 'shadows', 'dither', 'box']) {
+        document.getElementById(`cloud-${key}`).addEventListener('change', e => {
+            cloudSettings[key] = e.target.checked;
+        });
+    }
+    document.getElementById('cloud-style').addEventListener('change', e => {
+        cloudSettings.style = Number(e.target.value);
+    });
     const voxelDayButton = document.getElementById('voxel-day-cycle-btn');
+    const voxelDayTime = document.getElementById('cloud-time');
+    const voxelDayTimeValue = document.getElementById('cloud-time-val');
     const voxelSunDirection = skyMat.uniforms.sunDirection.value;
     const voxelLightDirection = new THREE.Vector3(0, 1, 0);
+    const voxelSunLightDirection = new THREE.Vector3(0, 1, 0);
+    const voxelMoonLightDirection = new THREE.Vector3(0, 1, 0);
+    const voxelMoonLight = new THREE.DirectionalLight(0x7ca2d6, 0);
     const voxelCloudBottom = new THREE.Vector3(0.25, 0.34, 0.45);
     const voxelCloudTop = new THREE.Vector3(0.73, 0.82, 0.92);
     const voxelCloudSunColor = new THREE.Vector3(0.25, 0.24, 0.22);
@@ -22749,20 +22796,39 @@ export function startGame(CharacterClass) {
     const dayCycleColors = [skyMat.uniforms.topColor.value, skyMat.uniforms.bottomColor.value,
         scene.fog.color, ambientLight.color, dirLight.color, fillLight.color];
     const dayCycleLights = [ambientLight, dirLight, fillLight];
-    let voxelDaySaved = null, voxelDayAngle = Math.PI / 2;
+    let voxelDaySaved = null, voxelDayAngle = Math.PI / 2, voxelDayRunning = false;
+    function showVoxelDayTime(hour) {
+        voxelDayTime.value = hour.toFixed(1);
+        const minutes = Math.round(hour * 60) % (24 * 60);
+        voxelDayTimeValue.textContent = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+    }
+    function startVoxelDayPreview() {
+        if (voxelDaySaved) return;
+        voxelDaySaved = {
+            colors: dayCycleColors.map(color => color.clone()),
+            intensities: dayCycleLights.map(light => light.intensity)
+        };
+        scene.add(voxelMoonLight, voxelMoonLight.target);
+        voxelDayButton.textContent = 'Reset sun to noon';
+    }
     function stopVoxelDayCycle() {
         if (voxelDaySaved) {
             dayCycleColors.forEach((color, i) => color.copy(voxelDaySaved.colors[i]));
             dayCycleLights.forEach((light, i) => { light.intensity = voxelDaySaved.intensities[i]; });
+            scene.remove(voxelMoonLight, voxelMoonLight.target);
             voxelDaySaved = null;
         }
         voxelDayAngle = Math.PI / 2;
+        voxelDayRunning = false;
+        showVoxelDayTime(12);
         voxelSunDirection.set(0, 1, 0);
         voxelLightDirection.set(0, 1, 0);
+        voxelSunLightDirection.set(0, 1, 0);
         voxelCloudBottom.set(0.25, 0.34, 0.45);
         voxelCloudTop.set(0.73, 0.82, 0.92);
         voxelCloudSunColor.set(0.25, 0.24, 0.22);
         skyMat.uniforms.nightFactor.value = 0;
+        _sceneNightFactor.value = 0;
         skyMat.uniforms.sunsetFactor.value = 0;
         voxelDayButton.textContent = 'Start day/night cycle';
     }
@@ -22770,33 +22836,49 @@ export function startGame(CharacterClass) {
         if (voxelDaySaved) {
             stopVoxelDayCycle();
         } else if (onVoxelLevel()) {
-            voxelDaySaved = {
-                colors: dayCycleColors.map(color => color.clone()),
-                intensities: dayCycleLights.map(light => light.intensity)
-            };
-            voxelDayButton.textContent = 'Reset sun to noon';
+            startVoxelDayPreview();
+            voxelDayRunning = true;
         }
+    });
+    voxelDayTime.addEventListener('input', () => {
+        if (!onVoxelLevel()) return;
+        startVoxelDayPreview();
+        voxelDayRunning = false;
+        const hour = Number(voxelDayTime.value);
+        voxelDayAngle = (hour - 6) / 24 * Math.PI * 2;
+        showVoxelDayTime(hour);
     });
     function updateVoxelDayCycle(delta) {
         const voxelLevel = onVoxelLevel();
         voxelDayButton.disabled = !voxelLevel;
+        voxelDayTime.disabled = !voxelLevel;
         skyMat.uniforms.skyBodiesEnabled.value = voxelLevel ? 1 : 0;
         skyMat.uniforms.skyTime.value += delta;
         if (!voxelLevel && voxelDaySaved) stopVoxelDayCycle();
         if (!voxelDaySaved) return;
-        voxelDayAngle = (voxelDayAngle + delta * Math.PI * 2 * 0.45 / 24) % (Math.PI * 2);
+        if (voxelDayRunning) {
+            voxelDayAngle = (voxelDayAngle + delta * Math.PI * 2 * 0.45 / 24) % (Math.PI * 2);
+            showVoxelDayTime((voxelDayAngle / (Math.PI * 2) * 24 + 6) % 24);
+        }
         const elevation = Math.sin(voxelDayAngle);
         const horizontal = Math.cos(voxelDayAngle);
-        const azimuth = THREE.MathUtils.degToRad(215);
+        const azimuth = THREE.MathUtils.degToRad(cloudSettings.sunAngle);
         voxelSunDirection.set(Math.cos(azimuth) * horizontal, elevation, Math.sin(azimuth) * horizontal);
-        voxelLightDirection.copy(voxelSunDirection);
-        if (elevation < -0.05) voxelLightDirection.negate();
-        voxelLightDirection.y = Math.max(voxelLightDirection.y, elevation < -0.05 ? 0.2 : 0.14);
+        voxelSunLightDirection.copy(voxelSunDirection);
+        voxelSunLightDirection.y = Math.max(elevation, 0.14);
+        voxelSunLightDirection.normalize();
+        voxelMoonLightDirection.copy(voxelSunDirection).negate();
+        voxelMoonLightDirection.y = Math.max(-elevation, 0.2);
+        voxelMoonLightDirection.normalize();
+        const moonBlend = THREE.MathUtils.smoothstep(-elevation, -0.5, 0.5);
+        voxelLightDirection.set(voxelSunDirection.x * (1 - 2 * moonBlend),
+            Math.max(Math.abs(elevation), 0.5), voxelSunDirection.z * (1 - 2 * moonBlend));
         voxelLightDirection.normalize();
         const night = THREE.MathUtils.smoothstep(-elevation, -0.02, 0.28);
         const day = 1 - night;
         const sunset = Math.exp(-Math.pow((elevation - 0.04) / 0.19, 2));
         skyMat.uniforms.nightFactor.value = night;
+        _sceneNightFactor.value = night;
         skyMat.uniforms.sunsetFactor.value = sunset;
         dayCycleColors[0].copy(nightSkyTop).lerp(voxelDaySaved.colors[0], day).lerp(sunsetSkyTop, sunset * 0.85);
         dayCycleColors[1].copy(nightSkyBottom).lerp(voxelDaySaved.colors[1], day).lerp(sunsetSkyBottom, sunset * 0.9);
@@ -22805,7 +22887,8 @@ export function startGame(CharacterClass) {
         dirLight.color.copy(nightLight).lerp(voxelDaySaved.colors[4], day).lerp(sunsetLight, sunset * 0.95);
         fillLight.color.copy(nightLight).lerp(voxelDaySaved.colors[5], day).lerp(sunsetLight, sunset * 0.5);
         ambientLight.intensity = voxelDaySaved.intensities[0] * (1 - night * 0.7);
-        dirLight.intensity = voxelDaySaved.intensities[1] * (1 - night * 0.8);
+        dirLight.intensity = voxelDaySaved.intensities[1] * day;
+        voxelMoonLight.intensity = voxelDaySaved.intensities[1] * night * 0.2;
         fillLight.intensity = voxelDaySaved.intensities[2] * (1 - night * 0.7);
         voxelCloudBottom.set(0.25 * day + 0.015 * night, 0.34 * day + 0.025 * night, 0.45 * day + 0.06 * night);
         voxelCloudTop.set(0.73 * day + 0.07 * night, 0.82 * day + 0.10 * night, 0.92 * day + 0.18 * night);
@@ -22823,6 +22906,8 @@ export function startGame(CharacterClass) {
     const cloudDrawingSize = new THREE.Vector2();
     function renderVoxelClouds(activeCamera, delta) {
         const enabled = voxelCloudsToggle.checked && onVoxelLevel();
+        const shadows = voxelMeshBuilder.cloudShadowUniforms;
+        shadows.cloudShadowEnabled.value = enabled && cloudSettings.shadows ? 1 : 0;
         skyMat.uniforms.cloudsEnabled.value = enabled ? 1 : 0;
         if (!enabled) return;
         if (!voxelClouds) {
@@ -22830,9 +22915,12 @@ export function startGame(CharacterClass) {
             if (!voxelClouds) {
                 voxelCloudsToggle.checked = false;
                 skyMat.uniforms.cloudsEnabled.value = 0;
+                shadows.cloudShadowEnabled.value = 0;
                 return;
             }
             skyMat.uniforms.cloudTexture.value = voxelClouds.texture;
+            shadows.cloudShadowNodes.value = voxelClouds.nodes;
+            shadows.cloudShadowOrigin.value = voxelClouds.origin;
         }
         if (window.pixelEffectEnabled) {
             skyMat.uniforms.cloudResolution.value.set(
@@ -22841,8 +22929,14 @@ export function startGame(CharacterClass) {
             renderer.getDrawingBufferSize(cloudDrawingSize);
             skyMat.uniforms.cloudResolution.value.copy(cloudDrawingSize);
         }
-        voxelClouds.setAtmosphere(voxelLightDirection, voxelCloudBottom, voxelCloudTop, voxelCloudSunColor);
-        voxelClouds.render(activeCamera, delta, skyMat.uniforms.cloudResolution.value);
+        voxelClouds.setAtmosphere(voxelLightDirection, voxelSunDirection, 1 - skyMat.uniforms.nightFactor.value,
+            voxelCloudBottom, voxelCloudTop, voxelCloudSunColor);
+        voxelClouds.render(activeCamera, delta, skyMat.uniforms.cloudResolution.value, cloudSettings);
+        shadows.cloudShadowDirection.value.copy(voxelSunLightDirection);
+        shadows.cloudShadowCount.value = cloudSettings.count;
+        shadows.cloudShadowScale.value = cloudSettings.size / 1.25;
+        shadows.cloudShadowStrength.value = Math.min(0.7, cloudSettings.coverage * cloudSettings.density * 0.65)
+            * (1 - skyMat.uniforms.nightFactor.value * 0.65);
     }
     async function buildLevel() {
         stopVoxelDayCycle();
@@ -27861,6 +27955,9 @@ export function startGame(CharacterClass) {
     });
     syncSpawnedAgents();
 
+    document.getElementById('toggle-tree-ground-blend').addEventListener('change', e => {
+        window.treeGroundBlendEnabled = e.target.checked;
+    });
     const voxelDitherToggleEl = document.getElementById('toggle-voxel-dither');
     if (voxelDitherToggleEl) {
         window.voxelDitherEnabled = voxelDitherToggleEl.checked;
@@ -29301,6 +29398,7 @@ export function startGame(CharacterClass) {
         _triGrassUniforms.uTriVColor.value = window.triGrassVColor;
         _triGrassUniforms.uTriUnderMul.value = window.triGrassUnderMul;
         _triGrassUniforms.uTriSideTint.value.set(window.triGrassSideTint);
+        _treeGroundUniforms.uTreeGroundEnabled.value = window.treeGroundBlendEnabled ? 1 : 0;
         _treeGroundUniforms.uTreeGroundStart.value = window.treeGroundBlendStart;
         _treeGroundUniforms.uTreeGroundHeight.value = window.treeGroundBlendHeight;
         _treeGroundUniforms.uTreeGroundHeightBeige.value = window.treeGroundBlendHeightBeige;
@@ -30473,9 +30571,14 @@ export function startGame(CharacterClass) {
         const dirSnapX = Math.round(lightTrack.x / dirTexel) * dirTexel;
         const dirSnapZ = Math.round(lightTrack.z / dirTexel) * dirTexel;
         updateVoxelDayCycle(delta);
-        dirLight.position.set(dirSnapX + voxelLightDirection.x * 40,
-            lightTrack.y + voxelLightDirection.y * 40, dirSnapZ + voxelLightDirection.z * 40);
+        dirLight.position.set(dirSnapX + voxelSunLightDirection.x * 40,
+            lightTrack.y + voxelSunLightDirection.y * 40, dirSnapZ + voxelSunLightDirection.z * 40);
         dirLight.target.position.set(dirSnapX, lightTrack.y, dirSnapZ);
+        if (voxelDaySaved) {
+            voxelMoonLight.position.set(dirSnapX + voxelMoonLightDirection.x * 40,
+                lightTrack.y + voxelMoonLightDirection.y * 40, dirSnapZ + voxelMoonLightDirection.z * 40);
+            voxelMoonLight.target.position.set(dirSnapX, lightTrack.y, dirSnapZ);
+        }
 
         // window.dialogueInputLocked (see the village NPC dialogue) forces
         // both raw axes to 0 regardless of source - one gate here covers

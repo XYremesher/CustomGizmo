@@ -346,6 +346,15 @@ export const triplanarMaterial = new THREE.MeshStandardMaterial({
     roughness: 0.9,
     metalness: 0.0,
 });
+export const cloudShadowUniforms = {
+    cloudShadowEnabled: { value: 0 },
+    cloudShadowNodes: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) },
+    cloudShadowOrigin: { value: new THREE.Vector3() },
+    cloudShadowDirection: { value: new THREE.Vector3(0, 1, 0) },
+    cloudShadowCount: { value: 0 },
+    cloudShadowScale: { value: 1 },
+    cloudShadowStrength: { value: 0 }
+};
 // ---- Trail paint ----
 // Ground that has been walked on: a faint, patchy wear along the middle of the
 // top face of each trail column, joined to its neighbours. Whatever is under
@@ -775,7 +784,7 @@ function refreshWetSpots() {
     while (n < WET_SPOTS) spots[n++].set(0, 0, 0, 0);
 }
 triplanarMaterial.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, _voxelTriUniforms, _trailUniforms, _cutUniform, _wetUniforms, _printUniforms);
+    Object.assign(shader.uniforms, _voxelTriUniforms, _trailUniforms, _cutUniform, _wetUniforms, _printUniforms, cloudShadowUniforms);
     shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>
             attribute vec4 texWeightsA;
@@ -804,6 +813,10 @@ triplanarMaterial.onBeforeCompile = (shader) => {
             uniform float texScale;
             uniform vec4 cutaway;
             uniform float groundWaterY;
+            uniform float cloudShadowEnabled, cloudShadowScale, cloudShadowStrength;
+            uniform int cloudShadowCount;
+            uniform vec4 cloudShadowNodes[12];
+            uniform vec3 cloudShadowOrigin, cloudShadowDirection;
             ${PRINT_GLSL}
             uniform vec4 wetSpots[12];
             uniform float wetRadius;
@@ -819,6 +832,25 @@ triplanarMaterial.onBeforeCompile = (shader) => {
                 if (bw.y > 0.0) c += texture2D(tex, pos.xz * scale).rgb * bw.y;
                 if (bw.z > 0.0) c += texture2D(tex, pos.xy * scale).rgb * bw.z;
                 return c;
+            }`)
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+            if (cloudShadowEnabled > 0.5) {
+                float shadow = 0.0;
+                for (int i = 0; i < 12; i++) {
+                    if (i >= cloudShadowCount) break;
+                    vec4 cloud = cloudShadowNodes[i];
+                    vec3 center = cloud.xyz + cloudShadowOrigin;
+                    float height = center.y - vVoxelWorldPos.y;
+                    if (height <= 0.0) continue;
+                    vec2 projected = vVoxelWorldPos.xz + cloudShadowDirection.xz
+                        * (height / max(cloudShadowDirection.y, 0.2));
+                    float radius = cloud.w * cloudShadowScale;
+                    float s = 1.0 - smoothstep(radius * 0.25, radius * 1.35, length(projected - center.xz));
+                    shadow = max(shadow, s);
+                }
+                float transmittance = 1.0 - shadow * cloudShadowStrength;
+                reflectedLight.directDiffuse *= transmittance;
+                reflectedLight.directSpecular *= transmittance;
             }`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
             if (vVoxelWorldPos.y >= groundWaterY) {

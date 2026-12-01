@@ -58,15 +58,21 @@ export function createVoxelClouds(renderer) {
         minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
         format: THREE.RGBAFormat, type: THREE.UnsignedByteType, depthBuffer: false
     });
-    const nodes = [
+    const presets = [
         new THREE.Vector4(-55, -4, -35, 11),
         new THREE.Vector4(-8, 2, -55, 13),
         new THREE.Vector4(50, -3, -30, 10),
         new THREE.Vector4(-52, 0, 45, 11),
         new THREE.Vector4(0, -5, 50, 10),
         new THREE.Vector4(50, 3, 45, 12),
-        new THREE.Vector4(25, -2, 4, 8)
+        new THREE.Vector4(25, -2, 4, 8),
+        new THREE.Vector4(-20, 2, 5, 10),
+        new THREE.Vector4(60, -3, 5, 9),
+        new THREE.Vector4(-30, 1, -60, 11),
+        new THREE.Vector4(25, 0, -55, 10),
+        new THREE.Vector4(-25, -3, 65, 9)
     ];
+    const nodes = presets.map(p => p.clone());
     const domain = new THREE.Vector3(160, 42, 150);
     const cloudScene = new THREE.Scene();
     const material = new THREE.ShaderMaterial({
@@ -77,9 +83,15 @@ export function createVoxelClouds(renderer) {
             uNodes: { value: nodes },
             uDomain: { value: domain },
             uSun: { value: new THREE.Vector3(-0.4, 0.85, 0.3).normalize() },
+            uScatterSun: { value: new THREE.Vector3(0, 1, 0) },
+            uDaylight: { value: 1 },
             uBottom: { value: new THREE.Vector3(0.25, 0.34, 0.45) },
             uTop: { value: new THREE.Vector3(0.73, 0.82, 0.92) },
             uSunColor: { value: new THREE.Vector3(0.25, 0.24, 0.22) },
+            uCount: { value: 7 }, uScale: { value: 1 }, uDensity: { value: 1.35 },
+            uCoverage: { value: 0.56 }, uScatter: { value: 1.25 },
+            uScattering: { value: 1 }, uSteps: { value: 18 }, uDither: { value: 0 },
+            uShowBox: { value: 0 }, uStyle: { value: 0 },
             uTime: { value: 0 },
             uOrtho: { value: 0 },
             uViewDir: { value: new THREE.Vector3() }
@@ -97,12 +109,17 @@ export function createVoxelClouds(renderer) {
             precision highp float;
             precision highp sampler3D;
             uniform sampler3D uNoise;
-            uniform vec4 uNodes[7];
+            uniform vec4 uNodes[12];
             uniform vec3 uDomain;
             uniform vec3 uSun;
+            uniform vec3 uScatterSun;
+            uniform float uDaylight;
             uniform vec3 uBottom;
             uniform vec3 uTop;
             uniform vec3 uSunColor;
+            uniform int uCount;
+            uniform float uScale, uDensity, uCoverage, uScatter, uScattering;
+            uniform float uSteps, uDither, uShowBox, uStyle;
             uniform float uTime;
             uniform float uOrtho;
             uniform vec3 uViewDir;
@@ -121,8 +138,9 @@ export function createVoxelClouds(renderer) {
             float field(vec3 p, out float height) {
                 float mask = 0.0;
                 height = 0.5;
-                for (int i = 0; i < 7; i++) {
-                    vec3 q = (p - uNodes[i].xyz) / uNodes[i].w;
+                for (int i = 0; i < 12; i++) {
+                    if (i >= uCount) break;
+                    vec3 q = (p - uNodes[i].xyz) / (uNodes[i].w * uScale);
                     if (dot(q, q) > 5.0) continue;
                     q.y *= q.y < 0.0 ? 1.75 : 0.9;
                     float d = min(length(q), min(length(q - vec3(-0.35, -0.05, 0.12)) * 1.15,
@@ -135,20 +153,24 @@ export function createVoxelClouds(renderer) {
                 if (mask <= 0.002) return 0.0;
                 vec3 uvw = p * 0.018 + vec3(uTime * 0.003, uTime * 0.001, -uTime * 0.002);
                 float n = texture(uNoise, uvw).r * 0.68 + texture(uNoise, uvw * 2.15 + vec3(0.37, 0.19, 0.53)).r * 0.32;
-                return mask * smoothstep(0.38, 0.78, n + mask * 0.34) * 1.35;
+                float threshold = mix(0.84, 0.24, uCoverage);
+                return mask * smoothstep(threshold - 0.16, threshold + 0.24, n + mask * 0.34) * uDensity;
             }
             void main() {
                 vec3 rd = uOrtho > 0.5 ? normalize(uViewDir) : normalize(vLocalPos - vLocalCamera);
                 vec3 ro = uOrtho > 0.5 ? vLocalPos - rd * 500.0 : vLocalCamera;
                 vec2 hit = boxHit(ro, rd);
-                if (hit.y <= 0.0) discard;
-                float stepSize = hit.y / 18.0;
+                vec3 edge = smoothstep(vec3(0.985), vec3(1.0), abs(vLocalPos / (uDomain * 0.5)));
+                float boxLine = max(edge.x * edge.y, max(edge.y * edge.z, edge.x * edge.z)) * uShowBox;
+                if (hit.y <= 0.0 && boxLine <= 0.0) discard;
+                float stepSize = hit.y / uSteps;
                 float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
                 float distance = jitter * stepSize;
                 float transmittance = 1.0;
                 vec3 light = vec3(0.0);
-                for (int i = 0; i < 18; i++) {
-                    if (distance >= hit.y || transmittance < 0.01) break;
+                float alignment = max(dot(rd, uScatterSun), 0.0);
+                for (int i = 0; i < 48; i++) {
+                    if (float(i) >= uSteps || distance >= hit.y || transmittance < 0.01) break;
                     vec3 p = ro + rd * (hit.x + distance);
                     float height;
                     float density = field(p, height);
@@ -160,14 +182,26 @@ export function createVoxelClouds(renderer) {
                         }
                         float sunlight = exp(-lightDepth * 0.18);
                         vec3 shade = mix(uBottom, uTop, height);
-                        vec3 color = shade + uSunColor * sunlight;
-                        float stepTransmittance = exp(-density * stepSize * 0.55);
+                        float forward = pow(alignment, 8.0) * uScatter * uScattering * uDaylight;
+                        float energy = sunlight * (1.0 + forward * (1.0 - exp(-density * 2.2)) * 3.0);
+                        if (uStyle > 0.5 && uStyle < 1.5) energy = floor(energy * 4.0 + 0.5) / 4.0;
+                        vec3 color = shade + uSunColor * energy;
+                        float stepTransmittance = exp(-density * stepSize * (uStyle > 1.5 ? 0.9 : 0.55));
                         light += transmittance * color * (1.0 - stepTransmittance);
                         transmittance *= stepTransmittance;
                     }
                     distance += stepSize;
                 }
                 float alpha = 1.0 - transmittance;
+                if (uDither > 0.5 && boxLine < 0.01) {
+                    if (alpha < jitter) discard;
+                    gl_FragColor = vec4(light / max(alpha, 0.005), 1.0);
+                    return;
+                }
+                if (boxLine > 0.0) {
+                    light = mix(light, vec3(0.1, 0.8, 0.85), boxLine * 0.85);
+                    alpha = max(alpha, boxLine * 0.85);
+                }
                 if (alpha < 0.005) discard;
                 gl_FragColor = vec4(light, alpha);
             }
@@ -182,23 +216,43 @@ export function createVoxelClouds(renderer) {
 
     return {
         texture: target.texture,
-        setAtmosphere(sun, bottom, top, sunColor) {
-            material.uniforms.uSun.value.copy(sun);
+        nodes,
+        origin: mesh.position,
+        setAtmosphere(lightDirection, sunDirection, daylight, bottom, top, sunColor) {
+            material.uniforms.uSun.value.copy(lightDirection);
+            material.uniforms.uScatterSun.value.copy(sunDirection);
+            material.uniforms.uDaylight.value = daylight;
             material.uniforms.uBottom.value.copy(bottom);
             material.uniforms.uTop.value.copy(top);
             material.uniforms.uSunColor.value.copy(sunColor);
         },
-        render(camera, delta, resolution) {
-            const width = Math.max(1, Math.floor(resolution.x * 0.5));
-            const height = Math.max(1, Math.floor(resolution.y * 0.5));
+        render(camera, delta, resolution, settings) {
+            const width = Math.max(1, Math.floor(resolution.x * settings.resolution));
+            const height = Math.max(1, Math.floor(resolution.y * settings.resolution));
             if (target.width !== width || target.height !== height) target.setSize(width, height);
-            elapsed += delta;
+            elapsed += delta * settings.wind;
             material.uniforms.uTime.value = elapsed;
+            material.uniforms.uCount.value = settings.count;
+            material.uniforms.uScale.value = settings.size / 1.25;
+            material.uniforms.uDensity.value = settings.density;
+            material.uniforms.uCoverage.value = settings.coverage;
+            material.uniforms.uScatter.value = settings.scatter;
+            material.uniforms.uScattering.value = settings.scattering ? 1 : 0;
+            material.uniforms.uSteps.value = settings.steps;
+            material.uniforms.uDither.value = settings.dither ? 1 : 0;
+            material.uniforms.uShowBox.value = settings.box ? 1 : 0;
+            material.uniforms.uStyle.value = settings.style;
             material.uniforms.uOrtho.value = camera.isOrthographicCamera ? 1 : 0;
             camera.getWorldDirection(viewDir);
             material.uniforms.uViewDir.value.copy(viewDir);
             mesh.position.set(camera.position.x, camera.position.y + 25, camera.position.z);
             mesh.updateMatrixWorld();
+            const wrap = (v, size) => ((v + size * 0.5) % size + size) % size - size * 0.5;
+            for (let i = 0; i < nodes.length; i++) {
+                const p = presets[i];
+                nodes[i].set(wrap(p.x * settings.spread + elapsed * (0.25 + (i % 4) * 0.05) - mesh.position.x, domain.x),
+                    p.y, wrap(p.z * settings.spread - mesh.position.z, domain.z), p.w);
+            }
 
             const previousTarget = renderer.getRenderTarget();
             renderer.getClearColor(oldClear);

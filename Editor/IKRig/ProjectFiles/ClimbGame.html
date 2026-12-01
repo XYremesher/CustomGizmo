@@ -1548,6 +1548,7 @@
                     <input type="range" id="flower-size-slider" min="0.2" max="3.0" step="0.05" value="1.00" style="width: 100%;"><br>
                     <label>Flower Alpha Cutoff: <span id="flower-alpha-val">0.55</span></label><br>
                     <input type="range" id="flower-alpha-slider" min="0.0" max="0.9" step="0.01" value="0.55" style="width: 100%;"><br>
+                    <label><input type="checkbox" id="toggle-tree-ground-blend"> Tree-ground gradient</label><br>
                     <label>Tree-Ground Blend Start (flat below this): <span id="tree-ground-start-val">0.00</span></label><br>
                     <input type="range" id="tree-ground-start-slider" min="0.0" max="2.0" step="0.05" value="0.00" style="width: 100%;"><br>
                     <label>Tree-Ground Blend Height (grass): <span id="tree-ground-height-val">2.20</span></label><br>
@@ -2077,8 +2078,6 @@
             <div class="category">
                 <div class="category-header">Voxel Terrain</div>
                 <div class="category-content">
-                    <label><input type="checkbox" id="toggle-voxel-clouds" checked> Volumetric clouds (experimental)</label><br>
-                    <button id="voxel-day-cycle-btn" type="button" disabled style="width:100%;margin-bottom:8px;">Start day/night cycle</button><br>
                     <div style="margin-bottom:8px;">
                         <div style="font-size:9px;opacity:0.45;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Geometry Settings</div>
                         <div style="margin-bottom:6px;">
@@ -2112,6 +2111,46 @@
                             <button id="voxel-reset-radius-btn" style="flex:1;padding:5px 0;font-size:10px;">Reset Radius</button>
                         </div>
                     </div>
+                </div>
+            </div>
+            <div class="category">
+                <div class="category-header">Voxel Clouds &amp; Sky</div>
+                <div class="category-content">
+                    <label><input type="checkbox" id="toggle-voxel-clouds" checked> Volumetric clouds (experimental)</label><br>
+                    <button id="voxel-day-cycle-btn" type="button" disabled style="width:100%;margin-bottom:8px;">Start day/night cycle</button><br>
+                    <label>Time of day: <span id="cloud-time-val">12:00</span></label>
+                    <input type="range" id="cloud-time" min="0" max="24" step="0.1" value="12" style="width:100%;"><br>
+                    <label><input type="checkbox" id="cloud-scattering" checked> Sun scattering (silver lining)</label><br>
+                    <label><input type="checkbox" id="cloud-shadows"> Cloud shadows on voxel terrain</label><br>
+                    <label><input type="checkbox" id="cloud-dither"> Dithered alpha</label><br>
+                    <label><input type="checkbox" id="cloud-box"> Show raymarch volume</label><br>
+                    <label>Cloud style
+                        <select id="cloud-style" style="width:100%;">
+                            <option value="0">Volumetric</option>
+                            <option value="1">Cartoony</option>
+                            <option value="2">Storm</option>
+                        </select>
+                    </label><br>
+                    <label>Cloud resolution: <span id="cloud-resolution-val">50%</span></label>
+                    <input type="range" id="cloud-resolution" min="0.25" max="1" step="0.05" value="0.5" style="width:100%;"><br>
+                    <label>Raymarch steps: <span id="cloud-steps-val">18</span></label>
+                    <input type="range" id="cloud-steps" min="10" max="48" step="2" value="18" style="width:100%;"><br>
+                    <label>Cloud clusters: <span id="cloud-count-val">7</span></label>
+                    <input type="range" id="cloud-count" min="1" max="12" step="1" value="7" style="width:100%;"><br>
+                    <label>Cloud spread: <span id="cloud-spread-val">1.00x</span></label>
+                    <input type="range" id="cloud-spread" min="0.2" max="1.6" step="0.05" value="1" style="width:100%;"><br>
+                    <label>Density: <span id="cloud-density-val">1.35</span></label>
+                    <input type="range" id="cloud-density" min="0.3" max="3" step="0.05" value="1.35" style="width:100%;"><br>
+                    <label>Coverage: <span id="cloud-coverage-val">0.56</span></label>
+                    <input type="range" id="cloud-coverage" min="0.25" max="0.85" step="0.01" value="0.56" style="width:100%;"><br>
+                    <label>Sun scattering: <span id="cloud-scatter-val">1.25</span></label>
+                    <input type="range" id="cloud-scatter" min="0.2" max="2.5" step="0.05" value="1.25" style="width:100%;"><br>
+                    <label>Sun direction: <span id="cloud-sun-angle-val">215&deg;</span></label>
+                    <input type="range" id="cloud-sun-angle" min="0" max="360" step="1" value="215" style="width:100%;"><br>
+                    <label>Cloud size: <span id="cloud-size-val">1.25x</span></label>
+                    <input type="range" id="cloud-size" min="0.6" max="2.2" step="0.05" value="1.25" style="width:100%;"><br>
+                    <label>Wind / shape: <span id="cloud-wind-val">1.0x</span></label>
+                    <input type="range" id="cloud-wind" min="0" max="3" step="0.1" value="1" style="width:100%;"><br>
                 </div>
             </div>
         </div>
