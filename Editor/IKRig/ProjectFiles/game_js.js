@@ -23350,7 +23350,7 @@ export function startGame(CharacterClass) {
     const _buildRaycaster = new THREE.Raycaster();
     const _buildAimDir = new THREE.Vector3(), _buildCellCenter = new THREE.Vector3(),
         _buildSnapCandidate = new THREE.Vector3(), _buildFallbackPoint = new THREE.Vector3(),
-        _buildGridRayOrigin = new THREE.Vector3();
+        _buildGridRayOrigin = new THREE.Vector3(), _buildGridRayDir = new THREE.Vector3();
     // Placed via B - {mesh, kind, carryEntry} - carryEntry is the matching
     // carryables[] entry for a jar (null for the fence), so the X button
     // can fully undo either kind.
@@ -23624,26 +23624,30 @@ export function startGame(CharacterClass) {
         // the per-frame cost that froze the run preview at a much
         // larger radius.
         const heightCache = new Map();
-        // Pulled a little toward the OWNING cell's own center before
-        // casting - the single-point aim and the run lattice both
-        // already sample this way (0.85, "fairly small") rather than
-        // right at the raw corner/edge, since that raw boundary is
-        // exactly where the terrain's bevel rounds off steepest; firing
-        // straight down from the literal corner read that steep slope
-        // instead of the flat top it's rounding off. cellX/cellZ default
-        // to x/z themselves (no pull) for the center point, which is
-        // never near a bevel anyway.
+        // Starts at the TRUE raw corner/edge (not pre-shifted - the
+        // drawn point stays exactly there, so its height should be
+        // measured starting from the same spot) but leans a little
+        // toward the OWNING cell's own center as it descends, by
+        // request - a plain straight-down ray fired right at that raw
+        // boundary hits the terrain's bevel at its steepest, reading
+        // that slope instead of the flat top it's rounding off. Angling
+        // the ray itself (rather than moving where it's fired from)
+        // lets it still start exactly on the real corner and catch the
+        // flat surface just past the bevel's lip. The lean is small -
+        // the drop (cs*4) dominates the direction - cellX/cellZ default
+        // to x/z themselves (no lean at all) for the center point,
+        // which is never near a bevel anyway.
         function sampleY(x, z, cellX = x, cellZ = z) {
             const k = Math.round(x * 100) + ',' + Math.round(z * 100);
             if (heightCache.has(k)) return heightCache.get(k);
             let y = idealY;
-            const sampleX = cellX + (x - cellX) * 0.85, sampleZ = cellZ + (z - cellZ) * 0.85;
-            // A dedicated scratch, not _buildFallbackPoint - that one
+            // _buildGridRayOrigin, not _buildFallbackPoint - that one
             // can BE hitPoint by reference (the fallback branch above
             // assigns it, doesn't copy it), and this function runs
             // before hitPoint's last read further down; reusing it
             // here would silently corrupt hitPoint for that read.
-            _buildRaycaster.set(_buildGridRayOrigin.set(sampleX, idealY + cs, sampleZ), _downVec);
+            _buildGridRayDir.set((cellX - x) * 0.3, -cs * 4, (cellZ - z) * 0.3).normalize();
+            _buildRaycaster.set(_buildGridRayOrigin.set(x, idealY + cs, z), _buildGridRayDir);
             const hit = mesh ? _buildRaycaster.intersectObject(mesh, false) : [];
             if (hit.length && Math.abs(hit[0].point.y - idealY) <= cs) y = hit[0].point.y;
             heightCache.set(k, y);
