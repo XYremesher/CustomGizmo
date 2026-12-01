@@ -10125,19 +10125,7 @@ export function startGame(CharacterClass) {
     let villageScene = null;
     let treeModel = null;
     let pendingVillageLevelBuild = false;
-    // Materials held permanently "dithering", relying entirely on the shader's
-    // own screen-circle + depth test to decide where anything is actually
-    // discarded (see makeDitherable, far below - declared up here only so the
-    // async Tree.glb callback can never touch it before its initialiser runs).
-    // This is how the trees work, and it is not a shortcut but the only
-    // option: all ~193 forest trees share one InstancedMesh per source mesh,
-    // so there is no per-tree material to raise or lower, and any
-    // raycast-driven value would dissolve every tree the moment one of them
-    // occluded. Holding the amount at full is still correct, because the
-    // shader only discards fragments inside the hole AND in front of the
-    // player - precisely "this tree is between the camera and the player,
-    // right where you are looking". A tree behind or beside you never loses a
-    // pixel.
+    // Trees share materials, including the forest's instanced trees.
     const ditherAlwaysOnMats = [];
     const villageLoader = new GLTFLoader();
     const onVillageLoaded = (gltf) => {
@@ -14089,17 +14077,7 @@ export function startGame(CharacterClass) {
         // scan sampling narrower than the bevel is wide - see
         // groundSampleSpread below.
         //
-        // Material is left as this mesh's OWN triplanar ShaderMaterial
-        // (built in voxel_mesh_builder.js) rather than overwritten with
-        // voxelLevelMat the way the old baked GLB path did - swapping it
-        // for the vertex-colour-mask approximation would throw away exactly
-        // the texture fidelity keeping this level live was for. One
-        // consequence: this material isn't registered with makeDitherable
-        // (that patches onBeforeCompile on a MeshToonMaterial-shaped
-        // material; this one is a from-scratch ShaderMaterial with no such
-        // chunks to patch), so unlike every other level this one won't
-        // visually dissolve when it stands between the camera and the
-        // player - a known gap, not attempted here.
+        // Keep the voxel builder's own triplanar material.
         // Built now rather than by ensureBoundsTrees a few frames later: the
         // grass and tree scatters raycast this mesh before any frame runs,
         // and brute force there cost seconds (24s of rays at subdiv 2).
@@ -14588,22 +14566,120 @@ export function startGame(CharacterClass) {
         });
     }
 
-    // Opens the terrain toward the camera while there is a cube overhead.
-    // Only surface faces exist, so a cut looks down into the hollow of the
-    // hill - where the sea and seabed sheets would show. They are hidden while
-    // cutting; the inside faces behind them are drawn dark.
-    let _cutAmount = 0;
-    function tickCutaway(dt) {
-        let roofed = false;
-        const p = char.group.position;
-        if ((currentLevel === 'local_voxel' || isGridVoxelLevel()) && voxelMeshBuilder.getMesh()) {
-            const cs = voxelMeshBuilder.cubeSize;
-            for (let up = 2.2; up < cs * 4 && !roofed; up += cs * 0.5) roofed = voxelSolidAt(p.x, p.y + up, p.z);
+    const _voxelCamDir = new THREE.Vector3();
+    const _voxelCamNear = new THREE.Vector3();
+    const _voxelCamPoint = new THREE.Vector3();
+    const _voxelCamCandidate = new THREE.Vector3();
+    const _voxelCamBest = new THREE.Vector3();
+    const _voxelCamDesired = new THREE.Vector3();
+    const _voxelCamRay = new THREE.Raycaster();
+    let _voxelCamNoExit = false;
+    _voxelCamRay.firstHitOnly = true;
+    function voxelCameraPositionClear(cam, point) {
+        const near = cam.near + 0.05;
+        const halfHeight = Math.tan(THREE.MathUtils.degToRad(cam.fov * 0.5)) * near;
+        const pad = Math.hypot(near, halfHeight, halfHeight * cam.aspect);
+        if (voxelSolidAt(point.x, point.y, point.z)) return false;
+        for (let x = -1; x <= 1; x += 2) {
+            for (let y = -1; y <= 1; y += 2) {
+                for (let z = -1; z <= 1; z += 2) {
+                    if (voxelSolidAt(point.x + x * pad, point.y + y * pad, point.z + z * pad)) return false;
+                }
+            }
         }
-        _cutAmount = THREE.MathUtils.clamp(_cutAmount + (roofed ? dt : -dt) * 4, 0, 1);
-        voxelMeshBuilder.setCutaway(p.x, p.y, p.z, _cutAmount);
-        const sea = _cutAmount < 0.5;
-        for (const m of [_infWater, _infSeabed, voxelWaterPlane, voxelSeabed]) if (m) m.visible = sea;
+        return true;
+    }
+    function keepCameraOutOfVoxels(cam, playerPoint, position = cam.position, report = true) {
+        const mesh = voxelMeshBuilder.getMesh();
+        if (!(currentLevel === 'local_voxel' || isGridVoxelLevel()) || !mesh) return false;
+        _voxelCamDir.copy(playerPoint).sub(position);
+        const distance = _voxelCamDir.length();
+        if (distance >= 0.01) _voxelCamDir.divideScalar(distance);
+        let roofHitDistance = Infinity;
+        // A clear camera can still be outside a cave, looking through its roof.
+        if (distance >= 0.01 && voxelHasRoof(char.group.position)) {
+            _voxelCamRay.set(playerPoint, _voxelCamNear.copy(_voxelCamDir).negate());
+            _voxelCamRay.far = distance;
+            const hits = _voxelCamRay.intersectObject(mesh, false);
+            if (hits.length) roofHitDistance = hits[0].distance;
+        }
+        if (voxelCameraPositionClear(cam, position) && roofHitDistance === Infinity) {
+            if (report) _voxelCamNoExit = false;
+            return false;
+        }
+        const steps = Math.ceil(distance / Math.max(0.05, voxelMeshBuilder.cubeSize * 0.1));
+        let found = false;
+        for (let i = 1; i <= steps; i++) {
+            const fromPlayer = roofHitDistance < Infinity
+                ? Math.max(0, roofHitDistance * (1 - i / steps))
+                : distance * (1 - i / steps);
+            _voxelCamPoint.copy(playerPoint).addScaledVector(_voxelCamDir, -fromPlayer);
+            const x = _voxelCamPoint.x, y = _voxelCamPoint.y, z = _voxelCamPoint.z;
+            if (voxelCameraPositionClear(cam, _voxelCamPoint)) {
+                _voxelCamBest.set(x, y, z);
+                found = true;
+                break;
+            }
+        }
+        // Avoid placing the camera inside the character when the only exit
+        // along the original view line is very close to the player.
+        if (!found || _voxelCamBest.distanceToSquared(playerPoint) < 4) {
+            let alternativeFound = false;
+            const baseAngle = Math.atan2(position.z - playerPoint.z, position.x - playerPoint.x);
+            for (let radius = 3; radius <= 5 && !alternativeFound; radius += 2) {
+                for (let i = 0; i < 16; i++) {
+                    const offset = i === 0 ? 0 : Math.ceil(i / 2) * (i % 2 ? 1 : -1);
+                    const angle = baseAngle + offset * Math.PI / 8;
+                    _voxelCamCandidate.set(playerPoint.x + Math.cos(angle) * radius,
+                        playerPoint.y + 1, playerPoint.z + Math.sin(angle) * radius);
+                    if (!voxelCameraPositionClear(cam, _voxelCamCandidate)) continue;
+                    _voxelCamNear.copy(playerPoint).sub(_voxelCamCandidate);
+                    const length = _voxelCamNear.length();
+                    _voxelCamRay.set(_voxelCamCandidate, _voxelCamNear.multiplyScalar(1 / length));
+                    _voxelCamRay.far = length - 0.3;
+                    if (_voxelCamRay.intersectObject(mesh, false).length) continue;
+                    _voxelCamBest.copy(_voxelCamCandidate);
+                    found = true;
+                    alternativeFound = true;
+                    break;
+                }
+            }
+        }
+        if (!found) {
+            if (report && !_voxelCamNoExit) console.warn('[Voxel camera] No clear position found between the camera and player.');
+            if (report) _voxelCamNoExit = true;
+            return false;
+        }
+        if (report) _voxelCamNoExit = false;
+        position.copy(_voxelCamBest);
+        return true;
+    }
+    function voxelHasRoof(point) {
+        if (!(currentLevel === 'local_voxel' || isGridVoxelLevel()) || !voxelMeshBuilder.getMesh()) return false;
+        const cs = voxelMeshBuilder.cubeSize;
+        for (let up = 2.2; up < cs * 4; up += cs * 0.5) {
+            if (voxelSolidAt(point.x, point.y + up, point.z)) return true;
+        }
+        return false;
+    }
+    function playerInVoxelWater() {
+        const p = char.group.position;
+        return window._voxelWaterY != null && p.y < window._voxelWaterY && !voxelHasRoof(p);
+    }
+    let _voxelWaterHidden = false;
+    function updateVoxelCaveWater() {
+        const voxelLevel = (currentLevel === 'local_voxel' || isGridVoxelLevel()) && voxelMeshBuilder.getMesh();
+        const roofed = voxelHasRoof(char.group.position);
+        if (voxelLevel || _voxelWaterHidden) {
+            for (const m of [_infWater, _infSeabed, voxelWaterPlane, voxelSeabed]) if (m) m.visible = !roofed;
+        }
+        if (roofed) {
+            for (let i = 0; i < Math.min(waterMeshSyncs.length, MAX_WATER_BODIES); i++) {
+                const mesh = waterMeshSyncs[i].mesh;
+                if (mesh === _infWater || mesh === voxelWaterPlane) foamSharedUniforms.uFoamOn.value[i] = 0;
+            }
+        }
+        _voxelWaterHidden = roofed;
     }
 
     // ---- Ground break: a pit opens near you and a skeleton comes out ----
@@ -19874,27 +19950,8 @@ export function startGame(CharacterClass) {
             });
         }
 
-        // ---- Pass 3b: analytic canopy spheres for the dither probe ----
-        // BaseTreeLeaveBunch is intentionally non-collidable, so the dither
-        // probes - which raycast collidables - cannot see it, leaving the part
-        // most likely to be covering the player unable to trigger the dissolve
-        // on its own. Two mesh-based fixes were tried and both cost too much:
-        // real geometry per tree measured 88fps against 128, and even a box
-        // proxy still meant 193 extra Object3Ds being raycast and culled.
-        //
-        // No mesh at all here. A canopy is close enough to a ball that a
-        // segment-to-sphere distance test answers "is a tree between the
-        // camera and the player" directly - about ten floating point
-        // operations per tree, against a Mesh.raycast that inverts a matrix
-        // and walks bounding sphere, bounding box and triangles. It also
-        // sidesteps the backface problem for free: with the camera INSIDE the
-        // canopy the nearest point on the segment is the camera itself, so
-        // the test still reports a hit, where a FrontSide mesh reported
-        // nothing at all.
-        //
-        // Radius comes from the horizontal spread rather than the box
-        // diagonal - a circumscribing sphere would reach well past the leaves
-        // and start dissolving trees that are merely near the player.
+        // The non-collidable canopy uses a sphere broad phase, then the
+        // actual instanced geometry to reject false occlusions.
         const canopyBox = new THREE.Box3();
         let haveCanopy = false;
         sources.forEach(src => {
@@ -19907,26 +19964,22 @@ export function startGame(CharacterClass) {
         if (haveCanopy) {
             const cSize = new THREE.Vector3(); canopyBox.getSize(cSize);
             const cCenter = new THREE.Vector3(); canopyBox.getCenter(cCenter);
-            const localR = 0.5 * Math.max(cSize.x, cSize.z);
+            const localR = 0.5 * cSize.length();
+            const probeSources = sources.filter(src => src.visualOnly && !src.cosmetic)
+                .map(src => ({ mesh: new THREE.Mesh(src.geometry, src.material), rel: src.rel }));
             placements.forEach(p => {
-                // Tree transforms are position + Y rotation + uniform scale,
-                // and a sphere is rotation invariant, so the Y rotation can
-                // simply be ignored when placing the centre.
-                //
-                // (p.y || 0), matching pass 2's own _pos.set(p.x, (p.y || 0)
-                // + ..., p.z) exactly - most trees never set p.y (ground
-                // level, base at 0) but the frame-top border trees do
-                // (FOREST_BORDER_HEIGHT + FOREST_BORDER_CAP, ~11.8 units up).
-                // Dropping it here left their canopy sphere sitting near
-                // ground level while the actual canopy was 11.8 units
-                // higher, so the segment-to-sphere test never lined up with
-                // where the tree really was - the border trees never
-                // dissolved right, unlike every tree inside the wood.
+                _q.setFromAxisAngle(_upVec, p.rotY);
+                _pos.set(p.x, (p.y || 0) + window.forestTreeLift * p.scale, p.z);
+                _scl.setScalar(p.scale);
+                _treeMat.compose(_pos, _q, _scl);
+                const centre = cCenter.clone().applyMatrix4(_treeMat);
                 ditherProbeSpheres.push({
-                    x: p.x + cCenter.x * p.scale,
-                    y: (p.y || 0) + cCenter.y * p.scale,
-                    z: p.z + cCenter.z * p.scale,
+                    x: centre.x, y: centre.y, z: centre.z,
                     r: localR * p.scale,
+                    meshes: probeSources.map(src => ({
+                        mesh: src.mesh,
+                        matrix: new THREE.Matrix4().multiplyMatrices(_treeMat, src.rel),
+                    })),
                 });
             });
         }
@@ -20984,7 +21037,7 @@ export function startGame(CharacterClass) {
                         const bb = new THREE.Box3().setFromObject(c);
                         const bc = bb.getCenter(new THREE.Vector3());
                         const bs = bb.getSize(new THREE.Vector3());
-                        ditherProbeSpheres.push({ x: bc.x, y: bc.y, z: bc.z, r: 0.5 * Math.max(bs.x, bs.z) });
+                        ditherProbeSpheres.push({ x: bc.x, y: bc.y, z: bc.z, r: 0.5 * bs.length(), meshes: [{ mesh: c }] });
                     }
                     return;
                 }
@@ -21807,7 +21860,7 @@ export function startGame(CharacterClass) {
                     const bb = new THREE.Box3().setFromObject(c);
                     const bc = bb.getCenter(new THREE.Vector3());
                     const bs = bb.getSize(new THREE.Vector3());
-                    ditherProbeSpheres.push({ x: bc.x, y: bc.y, z: bc.z, r: 0.5 * Math.max(bs.x, bs.z) });
+                    ditherProbeSpheres.push({ x: bc.x, y: bc.y, z: bc.z, r: 0.5 * bs.length(), meshes: [{ mesh: c }] });
                 }
                 return;
             }
@@ -23198,10 +23251,7 @@ export function startGame(CharacterClass) {
     // the hole is also what lets this work on instanced trees at all (see
     // ditherAlwaysOnMats).
     window.ditherHoleEnabled = true;
-    // Whether an authored level mesh dissolves once the camera is INSIDE it.
-    // On by default - unlike dissolving it whenever it merely occludes you
-    // (which removes the whole structure, ground included), this only fires
-    // when the view is buried in solid geometry and there is nothing to lose.
+    // Whether an authored level mesh dissolves when the camera is inside it.
     window.voxelDitherEnabled = true;
     // Shared by every dithering material - one object each, assigned into all
     // their shaders, so the per-frame update writes them once.
@@ -23393,10 +23443,8 @@ export function startGame(CharacterClass) {
     // covering the player dissolve.
     const ditherOccluders = [];
     // Stand-ins for geometry that hides the player but is deliberately absent
-    // from collidables - the BaseTreeLeaveBunch canopy mass. Plain
-    // {x,y,z,r} spheres tested with arithmetic, NOT scene objects: see the
-    // canopy-sphere pass in buildForestLevel for why a mesh proxy was too
-    // expensive at 193 trees.
+    // from collidables - the BaseTreeLeaveBunch canopy mass. Spheres cheaply
+    // select candidates before testing the actual canopy triangles.
     const ditherProbeSpheres = [];
     // The level's own surfaces, for the probe - NOT for arming them one at a
     // time. They share their materials (see dressLevelMaterial), so what comes
@@ -23435,6 +23483,42 @@ export function startGame(CharacterClass) {
     window.ditherHoldTime = 0.15;
     const _ditherBox = new THREE.Box3();
     const _ditherBoxHit = new THREE.Vector3();
+    const _treeProbeHits = [];
+    const _treeProbeNormal = new THREE.Vector3();
+    const _treeProbeNormalMatrix = new THREE.Matrix3();
+    function treeProbeIntersects(sp) {
+        for (const probe of sp.meshes) {
+            const mesh = probe.mesh;
+            if (probe.matrix) mesh.matrixWorld.copy(probe.matrix);
+            const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            const sides = materials.map(mat => mat.side);
+            try {
+                for (const mat of materials) mat.side = THREE.DoubleSide;
+                _treeProbeHits.length = 0;
+                THREE.Mesh.prototype.raycast.call(mesh, _ditherRay, _treeProbeHits);
+                if (_treeProbeHits.length) return true;
+                const origin = _ditherRay.ray.origin;
+                const dx = origin.x - sp.x, dy = origin.y - sp.y, dz = origin.z - sp.z;
+                if (dx * dx + dy * dy + dz * dz <= sp.r * sp.r) {
+                    _ditherInsideRay.set(origin, _ditherRay.ray.direction);
+                    _ditherInsideRay.far = Infinity;
+                    THREE.Mesh.prototype.raycast.call(mesh, _ditherInsideRay, _treeProbeHits);
+                    let nearest = null;
+                    for (const hit of _treeProbeHits) {
+                        if (!nearest || hit.distance < nearest.distance) nearest = hit;
+                    }
+                    if (nearest && nearest.face) {
+                        _treeProbeNormalMatrix.getNormalMatrix(mesh.matrixWorld);
+                        _treeProbeNormal.copy(nearest.face.normal).applyMatrix3(_treeProbeNormalMatrix).normalize();
+                        if (_treeProbeNormal.dot(_ditherRay.ray.direction) > 0) return true;
+                    }
+                }
+            } finally {
+                for (let i = 0; i < materials.length; i++) materials[i].side = sides[i];
+            }
+        }
+        return false;
+    }
     // Faded amount for the trees, which can only move as one group: all ~193
     // of them share one InstancedMesh per source mesh, so there is no
     // per-tree material to raise or lower.
@@ -23445,19 +23529,7 @@ export function startGame(CharacterClass) {
         // scene is actually being drawn into - so that buffer's real size is
         // the only thing that can be used here.
         //
-        // Which buffer it is depends on the mode, and conflating the two is
-        // what put the hole off-centre. With the pixel effect ON the scene
-        // goes into the composer's target, sized in raw pixels as CSS size x
-        // pixelRenderScale. With it OFF there is no composer in the path at
-        // all (see the render call at the end of animate) and the scene goes
-        // straight into the drawing buffer, which is CSS size x pixelRatio.
-        // Multiplying the drawing buffer by pixelRenderScale, as this did,
-        // describes neither: it was wrong by pixelRatio one way and by
-        // pixelRenderScale the other, and because the error is a SCALE the
-        // hole drifted further off the player the further they were from the
-        // bottom-left corner.
-        const usingComposer = !!window.pixelEffectEnabled;
-        const rt = usingComposer ? (composer.renderTarget1 || null) : null;
+        const rt = window.pixelEffectEnabled ? renderPixelatedPass.beautyRenderTarget : null;
         if (rt && rt.width > 0) {
             _ditherDrawSize.set(rt.width, rt.height);
         } else {
@@ -23466,18 +23538,14 @@ export function startGame(CharacterClass) {
         // Radius is authored in CSS pixels, so it needs the same buffer-to-CSS
         // factor the coordinates above are already in.
         const bufferScale = window.innerWidth > 0 ? _ditherDrawSize.x / window.innerWidth : 1;
-        // RenderPixelatedPass renders the scene at 1/pixelSize of that target
-        // and upscales afterwards, so gl_FragCoord is divided again by it.
-        const pixelDiv = (window.pixelEffectEnabled && renderPixelatedPass.pixelSize > 0)
-            ? renderPixelatedPass.pixelSize : 1;
         _ditherScreenUniform.value.set(
-            (_ditherScreenVec.x * 0.5 + 0.5) * _ditherDrawSize.x / pixelDiv,
-            (_ditherScreenVec.y * 0.5 + 0.5) * _ditherDrawSize.y / pixelDiv);
+            (_ditherScreenVec.x * 0.5 + 0.5) * _ditherDrawSize.x,
+            (_ditherScreenVec.y * 0.5 + 0.5) * _ditherDrawSize.y);
         // Matches vViewPosition.z in the shader: distance in front of the
         // camera, not straight-line distance to it.
         _ditherDepthUniform.value = -_ditherTargetPoint.copy(playerPoint).applyMatrix4(cam.matrixWorldInverse).z;
-        _ditherRadiusUniform.value = window.ditherHoleRadius * bufferScale / pixelDiv;
-        _ditherLevelRadiusUniform.value = window.ditherLevelHoleRadius * bufferScale / pixelDiv;
+        _ditherRadiusUniform.value = window.ditherHoleRadius * bufferScale;
+        _ditherLevelRadiusUniform.value = window.ditherLevelHoleRadius * bufferScale;
         // World up, rotated into the camera's frame. Written once a frame
         // here rather than derived per fragment.
         _ditherInsideCutUniform.value = window.ditherInsideStrength;
@@ -23525,10 +23593,11 @@ export function startGame(CharacterClass) {
         // through whatever is in front, which is the other half of this system
         // and is exactly the case it was built for.
         //
-        // Suppressed by not PROBING rather than by forcing the amounts to
-        // zero, so whatever was already dissolving fades back at its own
-        // speed instead of snapping solid the instant you catch a ledge.
-        const ditherHeld = !!window.isClimbing;
+        const ditherHeld = isLedgeGrabbing || isClimbingUp;
+        if (ditherHeld) {
+            _ditherLevelHold = 0;
+            for (let i = 0; i < ditherOccluders.length; i++) ditherOccluders[i].userData._ditherHold = 0;
+        }
         _ditherDir.copy(playerPoint).sub(cam.position);
         if (!ditherHeld && _ditherDir.lengthSq() > 1e-6) {
             _ditherDir.normalize();
@@ -23627,10 +23696,7 @@ export function startGame(CharacterClass) {
                     obj.userData._ditherHold = window.ditherHoldTime;
                 }
             }
-            // Canopy spheres: closest point on the camera-to-player segment,
-            // compared against the radius. Squared distances throughout, so
-            // there is no square root anywhere in the loop. Stops at the first
-            // hit since every sphere can only set the same one flag.
+            // A broad-phase sphere hit alone is not proof of occlusion.
             if (!ditherHeld && !treeWanted) {
                 for (let c = 0; c < ditherProbeSpheres.length; c++) {
                     const sp = ditherProbeSpheres[c];
@@ -23642,7 +23708,10 @@ export function startGame(CharacterClass) {
                     let t = ox * dir.x + oy * dir.y + oz * dir.z;
                     if (t < 0) t = 0; else if (t > _ditherRay.far) t = _ditherRay.far;
                     const dx = ox - dir.x * t, dy = oy - dir.y * t, dz = oz - dir.z * t;
-                    if (dx * dx + dy * dy + dz * dz <= sp.r * sp.r) { treeWanted = true; break; }
+                    if (dx * dx + dy * dy + dz * dz <= sp.r * sp.r && treeProbeIntersects(sp)) {
+                        treeWanted = true;
+                        break;
+                    }
                 }
             }
             // The level's surfaces, same question, one answer. Stops at the
@@ -23733,7 +23802,7 @@ export function startGame(CharacterClass) {
 
         const step = window.ditherFadeSpeed * delta;
         const treeTarget = (window.ditherHoleEnabled && treeWanted) ? window.ditherStrength : 0;
-        _ditherTreeAmount += THREE.MathUtils.clamp(treeTarget - _ditherTreeAmount, -step, step);
+        _ditherTreeAmount = ditherHeld ? 0 : _ditherTreeAmount + THREE.MathUtils.clamp(treeTarget - _ditherTreeAmount, -step, step);
         for (let i = 0; i < ditherAlwaysOnMats.length; i++) {
             const m = ditherAlwaysOnMats[i];
             if (m.userData.ditherUniform) m.userData.ditherUniform.value = _ditherTreeAmount;
@@ -23748,7 +23817,7 @@ export function startGame(CharacterClass) {
         const levelWanted = window.ditherLevelPieces && window.ditherHoleEnabled
             && _ditherLevelHold > 0;
         const levelTarget = levelWanted ? window.ditherLevelStrength : 0;
-        _ditherLevelAmount += THREE.MathUtils.clamp(levelTarget - _ditherLevelAmount, -step, step);
+        _ditherLevelAmount = ditherHeld ? 0 : _ditherLevelAmount + THREE.MathUtils.clamp(levelTarget - _ditherLevelAmount, -step, step);
         for (let i = 0; i < ditherLevelMats.length; i++) {
             const u = ditherLevelMats[i].userData.ditherUniform;
             if (u) u.value = _ditherLevelAmount;
@@ -23766,7 +23835,7 @@ export function startGame(CharacterClass) {
             // shooters, the built blocks. The level's own big surfaces are
             // not here any more; they are held on as materials, above.
             const blockTarget = obj.userData._ditherHold > 0 ? window.ditherStrength : 0;
-            u.value += THREE.MathUtils.clamp(blockTarget - u.value, -step, step);
+            u.value = ditherHeld ? 0 : u.value + THREE.MathUtils.clamp(blockTarget - u.value, -step, step);
         }
     }
 
@@ -26110,7 +26179,7 @@ export function startGame(CharacterClass) {
     // Also the plain existence checks: the containment test walks collidables,
     // which may hold a Group, and a Group has no material to read.
     function canShell(m) {
-        if (!m || !m.isMesh || m.isInstancedMesh) return false;
+        if (!m || !m.isMesh || m.isInstancedMesh || m.userData.isVoxelDigMesh) return false;
         if (m === ground) return false;
         const ud = m.userData;
         if (ud && (ud.isTreeCollider || ud.isGroundSlab || ud.isCarryable
@@ -26157,7 +26226,7 @@ export function startGame(CharacterClass) {
                 // before the camera had visually reached it at all - see the
                 // matching fix in the ragdoll's own collision candidates for
                 // the same root cause.
-                if (ud && (ud.isCarryable || ud.isSandbagCollider
+                if (ud && (ud.isVoxelDigMesh || ud.isCarryable || ud.isSandbagCollider
                     || ud.isGroundSlab || ud.softObstacle || ud.isSlopeRamp)) continue;
                 getObstacleBox(near[i], _camInsideBox);
                 if (_camInsideBox.containsPoint(cam.position)) { inside = true; insideMesh = near[i]; break; }
@@ -27557,7 +27626,7 @@ export function startGame(CharacterClass) {
             } else {
                 yVelocity = 10;
             }
-            if (window._voxelWaterY != null && char.group.position.y < window._voxelWaterY) {
+            if (playerInVoxelWater()) {
                 yVelocity *= 0.5;
             }
             // See airControlMult's own comment - a hop launched mid-climb
@@ -29418,7 +29487,6 @@ export function startGame(CharacterClass) {
         if (currentLevel === 'local_voxel') tickVoxelRegrowth(delta);
         else if (isGridVoxelLevel()) tickInfiniteVoxel(delta);
         tickVoxelMap(delta);
-        tickCutaway(delta);
         tickAmbush(delta);
         tickFootprints(delta);
         tickFoeSteps(delta);
@@ -29479,6 +29547,10 @@ export function startGame(CharacterClass) {
         // AI, network sync, the normal render call) runs while active;
         // LevelEditor owns its own camera/controls/gizmo update and render.
         if (window.editorModeActive) {
+            if (_voxelWaterHidden) {
+                _voxelWaterHidden = false;
+                for (const m of [_infWater, _infSeabed, voxelWaterPlane, voxelSeabed]) if (m) m.visible = true;
+            }
             levelEditor.update(delta);
             levelEditor.render();
             // Editor mode returns before the game's own capture at the bottom
@@ -33182,7 +33254,7 @@ export function startGame(CharacterClass) {
 
                 actualSpeed = resolveRemotePlayerCollision(char.group.position, finalMoveDir, actualSpeed);
 
-                if (window._voxelWaterY != null && char.group.position.y < window._voxelWaterY) {
+                if (playerInVoxelWater()) {
                     actualSpeed *= 0.45;
                 }
 
@@ -33803,7 +33875,7 @@ export function startGame(CharacterClass) {
             // snapped back onto the slope before ever leaving it, without
             // this exemption.
             if (yVelocity > 0 || !hasFloor || char.group.position.y + yVelocity*delta > floorY + 0.01) {
-                const playerInWater = window._voxelWaterY != null && char.group.position.y < window._voxelWaterY;
+                const playerInWater = playerInVoxelWater();
                 if (playerInWater) {
                     yVelocity -= 8 * delta;
                     yVelocity *= (1 - 3 * delta);
@@ -33884,10 +33956,11 @@ export function startGame(CharacterClass) {
             pushOutOfRampUnderside(char.group.position);
 
             {
-                const nowAboveWater = window._voxelWaterY == null || char.group.position.y >= window._voxelWaterY;
+                const nowAboveWater = !playerInVoxelWater();
                 if (wasAboveWater && !nowAboveWater) {
                     window.playSound?.('splashBig', char.group.position);
-                } else if (!wasAboveWater && nowAboveWater) {
+                } else if (!wasAboveWater && nowAboveWater &&
+                    (window._voxelWaterY == null || char.group.position.y >= window._voxelWaterY)) {
                     window.playSound?.('splash', char.group.position);
                 }
                 wasAboveWater = nowAboveWater;
@@ -34445,11 +34518,23 @@ export function startGame(CharacterClass) {
             camera.position.lerp(window._dialogueCamPos, ease);
             camera.lookAt(window._dialogueCamLookNow);
         } else {
-            camera.position.lerp(_tempVec2.set(targetCamX, targetCamY, targetCamZ), 15 * delta);
+            _voxelCamDesired.set(targetCamX, targetCamY, targetCamZ);
+            keepCameraOutOfVoxels(camera, trackingPoint, _voxelCamDesired, false);
+            camera.position.lerp(_voxelCamDesired, Math.min(1, 15 * delta));
             camera.lookAt(camTarget.x, camTarget.y, camTarget.z);
         }
+        if (keepCameraOutOfVoxels(camera, trackingPoint)) {
+            // An interpolation across solid terrain must not repeatedly choose
+            // a different exit from the already-resolved camera target.
+            if (!window._dialogueCamPos && voxelCameraPositionClear(camera, _voxelCamDesired)) {
+                camera.position.copy(_voxelCamDesired);
+            }
+            camera.lookAt(window._dialogueCamLookNow || camTarget);
+        }
+        camera.updateMatrixWorld();
         orthoCamera.position.copy(camera.position);
         orthoCamera.quaternion.copy(camera.quaternion);
+        orthoCamera.updateMatrixWorld();
 
         // Debug: live yaw readout floating above the player's head, so a
         // problematic walking angle can be read off the screen and
@@ -34745,7 +34830,9 @@ export function startGame(CharacterClass) {
         // unconditionally) both so that test sees this frame's fade values,
         // and because a block that has stopped occluding still needs its fade
         // driven back down to solid.
-        updateDitherOccluders(camera, trackingPoint, delta);
+        const activeCamera = window.orthoCameraEnabled ? orthoCamera : camera;
+        updateVoxelCaveWater();
+        updateDitherOccluders(activeCamera, trackingPoint, delta);
 
         const toPlayer = _tempVec3.copy(trackingPoint).sub(camera.position);
         const distToPlayer = toPlayer.length();
@@ -34832,7 +34919,6 @@ if (leftArrow) {
 }
 
 
-        const activeCamera = window.orthoCameraEnabled ? orthoCamera : camera;
         // Here, at the very end of the frame: every character has already been
         // moved by now, so a bubble cannot be a frame behind the head it
         // belongs to. Projected through the camera actually being rendered,

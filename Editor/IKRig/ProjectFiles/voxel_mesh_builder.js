@@ -743,22 +743,8 @@ const PRINT_GLSL = `
                 return printCentre.z > 0.5 && n.y > 0.75 && length(world.xz - printCentre.xy) < ${(PRINT_SPAN * 0.46).toFixed(1)};
             }`;
 
-// ---- Cutaway ----
-// Under a roof the camera can't see the character: dither away the roof and
-// what is above it, between the two. Walls stay. Only faces on the surface
-// exist, so a cut shows inside faces - drawn flat dark, like a section.
-// xyz = the character's feet, w = 0 off .. 1 on.
-const _cutUniform = { cutaway: { value: new THREE.Vector4() }, groundWaterY: { value: -9999 } };
-export function setGroundWaterY(y) { _cutUniform.groundWaterY.value = y; }
-export function setCutaway(x, y, z, amount) {
-    _cutUniform.cutaway.value.set(x, y, z, amount);
-    // Two-sided only while cutting; the terrain is one-sided otherwise.
-    const side = amount > 0 ? THREE.DoubleSide : THREE.FrontSide;
-    if (triplanarMaterial.side !== side) {
-        triplanarMaterial.side = side;
-        triplanarMaterial.needsUpdate = true;
-    }
-}
+const _groundWaterUniform = { groundWaterY: { value: -9999 } };
+export function setGroundWaterY(y) { _groundWaterUniform.groundWaterY.value = y; }
 // Wet spots are drawn per pixel from this list (per vertex, a big flat face
 // could only smear them between its corners): xyz = cell centre, w = wetness.
 const WET_SPOTS = 12;
@@ -784,7 +770,7 @@ function refreshWetSpots() {
     while (n < WET_SPOTS) spots[n++].set(0, 0, 0, 0);
 }
 triplanarMaterial.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, _voxelTriUniforms, _trailUniforms, _cutUniform, _wetUniforms, _printUniforms, cloudShadowUniforms);
+    Object.assign(shader.uniforms, _voxelTriUniforms, _trailUniforms, _groundWaterUniform, _wetUniforms, _printUniforms, cloudShadowUniforms);
     shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>
             attribute vec4 texWeightsA;
@@ -811,7 +797,6 @@ triplanarMaterial.onBeforeCompile = (shader) => {
             uniform sampler2D tex0, tex1, tex2, tex3, tex4, tex5;
             uniform float hasTex0, hasTex1, hasTex2, hasTex3, hasTex4, hasTex5;
             uniform float texScale;
-            uniform vec4 cutaway;
             uniform float groundWaterY;
             uniform float cloudShadowEnabled, cloudShadowScale, cloudShadowStrength;
             uniform int cloudShadowCount;
@@ -871,23 +856,11 @@ triplanarMaterial.onBeforeCompile = (shader) => {
                 }
                 normal = normalize(normal + (viewMatrix * vec4(bend, 0.0)).xyz);
             }`)
-        .replace('#include <dithering_fragment>', `#include <dithering_fragment>
-            if (!gl_FrontFacing) gl_FragColor.rgb = vec3(0.11, 0.085, 0.07);`)
         // Replaces <color_fragment> outright rather than adding to it - that
         // chunk's own job (vertexColors=true) is multiplying diffuseColor by
         // vColor, and this consumes vColor itself as the leftover-weight
         // fallback instead, same as the old shader's vVertColor.
         .replace('#include <color_fragment>', `
-            if (cutaway.w > 0.0 && vVoxelWorldPos.y > cutaway.y + 2.5) {
-                vec3 to = cutaway.xyz + vec3(0.0, 1.0, 0.0) - cameraPosition;
-                float along = dot(vVoxelWorldPos - cameraPosition, to) / dot(to, to);
-                if (along > 0.0 && along < 1.0 - 0.6 / length(to)) {
-                    float off = length(vVoxelWorldPos - cameraPosition - to * along);
-                    float hole = (1.0 - smoothstep(2.4, 3.6, off)) * cutaway.w;
-                    // Interleaved gradient noise: an even screen-door pattern.
-                    if (hole > fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
-                }
-            }
             {
                 vec3 n = normalize(vVoxelWorldNormal);
                 vec3 texSum = vec3(0.0);
