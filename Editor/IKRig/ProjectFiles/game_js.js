@@ -13763,6 +13763,7 @@ export function startGame(CharacterClass) {
             voxelWaterPlane.geometry.dispose(); voxelWaterPlane = null;
         }
         while (levelGroup.children.length > 0) levelGroup.remove(levelGroup.children[0]);
+        resetBuildObjects();
         shooters.forEach(sh => scene.remove(sh.mesh)); shooters.length = 0;
         projectiles.forEach(pr => scene.remove(pr.mesh)); projectiles.length = 0;
         carryables.forEach(c => { if (c.debugHelper) scene.remove(c.debugHelper); });
@@ -17134,36 +17135,6 @@ export function startGame(CharacterClass) {
         g.rotation.y = Math.atan2(-dir.z, dir.x);
         g.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
         return g;
-    }
-    // Corrects a fence post's Y to the real terrain right under it -
-    // height only, no tilt (the tilt attempt was reverted; it read the
-    // ground right at an edge/corner's own bevel and produced visibly
-    // wrong results twice). A run's own points are all at one fixed
-    // start Y (see fenceRunPath), which can be a little off the true
-    // local height even on an otherwise flat run, leaving posts
-    // floating - this is what "a bit far, floating in the air" was.
-    //
-    // Capped to a QUARTER cube, not a whole one - fenceRunPath's own
-    // lattice corners sit at the cube's true, un-pulled-in corner (no
-    // SQRT1_2 pull-in, unlike the single-point aim's own corner), which
-    // is exactly where the bevel rounds off steepest. A full-cube
-    // tolerance there read far enough below the true layer to pass for
-    // a legitimate correction, and fenceRunPath derives the run's own
-    // locked layer straight from the resulting post Y - so the whole
-    // run ended up building on the layer BELOW the player instead of
-    // theirs. A quarter cube is still enough for the bevel's own small
-    // dip, never enough to mistake one layer for the next.
-    const _postGroundRay = new THREE.Raycaster();
-    const _postGroundOrigin = new THREE.Vector3();
-    function snapPostHeightToGround(posRef) {
-        const m = voxelMeshBuilder.getMesh();
-        if (!m) return;
-        const cs = voxelMeshBuilder.cubeSize;
-        _postGroundRay.set(_postGroundOrigin.set(posRef.x, posRef.y + cs, posRef.z), _downVec);
-        const hits = _postGroundRay.intersectObject(m, false);
-        if (hits.length && Math.abs(hits[0].point.y - posRef.y) <= cs * 0.25) {
-            posRef.y = hits[0].point.y;
-        }
     }
     function spawnForestJars(x, y, z) {
         const n = FOREST_JAR_COLS * FOREST_JAR_ROWS;
@@ -22482,6 +22453,17 @@ export function startGame(CharacterClass) {
         _treeGroundUniforms.uTreeGroundLight.value = voxelLevel ? window.voxelTreeBlendLight : 1;
         _treeGroundUniforms.uTreeSandTex.value = voxelLevel ? voxelMeshBuilder.sandTexture() : groundTex;
     }
+    const _placedBuildObjects = [], _postRegistry = [];
+    let _buildDeleteTarget = null, _buildBodyLayer = null;
+    let buildRunStart = null, buildRunStartAnchor = null;
+    function resetBuildObjects() {
+        _placedBuildObjects.length = 0;
+        _postRegistry.length = 0;
+        _buildDeleteTarget = null;
+        _buildBodyLayer = null;
+        buildRunStart = null;
+        buildRunStartAnchor = null;
+    }
     window.setVoxelSunny = on => {
         window.voxelSunny = on;
         setSunnyLook(on && (currentLevel === 'local_voxel' || isGridVoxelLevel()));
@@ -22496,6 +22478,7 @@ export function startGame(CharacterClass) {
         // Before the level builders, so ones that recolour the sky still win.
         window.setVoxelSunny(window.voxelSunny);
         while(levelGroup.children.length > 0) levelGroup.remove(levelGroup.children[0]);
+        resetBuildObjects();
         // Both lists hold per-level objects that levelGroup's wipe above just
         // detached. Deliberately NOT ditherAlwaysOnMats: the tree materials in
         // there are registered once by the Tree.glb loader and never again, so
@@ -23330,6 +23313,7 @@ export function startGame(CharacterClass) {
     let buildPlacingMode = false;
     let _buildPointerDown = false;
     let buildTargetPoint = null; // THREE.Vector3 world position of the snapped gizmo, or null
+    let buildTargetAnchor = null; // unprojected lattice coordinate
     let buildTargetType = 'center'; // 'center' | 'edge' | 'corner' - which SNAP_OFFSETS entry won
     let buildTargetAxis = null;     // for 'edge': which axis it runs along ('x'|'y'|'z')
     let buildObjectIdx = 0;
@@ -23346,15 +23330,39 @@ export function startGame(CharacterClass) {
     // frame never stayed stable (which side a boundary-adjacent ray
     // lands on can flip on sub-millimeter position noise) - a single
     // reading simply can't.
-    let _buildBodyLayer = null;
     const _buildRaycaster = new THREE.Raycaster();
     const _buildAimDir = new THREE.Vector3(), _buildCellCenter = new THREE.Vector3(),
         _buildSnapCandidate = new THREE.Vector3(), _buildFallbackPoint = new THREE.Vector3(),
-        _buildGridRayOrigin = new THREE.Vector3(), _buildGridRayDir = new THREE.Vector3();
+        _buildGridRayOrigin = new THREE.Vector3();
+    const _buildSurfaceCache = new Map(), _buildSurfaceMatrix = new THREE.Matrix4();
+    const _buildSurfaceQuery = new THREE.Vector3(), _buildSurfaceHit = { point: new THREE.Vector3() };
+    let _buildSurfaceTree = null, _buildMissingTreeWarned = false;
+    function buildSurfacePoint(mesh, x, y, z, cs) {
+        const tree = mesh.geometry.boundsTree;
+        if (!tree) {
+            if (!_buildMissingTreeWarned) console.warn('[Build] Voxel mesh has no bounds tree');
+            _buildMissingTreeWarned = true;
+            return null;
+        }
+        _buildMissingTreeWarned = false;
+        if (tree !== _buildSurfaceTree || !_buildSurfaceMatrix.equals(mesh.matrixWorld)) {
+            _buildSurfaceCache.clear();
+            _buildSurfaceTree = tree;
+            _buildSurfaceMatrix.copy(mesh.matrixWorld);
+        }
+        const key = `${x},${y},${z}`;
+        if (_buildSurfaceCache.has(key)) return _buildSurfaceCache.get(key);
+        _buildSurfaceQuery.set(x, y, z);
+        mesh.worldToLocal(_buildSurfaceQuery);
+        const hit = tree.closestPointToPoint(_buildSurfaceQuery, _buildSurfaceHit, 0, cs * 0.5);
+        const point = hit ? mesh.localToWorld(hit.point.clone()) : null;
+        if (_buildSurfaceCache.size >= 4096) _buildSurfaceCache.clear();
+        _buildSurfaceCache.set(key, point);
+        return point;
+    }
     // Placed via B - {mesh, kind, carryEntry} - carryEntry is the matching
     // carryables[] entry for a jar (null for the fence), so the X button
     // can fully undo either kind.
-    const _placedBuildObjects = [];
     // Shared posts for the post+rail fence system - a post within
     // POST_MERGE_EPS of a requested point is reused rather than
     // duplicated, so two fences (or run segments) that meet at the same
@@ -23364,7 +23372,6 @@ export function startGame(CharacterClass) {
     // 'fence-post', not 'fence' - excluded from the align-to-neighbor
     // rotation search, since a post has no facing of its own to align
     // to), so the X button can remove them individually.
-    const _postRegistry = [];
     const POST_MERGE_EPS = 0.25;
     function getOrCreatePost(pos) {
         for (const p of _postRegistry) {
@@ -23372,7 +23379,6 @@ export function startGame(CharacterClass) {
         }
         const mesh = makeHexPost();
         mesh.position.copy(pos);
-        snapPostHeightToGround(mesh.position);
         levelGroup.add(mesh);
         collidables.push(mesh);
         const entry = { mesh, kind: 'fence-post', carryEntry: null };
@@ -23384,11 +23390,9 @@ export function startGame(CharacterClass) {
     // outlined so it's clear what the X button would delete (see
     // setBuildDeleteTarget below); deleteNearestBuildObject just acts on
     // this rather than re-measuring from the character.
-    let _buildDeleteTarget = null;
     // Fence-only "run" tool: first tap on build-btn-run records this as
     // the start point, a second tap fills a straight line of fence
     // between it and wherever the gizmo is then - see placeFenceRun.
-    let buildRunStart = null;
     const buildBtn = document.getElementById('build-btn');
     const objectPlaceBtn = document.getElementById('object-place-btn');
     // --- B button, voxel levels only: places an OBJECT (not terrain - see
@@ -23602,56 +23606,28 @@ export function startGame(CharacterClass) {
         return buildAutoRotationY() + buildManualRotationY;
     }
     // Rebuilds buildGridLines/buildGridDots for the BUILD_GRID_RADIUS
-    // cells around (gx0,gz0) at layer gy0 - the TRUE geometric corners
-    // (not the pulled-in ones placeBuildObject's own corner snap uses),
-    // so adjacent cells' octagons meet exactly at shared points instead
-    // of leaving a gap - this is a guide, not a placement target.
+    // cells around (gx0,gz0) at layer gy0, using the same geometric
+    // corners as the placement targets and fence lattice.
+    let _buildGridTree = null, _buildGridKey = null;
+    const _buildGridMatrix = new THREE.Matrix4();
     function updateBuildGrid(gx0, gy0, gz0, cs, parentPos, mesh) {
+        const tree = mesh.geometry.boundsTree;
+        const gridKey = `${gx0},${gy0},${gz0},${cs},${parentPos.x},${parentPos.y},${parentPos.z}`;
+        if (tree && tree === _buildGridTree && gridKey === _buildGridKey && _buildGridMatrix.equals(mesh.matrixWorld)) return;
         const linePos = [], dotPos = [];
         const h = cs * 0.5, idealY = gy0 * cs + parentPos.y + h;
-        // Every corner/edge-midpoint is SHARED by up to 4 neighboring
-        // cells - sampling height per CELL (applying one cell-wide
-        // reading to all 8 of its own perimeter points) gave each
-        // neighbor its OWN independent reading for what is physically
-        // the exact same point, so the grid literally split apart at
-        // every cell boundary into disconnected pieces sitting at
-        // different heights ("a separate grid per voxel"). Caching by
-        // (x,z) instead - the same dedup buildFenceGraph's own getNode
-        // already does - means a shared point is sampled exactly once
-        // and both neighbors draw it at that one height, so adjacent
-        // octagons actually meet. Radius 1 (3x3 cells) keeps the unique
-        // point count, and so the raycast count, small - nowhere near
-        // the per-frame cost that froze the run preview at a much
-        // larger radius.
-        const heightCache = new Map();
-        // Starts at the TRUE raw corner/edge (not pre-shifted - the
-        // drawn point stays exactly there, so its height should be
-        // measured starting from the same spot) but leans a little
-        // toward the OWNING cell's own center as it descends, by
-        // request - a plain straight-down ray fired right at that raw
-        // boundary hits the terrain's bevel at its steepest, reading
-        // that slope instead of the flat top it's rounding off. Angling
-        // the ray itself (rather than moving where it's fired from)
-        // lets it still start exactly on the real corner and catch the
-        // flat surface just past the bevel's lip. The lean is small -
-        // the drop (cs*4) dominates the direction - cellX/cellZ default
-        // to x/z themselves (no lean at all) for the center point,
-        // which is never near a bevel anyway.
-        function sampleY(x, z, cellX = x, cellZ = z) {
-            const k = Math.round(x * 100) + ',' + Math.round(z * 100);
-            if (heightCache.has(k)) return heightCache.get(k);
-            let y = idealY;
-            // _buildGridRayOrigin, not _buildFallbackPoint - that one
-            // can BE hitPoint by reference (the fallback branch above
-            // assigns it, doesn't copy it), and this function runs
-            // before hitPoint's last read further down; reusing it
-            // here would silently corrupt hitPoint for that read.
-            _buildGridRayDir.set((cellX - x) * 0.3, -cs * 4, (cellZ - z) * 0.3).normalize();
-            _buildRaycaster.set(_buildGridRayOrigin.set(x, idealY + cs, z), _buildGridRayDir);
-            const hit = mesh ? _buildRaycaster.intersectObject(mesh, false) : [];
-            if (hit.length && Math.abs(hit[0].point.y - idealY) <= cs) y = hit[0].point.y;
-            heightCache.set(k, y);
-            return y;
+        // Project each shared lattice point onto the actual bevelled mesh.
+        // At a rounded cliff corner the ideal X/Z can be outside the mesh,
+        // so retaining that X/Z while sampling a different location is wrong.
+        const sample = (x, z) => buildSurfacePoint(mesh, x, idealY, z, cs);
+        function drawEdge(a, b) {
+            let previous = sample(a[0], a[1]);
+            for (let i = 1; i <= 4; i++) {
+                const t = i / 4;
+                const point = sample(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
+                if (previous && point) linePos.push(...previous.toArray(), ...point.toArray());
+                previous = point;
+            }
         }
         for (let cx = gx0 - BUILD_GRID_RADIUS; cx <= gx0 + BUILD_GRID_RADIUS; cx++) {
             for (let cz = gz0 - BUILD_GRID_RADIUS; cz <= gz0 + BUILD_GRID_RADIUS; cz++) {
@@ -23662,11 +23638,6 @@ export function startGame(CharacterClass) {
                 // grid treat a patch like that as part of this layer too.
                 if (!isWalkableVoxelCell(cx, gy0, cz)) continue;
                 const x = cx * cs + parentPos.x, z = cz * cs + parentPos.z;
-                const c1 = [x - h, sampleY(x - h, z - h, x, z), z - h], c2 = [x + h, sampleY(x + h, z - h, x, z), z - h],
-                    c3 = [x + h, sampleY(x + h, z + h, x, z), z + h], c4 = [x - h, sampleY(x - h, z + h, x, z), z + h];
-                const e1 = [x, sampleY(x, z - h, x, z), z - h], e2 = [x + h, sampleY(x + h, z, x, z), z],
-                    e3 = [x, sampleY(x, z + h, x, z), z + h], e4 = [x - h, sampleY(x - h, z, x, z), z];
-                const ctr = [x, sampleY(x, z), z];
                 // Octagon perimeter + spokes to center, the same shape
                 // the reference prototype draws and the exact topology
                 // buildFenceGraph's own perim[i]<->perim[i+1]/ctr links
@@ -23674,12 +23645,17 @@ export function startGame(CharacterClass) {
                 // old "two diagonals per cell" look, which read as a
                 // uniform criss-cross rather than the octagon lattice
                 // a run actually paths along.
-                const perim = [c1, e1, c2, e2, c3, e3, c4, e4];
+                const perim = [[x - h, z - h], [x, z - h], [x + h, z - h], [x + h, z],
+                    [x + h, z + h], [x, z + h], [x - h, z + h], [x - h, z]];
+                const center = [x, z];
                 for (let i = 0; i < 8; i++) {
-                    linePos.push(...perim[i], ...perim[(i + 1) % 8]);
-                    linePos.push(...perim[i], ...ctr);
+                    drawEdge(perim[i], perim[(i + 1) % 8]);
+                    drawEdge(perim[i], center);
                 }
-                dotPos.push(...c1, ...c2, ...c3, ...c4, ...e1, ...e2, ...e3, ...e4, ...ctr);
+                for (const anchor of [...perim, center]) {
+                    const point = sample(anchor[0], anchor[1]);
+                    if (point) dotPos.push(...point.toArray());
+                }
             }
         }
         buildGridLines.geometry.dispose();
@@ -23688,6 +23664,9 @@ export function startGame(CharacterClass) {
         buildGridDots.geometry.dispose();
         buildGridDots.geometry = new THREE.BufferGeometry();
         buildGridDots.geometry.setAttribute('position', new THREE.Float32BufferAttribute(dotPos, 3));
+        _buildGridTree = tree;
+        _buildGridKey = gridKey;
+        _buildGridMatrix.copy(mesh.matrixWorld);
     }
     // stopPropagation so tapping an arrow (half outside the button's own
     // circle, see the CSS) can't also register as the main button's own
@@ -23783,6 +23762,7 @@ export function startGame(CharacterClass) {
         if (buildRunStart) {
             const startPost = _postRegistry.find(p => p.mesh.position.distanceTo(buildRunStart) < POST_MERGE_EPS);
             buildRunStart = null;
+            buildRunStartAnchor = null;
             if (startPost) removeBuildEntry(startPost);
             hideBuildRunLine();
             return;
@@ -23901,34 +23881,15 @@ export function startGame(CharacterClass) {
     // something else is, and even a generous local area is a few
     // hundred nodes at most, trivial for the plain O(V^2) Dijkstra scan
     // below to chew through once.
-    function buildFenceGraph(minCx, maxCx, minCz, maxCz, gy, cs, parentPos, mesh) {
+    function buildFenceGraph(minCx, maxCx, minCz, maxCz, gy, cs, parentPos) {
         const h = cs * 0.5;
         const nodeMap = new Map(), nodeList = [], adj = [];
-        // Height is baked in HERE, not left flat for fenceRunPath to
-        // hand out as one shared start.y - a run's own corners/edges
-        // sit at the cube's exact, un-pulled-in boundary, which is
-        // where the terrain's bevel rounds off hardest, especially at
-        // a genuine PERIMETER point (a cliff edge - exactly where a
-        // fence gets asked for most). getOrCreatePost's own height snap
-        // only trusts a quarter cube and samples at that exact raw
-        // spot, so it silently gave up right where it mattered most:
-        // "first post fine, the rest floats/hangs off the edge" was
-        // this. Same fix the single-point aim already uses - sample a
-        // little INWARD of the raw point (toward this cell's own
-        // center), not right at the boundary, with a generous enough
-        // tolerance for a real bevel dip.
-        function getNode(x, z, sampleX, sampleZ, idealY) {
+        function getNode(x, z, idealY) {
             const k = Math.round(x * 100) + ',' + Math.round(z * 100);
             let id = nodeMap.get(k);
             if (id !== undefined) return id;
             id = nodeList.length;
-            let y = idealY;
-            if (mesh) {
-                _groundNormalRay.set(_groundNormalOrigin.set(sampleX, idealY + cs, sampleZ), _downVec);
-                const hit = _groundNormalRay.intersectObject(mesh, false);
-                if (hit.length && Math.abs(hit[0].point.y - idealY) <= cs * 0.4) y = hit[0].point.y;
-            }
-            nodeList.push({ x, z, y });
+            nodeList.push({ x, z, y: idealY });
             adj.push([]);
             nodeMap.set(k, id);
             return id;
@@ -23951,14 +23912,13 @@ export function startGame(CharacterClass) {
                 if (!isWalkableVoxelCell(cx, gy, cz)) continue;
                 const x = cx * cs + parentPos.x, z = cz * cs + parentPos.z;
                 const idealY = gy * cs + parentPos.y + h;
-                const pull = (px, pz) => [x + (px - x) * 0.85, z + (pz - z) * 0.85];
                 const c1xz = [x - h, z - h], c2xz = [x + h, z - h], c3xz = [x + h, z + h], c4xz = [x - h, z + h];
                 const e1xz = [x, z - h], e2xz = [x + h, z], e3xz = [x, z + h], e4xz = [x - h, z];
-                const c1 = getNode(...c1xz, ...pull(...c1xz), idealY), c2 = getNode(...c2xz, ...pull(...c2xz), idealY),
-                    c3 = getNode(...c3xz, ...pull(...c3xz), idealY), c4 = getNode(...c4xz, ...pull(...c4xz), idealY);
-                const e1 = getNode(...e1xz, ...pull(...e1xz), idealY), e2 = getNode(...e2xz, ...pull(...e2xz), idealY),
-                    e3 = getNode(...e3xz, ...pull(...e3xz), idealY), e4 = getNode(...e4xz, ...pull(...e4xz), idealY);
-                const ctr = getNode(x, z, x, z, idealY);
+                const c1 = getNode(...c1xz, idealY), c2 = getNode(...c2xz, idealY),
+                    c3 = getNode(...c3xz, idealY), c4 = getNode(...c4xz, idealY);
+                const e1 = getNode(...e1xz, idealY), e2 = getNode(...e2xz, idealY),
+                    e3 = getNode(...e3xz, idealY), e4 = getNode(...e4xz, idealY);
+                const ctr = getNode(x, z, idealY);
                 const perim = [c1, e1, c2, e2, c3, e3, c4, e4];
                 for (let i = 0; i < 8; i++) { link(perim[i], perim[(i + 1) % 8]); link(perim[i], ctr); }
             }
@@ -23991,41 +23951,28 @@ export function startGame(CharacterClass) {
         while (prev[cur] !== -1) { cur = prev[cur]; path.unshift(cur); }
         return path;
     }
-    // Finds the lattice path from start to end and returns it as world
-    // points at EACH NODE'S OWN baked height (see buildFenceGraph) -
-    // not one flat Y shared by the whole path, which is what let a
-    // post past the first one land well off the real surface near a
-    // slope or a cliff edge - shared by the live preview and the
-    // actual commit below so they always agree on the same route.
+    // Find a path in lattice coordinates, then project only its nodes.
+    // Preview and commit use the same cached mesh points.
     // Cells each direction the search area is allowed to grow to - this
     // runs on every frame a run's live preview is showing (not just on
     // commit), so a player who wanders far before releasing shouldn't
     // be able to grow the graph without bound.
     const FENCE_RUN_MAX_CELLS = 10;
-    // preciseHeight: false (default) for the live preview, which calls
-    // this every frame the run's gizmo is being aimed - a raycast per
-    // lattice node (up to several hundred in range) every single frame
-    // is exactly what froze the game on commit 71ed3f0's phone test.
-    // true only at actual commit (placeFenceRun, called once per tap),
-    // where that same per-node raycast is what fixed "first post fine,
-    // the rest floats/hangs off the edge" - the fix was never wrong,
-    // just priced for a one-off, not a per-frame cost. The preview
-    // falls back to the flat idealY it always used before that commit.
-    function fenceRunPath(start, end, preciseHeight) {
+    function fenceRunPath(start, end) {
         const cs = voxelMeshBuilder.cubeSize;
         const mesh = voxelMeshBuilder.getMesh();
         const parentPos = mesh.parent ? mesh.parent.position : { x: 0, y: 0, z: 0 };
-        const minCx = Math.max(Math.floor(Math.min(start.x, end.x) / cs) - 1, Math.floor(start.x / cs) - FENCE_RUN_MAX_CELLS);
-        const maxCx = Math.min(Math.ceil(Math.max(start.x, end.x) / cs) + 1, Math.ceil(start.x / cs) + FENCE_RUN_MAX_CELLS);
-        const minCz = Math.max(Math.floor(Math.min(start.z, end.z) / cs) - 1, Math.floor(start.z / cs) - FENCE_RUN_MAX_CELLS);
-        const maxCz = Math.min(Math.ceil(Math.max(start.z, end.z) / cs) + 1, Math.ceil(start.z / cs) + FENCE_RUN_MAX_CELLS);
-        // start/end are both already on B's one locked layer (see
-        // _buildBodyLayer) - round start.y the same way the per-frame
-        // block derives gy, rather than re-reading _buildBodyLayer
-        // directly, so this still works if ever called with a point
-        // that didn't come from that exact lock.
-        const gy = Math.round((start.y - parentPos.y) / cs);
-        const graph = buildFenceGraph(minCx, maxCx, minCz, maxCz, gy, cs, parentPos, preciseHeight ? mesh : null);
+        const sx = (start.x - parentPos.x) / cs, ex = (end.x - parentPos.x) / cs;
+        const sz = (start.z - parentPos.z) / cs, ez = (end.z - parentPos.z) / cs;
+        const minCx = Math.max(Math.floor(Math.min(sx, ex)) - 1, Math.floor(sx) - FENCE_RUN_MAX_CELLS);
+        const maxCx = Math.min(Math.ceil(Math.max(sx, ex)) + 1, Math.ceil(sx) + FENCE_RUN_MAX_CELLS);
+        const minCz = Math.max(Math.floor(Math.min(sz, ez)) - 1, Math.floor(sz) - FENCE_RUN_MAX_CELLS);
+        const maxCz = Math.min(Math.ceil(Math.max(sz, ez)) + 1, Math.ceil(sz) + FENCE_RUN_MAX_CELLS);
+        // A post is at the top face, not the voxel center: rounding its Y
+        // can select the next layer even on perfectly flat ground.
+        const gy = _buildBodyLayer;
+        if (gy === null) return null;
+        const graph = buildFenceGraph(minCx, maxCx, minCz, maxCz, gy, cs, parentPos);
         // Nothing solid on this layer anywhere in range - nearestGraphNode/
         // dijkstraPath both assume at least one node exists.
         if (!graph.nodeList.length) return null;
@@ -24033,16 +23980,24 @@ export function startGame(CharacterClass) {
         const endId = nearestGraphNode(graph, end.x, end.z);
         const path = dijkstraPath(graph, startId, endId);
         if (!path || path.length < 2) return null;
-        return path.map(id => new THREE.Vector3(graph.nodeList[id].x, graph.nodeList[id].y, graph.nodeList[id].z));
+        const points = path.map(id => {
+            const node = graph.nodeList[id];
+            return buildSurfacePoint(mesh, node.x, node.y, node.z, cs);
+        });
+        return points.every(Boolean) ? points : null;
     }
     // Fills fence along the lattice path from start to end (see
     // fenceRunPath) instead of a straight line through it.
     function placeFenceRun(start, end) {
-        if (start.distanceTo(end) < 0.1) return;
-        // Precise (raycast-sampled) heights here, at the one-off commit
-        // - cheap, flat heights are what the per-frame preview uses.
-        const points = fenceRunPath(start, end, true);
-        if (!points) return;
+        if (start.distanceTo(end) < 0.1) {
+            console.warn('[Build] Choose a different fence endpoint');
+            return false;
+        }
+        const points = fenceRunPath(start, end);
+        if (!points) {
+            console.warn('[Build] No fence path on the locked voxel layer');
+            return false;
+        }
         // Post+rail: a node (reused if one already stands there - see
         // getOrCreatePost) at every point along the path, with a rail
         // between each consecutive pair. Sharing nodes with whatever
@@ -24057,6 +24012,7 @@ export function startGame(CharacterClass) {
             _placedBuildObjects.push({ mesh: rail, kind: 'fence', carryEntry: null, postA: posts[i], postB: posts[i + 1] });
         }
         window.playSound?.('placeSoil');
+        return true;
     }
     // First tap sets the run's start point, second commits the run
     // between it and wherever the gizmo currently sits - fence's ONLY
@@ -24077,9 +24033,12 @@ export function startGame(CharacterClass) {
             // rather than making a second one.
             const post = getOrCreatePost(buildTargetPoint);
             buildRunStart = post.mesh.position.clone();
+            buildRunStartAnchor = buildTargetAnchor.clone();
         } else {
-            placeFenceRun(buildRunStart, buildTargetPoint.clone());
-            buildRunStart = null;
+            if (placeFenceRun(buildRunStartAnchor, buildTargetAnchor)) {
+                buildRunStart = null;
+                buildRunStartAnchor = null;
+            }
         }
     }
     const buildRunEl = document.getElementById('build-btn-run');
@@ -31719,20 +31678,17 @@ export function startGame(CharacterClass) {
                     // X/Z - the solid geometry right under the exact feet
                     // can already be bevelled away close enough to an
                     // edge/corner, letting the ray fall through to the
-                    // layer below; a cell's center never is), nudged a
-                    // hair along its own face normal so landing exactly on
-                    // a boundary face doesn't round to the wrong side of it.
+                    // layer below; a cell's center never is). Surface Y is
+                    // measured relative to voxel TOPS, not voxel centers.
                     if (_buildBodyLayer === null) {
                         const charCellX = Math.round((char.group.position.x - parentPos.x) / cs) * cs + parentPos.x;
                         const charCellZ = Math.round((char.group.position.z - parentPos.z) / cs) * cs + parentPos.z;
                         _buildRaycaster.set(_buildGridRayOrigin.set(charCellX, char.group.position.y + cs, charCellZ), _downVec);
                         const underHits = mesh ? _buildRaycaster.intersectObject(mesh, false) : [];
                         if (underHits.length) {
-                            const un = underHits[0].face.normal.clone().transformDirection(underHits[0].object.matrixWorld);
-                            const underY = underHits[0].point.y - un.y * 0.02;
-                            _buildBodyLayer = Math.round((underY - parentPos.y) / cs);
+                            _buildBodyLayer = Math.round((underHits[0].point.y - parentPos.y) / cs - 0.5);
                         } else {
-                            _buildBodyLayer = Math.round((char.group.position.y - parentPos.y) / cs);
+                            _buildBodyLayer = Math.round((char.group.position.y - parentPos.y) / cs - 0.5);
                         }
                     }
                     const gy = _buildBodyLayer;
@@ -31793,20 +31749,18 @@ export function startGame(CharacterClass) {
                     let cellValid = isWalkableVoxelCell(gx, gy, gz);
                     if (!cellValid) {
                         let bestCellD = Infinity;
+                        const aimGx = gx, aimGz = gz;
                         for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-                            const cx = gx + dx, cz = gz + dz;
+                            const cx = aimGx + dx, cz = aimGz + dz;
                             if (!isWalkableVoxelCell(cx, gy, cz)) continue;
                             const cxw = cx * cs + parentPos.x, czw = cz * cs + parentPos.z;
                             const d = (cxw - hitPoint.x) * (cxw - hitPoint.x) + (czw - hitPoint.z) * (czw - hitPoint.z);
                             if (d < bestCellD) { bestCellD = d; gx = cx; gz = cz; cellValid = true; }
                         }
                     }
+                    let best = Infinity, bestEntry = null, snapPos = null, snapAnchor = null;
                     if (cellValid) {
                     _buildCellCenter.set(gx * cs + parentPos.x, gy * cs + parentPos.y, gz * cs + parentPos.z);
-                    updateBuildGrid(gx, gy, gz, cs, parentPos, mesh);
-                    buildGridLines.visible = true;
-                    buildGridDots.visible = true;
-                    let best = Infinity, bestEntry = SNAP_OFFSETS[0];
                     for (let i = 0; i < SNAP_OFFSETS.length; i++) {
                         _buildSnapCandidate.copy(SNAP_OFFSETS[i].offset).multiplyScalar(cs * 0.5).add(_buildCellCenter);
                         // Center gets a slight edge (literally) - with 9
@@ -31821,57 +31775,21 @@ export function startGame(CharacterClass) {
                         // still lose to a clearly closer candidate.
                         const bonus = SNAP_OFFSETS[i].type === 'center' ? 0.5 : SNAP_OFFSETS[i].type === 'corner' ? 0.75 : 1;
                         const d = _buildSnapCandidate.distanceToSquared(hitPoint) * bonus;
-                        if (d < best) { best = d; bestEntry = SNAP_OFFSETS[i]; }
+                        if (d >= best) continue;
+                        const surface = buildSurfacePoint(mesh, _buildSnapCandidate.x, _buildSnapCandidate.y, _buildSnapCandidate.z, cs);
+                        if (surface) {
+                            best = d; bestEntry = SNAP_OFFSETS[i]; snapPos = surface;
+                            snapAnchor = _buildSnapCandidate.clone();
+                        }
                     }
-                    const snapPos = _buildSnapCandidate.copy(bestEntry.offset).multiplyScalar(cs * 0.5).add(_buildCellCenter).clone();
-                    // The terrain's corners/edges round off (Edge/Corner
-                    // Radius), so the idealized grid height here can sit
-                    // above the ACTUAL bevelled surface - a straight-down
-                    // ray at the candidate's own X/Z corrects snapPos.y to
-                    // where the mesh really is, not just where the cube
-                    // grid says it should be. Without this an object could
-                    // float just enough to fall, gain velocity, and (for
-                    // the jar) shatter on landing.
-                    //
-                    // Cast from the TRUE edge/corner X/Z itself (not
-                    // pre-shifted off it - snapPos keeps that exact X/Z,
-                    // so correcting its height from a different spot was
-                    // never really measuring the point being placed at),
-                    // leaning the ray itself a little toward cell center
-                    // as it descends instead - a steep bevel's own slope
-                    // right at the literal boundary can still angle a
-                    // purely vertical ray down into it, reading well
-                    // below the flat top it's rounding off; drifting
-                    // toward center while falling lets it clear that
-                    // lip and land on the real flat surface just past
-                    // it. Same small lean (relative to the drop) the
-                    // grid overlay's own sampleY uses for the identical
-                    // reason - center gets none (dx/dz both 0), since
-                    // it's never near a bevel.
-                    _buildGridRayDir.set(
-                        (_buildCellCenter.x - snapPos.x) * 0.3, -cs * 4, (_buildCellCenter.z - snapPos.z) * 0.3
-                    ).normalize();
-                    _buildRaycaster.set(_buildFallbackPoint.set(snapPos.x, snapPos.y + cs, snapPos.z), _buildGridRayDir);
-                    const groundHits = _buildRaycaster.intersectObject(mesh, false);
-                    if (groundHits.length && Math.abs(groundHits[0].point.y - snapPos.y) <= cs * 0.4) {
-                        snapPos.y = groundHits[0].point.y;
                     }
-                    // A true corner sits on the cell's own DIAGONAL, √2
-                    // further out horizontally than a side's own edge
-                    // midpoint - placing a ring of objects using both
-                    // (an octagon: 4 side-edges + 4 corners) read as the
-                    // corner ones sitting visibly further out than the
-                    // side ones instead of an even ring. Pulling a
-                    // corner's X/Z in by 1/√2 matches its horizontal
-                    // distance from the cell's own center to a side
-                    // edge's, without touching its Y (already settled
-                    // above).
-                    if (bestEntry.type === 'corner') {
-                        snapPos.x = _buildCellCenter.x + (snapPos.x - _buildCellCenter.x) * Math.SQRT1_2;
-                        snapPos.z = _buildCellCenter.z + (snapPos.z - _buildCellCenter.z) * Math.SQRT1_2;
-                    }
+                    if (snapPos) {
+                    updateBuildGrid(gx, gy, gz, cs, parentPos, mesh);
+                    buildGridLines.visible = true;
+                    buildGridDots.visible = true;
                     buildTargetType = bestEntry.type; buildTargetAxis = bestEntry.axis;
                     buildTargetPoint = snapPos;
+                    buildTargetAnchor = snapAnchor;
                     // Precision indicator: one white dot, every snap type.
                     buildGizmoDot.position.copy(snapPos);
                     buildGizmoDot.visible = true;
@@ -31916,6 +31834,7 @@ export function startGame(CharacterClass) {
                         _buildFenceStartGhost.visible = false;
                         hideBuildRunLine();
                         buildTargetPoint = null;
+                        buildTargetAnchor = null;
                         setBuildDeleteTarget(null);
                     }
                 } else {
@@ -31926,6 +31845,7 @@ export function startGame(CharacterClass) {
                     _buildFenceStartGhost.visible = false;
                     hideBuildRunLine();
                     buildTargetPoint = null;
+                    buildTargetAnchor = null;
                     _buildBodyLayer = null;
                     setBuildDeleteTarget(null);
                 }
@@ -31943,7 +31863,7 @@ export function startGame(CharacterClass) {
                         // Same lattice path placeFenceRun will actually
                         // build from, so the preview is never a surprise
                         // once committed.
-                        const points = fenceRunPath(buildRunStart, buildTargetPoint);
+                        const points = fenceRunPath(buildRunStartAnchor, buildTargetAnchor);
                         if (points && points.length > 1) showBuildRunLine(points);
                         else hideBuildRunLine();
                     } else {
@@ -31951,7 +31871,7 @@ export function startGame(CharacterClass) {
                         // Not fence any more, or mode just turned off -
                         // a pending start point from a different object
                         // would be confusing to keep around silently.
-                        if (!isFence) buildRunStart = null;
+                        if (!isFence) { buildRunStart = null; buildRunStartAnchor = null; }
                     }
                 } else {
                     objectPlaceBtn.style.display = 'none';
@@ -31960,6 +31880,7 @@ export function startGame(CharacterClass) {
                     if (buildRunEl) buildRunEl.style.display = 'none';
                     hideBuildRunLine();
                     buildRunStart = null;
+                    buildRunStartAnchor = null;
                 }
                 buildBtn.classList.toggle('active', onVoxelLevel() && buildPlacingMode);
             } else if (isHoldingMovable || window.isCarryingObj || window.isCarryStarting || window.isCarryDropping) {
@@ -31968,13 +31889,14 @@ export function startGame(CharacterClass) {
                 digBtn.style.display = 'none'; digTargetVoxel = null;
                 placeBtn.style.display = 'none'; placeTargetVoxel = null;
                 if (_digIndicator) _digIndicator.visible = false;
-                buildGizmoDot.visible = false; buildTargetPoint = null;
+                buildGizmoDot.visible = false; buildTargetPoint = null; buildTargetAnchor = null;
                 _buildBodyLayer = null;
                 buildGridLines.visible = false; buildGridDots.visible = false;
                 for (const k in _buildGhosts) _buildGhosts[k].visible = false;
                 _buildFenceStartGhost.visible = false;
                 hideBuildRunLine();
                 buildRunStart = null;
+                buildRunStartAnchor = null;
                 setBuildDeleteTarget(null);
                 objectPlaceBtn.style.display = 'none';
                 if (buildDeleteEl) buildDeleteEl.style.display = 'none';
