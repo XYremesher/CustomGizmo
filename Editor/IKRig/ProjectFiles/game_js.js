@@ -23624,16 +23624,26 @@ export function startGame(CharacterClass) {
         // the per-frame cost that froze the run preview at a much
         // larger radius.
         const heightCache = new Map();
-        function sampleY(x, z) {
+        // Pulled a little toward the OWNING cell's own center before
+        // casting - the single-point aim and the run lattice both
+        // already sample this way (0.85, "fairly small") rather than
+        // right at the raw corner/edge, since that raw boundary is
+        // exactly where the terrain's bevel rounds off steepest; firing
+        // straight down from the literal corner read that steep slope
+        // instead of the flat top it's rounding off. cellX/cellZ default
+        // to x/z themselves (no pull) for the center point, which is
+        // never near a bevel anyway.
+        function sampleY(x, z, cellX = x, cellZ = z) {
             const k = Math.round(x * 100) + ',' + Math.round(z * 100);
             if (heightCache.has(k)) return heightCache.get(k);
             let y = idealY;
+            const sampleX = cellX + (x - cellX) * 0.85, sampleZ = cellZ + (z - cellZ) * 0.85;
             // A dedicated scratch, not _buildFallbackPoint - that one
             // can BE hitPoint by reference (the fallback branch above
             // assigns it, doesn't copy it), and this function runs
             // before hitPoint's last read further down; reusing it
             // here would silently corrupt hitPoint for that read.
-            _buildRaycaster.set(_buildGridRayOrigin.set(x, idealY + cs, z), _downVec);
+            _buildRaycaster.set(_buildGridRayOrigin.set(sampleX, idealY + cs, sampleZ), _downVec);
             const hit = mesh ? _buildRaycaster.intersectObject(mesh, false) : [];
             if (hit.length && Math.abs(hit[0].point.y - idealY) <= cs) y = hit[0].point.y;
             heightCache.set(k, y);
@@ -23648,10 +23658,10 @@ export function startGame(CharacterClass) {
                 // grid treat a patch like that as part of this layer too.
                 if (!isWalkableVoxelCell(cx, gy0, cz)) continue;
                 const x = cx * cs + parentPos.x, z = cz * cs + parentPos.z;
-                const c1 = [x - h, sampleY(x - h, z - h), z - h], c2 = [x + h, sampleY(x + h, z - h), z - h],
-                    c3 = [x + h, sampleY(x + h, z + h), z + h], c4 = [x - h, sampleY(x - h, z + h), z + h];
-                const e1 = [x, sampleY(x, z - h), z - h], e2 = [x + h, sampleY(x + h, z), z],
-                    e3 = [x, sampleY(x, z + h), z + h], e4 = [x - h, sampleY(x - h, z), z];
+                const c1 = [x - h, sampleY(x - h, z - h, x, z), z - h], c2 = [x + h, sampleY(x + h, z - h, x, z), z - h],
+                    c3 = [x + h, sampleY(x + h, z + h, x, z), z + h], c4 = [x - h, sampleY(x - h, z + h, x, z), z + h];
+                const e1 = [x, sampleY(x, z - h, x, z), z - h], e2 = [x + h, sampleY(x + h, z, x, z), z],
+                    e3 = [x, sampleY(x, z + h, x, z), z + h], e4 = [x - h, sampleY(x - h, z, x, z), z];
                 const ctr = [x, sampleY(x, z), z];
                 // Octagon perimeter + spokes to center, the same shape
                 // the reference prototype draws and the exact topology
