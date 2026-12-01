@@ -31833,28 +31833,25 @@ export function startGame(CharacterClass) {
                     // float just enough to fall, gain velocity, and (for
                     // the jar) shatter on landing.
                     //
-                    // Sampled a little inward of the TRUE edge/corner
-                    // X/Z, not right at it - a steep bevel's own slope at
-                    // the literal boundary can read well below the flat
-                    // top it's rounding off, dragging the object down the
-                    // slope instead of leaving it near the top of the
-                    // radius the way it visually should sit. The SAME
-                    // 0.85 pull for both edge and corner (not just
-                    // corner's own separate, larger spacing pull-in
-                    // below) keeps the two sampling at the same relative
-                    // distance from center, so they still land at a
-                    // matching height.
-                    //
-                    // Tight tolerance now (a bevel's own correction, not a
-                    // whole cube of slack) - the cell-validity gate above
-                    // already guarantees this candidate belongs to the
-                    // locked layer, so the only thing left to correct for
-                    // is that layer's own rounded edge, never a drop to
-                    // the step below.
-                    const groundSampleScale = bestEntry.type === 'center' ? 1 : 0.85;
-                    const sampleX = _buildCellCenter.x + (snapPos.x - _buildCellCenter.x) * groundSampleScale;
-                    const sampleZ = _buildCellCenter.z + (snapPos.z - _buildCellCenter.z) * groundSampleScale;
-                    _buildRaycaster.set(_buildFallbackPoint.set(sampleX, snapPos.y + cs, sampleZ), _downVec);
+                    // Cast from the TRUE edge/corner X/Z itself (not
+                    // pre-shifted off it - snapPos keeps that exact X/Z,
+                    // so correcting its height from a different spot was
+                    // never really measuring the point being placed at),
+                    // leaning the ray itself a little toward cell center
+                    // as it descends instead - a steep bevel's own slope
+                    // right at the literal boundary can still angle a
+                    // purely vertical ray down into it, reading well
+                    // below the flat top it's rounding off; drifting
+                    // toward center while falling lets it clear that
+                    // lip and land on the real flat surface just past
+                    // it. Same small lean (relative to the drop) the
+                    // grid overlay's own sampleY uses for the identical
+                    // reason - center gets none (dx/dz both 0), since
+                    // it's never near a bevel.
+                    _buildGridRayDir.set(
+                        (_buildCellCenter.x - snapPos.x) * 0.3, -cs * 4, (_buildCellCenter.z - snapPos.z) * 0.3
+                    ).normalize();
+                    _buildRaycaster.set(_buildFallbackPoint.set(snapPos.x, snapPos.y + cs, snapPos.z), _buildGridRayDir);
                     const groundHits = _buildRaycaster.intersectObject(mesh, false);
                     if (groundHits.length && Math.abs(groundHits[0].point.y - snapPos.y) <= cs * 0.4) {
                         snapPos.y = groundHits[0].point.y;
