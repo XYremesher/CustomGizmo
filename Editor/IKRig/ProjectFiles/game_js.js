@@ -9,7 +9,6 @@ import { MultiplayerClient } from './multiplayer.js';
 import { RemoteAvatar, ENEMY_MODEL_PATH, ENEMY_TEXTURE_PATH } from './remote_avatar.js';
 import { trunkTrisOf, trunkStats } from './ragdoll_physics.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { RenderPixelatedPass } from 'three/addons/postprocessing/RenderPixelatedPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -19,6 +18,7 @@ import { ASSET_BASE, ASSET_BASE_REMOTE } from './asset_base.js';
 import * as voxelMeshBuilder from './voxel_mesh_builder.js';
 import { createInfiniteWorld } from './voxel_infinite.js';
 import { drawVoxelMap } from './voxel_map.js';
+import { createVoxelClouds } from './voxel_clouds.js';
 
 // ---- Accelerated raycasting ----
 // Measured, not assumed: the readout showed a 144fps spot and an 85fps spot
@@ -730,7 +730,15 @@ export function startGame(CharacterClass) {
             topColor: { value: new THREE.Color(0x4d9be6) },
             bottomColor: { value: new THREE.Color(0xffffff) },
             offset: { value: 15 },
-            exponent: { value: 1.1 }
+            exponent: { value: 1.1 },
+            cloudTexture: { value: null },
+            cloudResolution: { value: new THREE.Vector2(1, 1) },
+            cloudsEnabled: { value: 0 },
+            skyBodiesEnabled: { value: 0 },
+            sunDirection: { value: new THREE.Vector3(0, 1, 0) },
+            nightFactor: { value: 0 },
+            sunsetFactor: { value: 0 },
+            skyTime: { value: 0 }
         },
         vertexShader: `
             varying vec3 vWorldPosition;
@@ -744,10 +752,48 @@ export function startGame(CharacterClass) {
             uniform vec3 bottomColor;
             uniform float offset;
             uniform float exponent;
+            uniform sampler2D cloudTexture;
+            uniform vec2 cloudResolution;
+            uniform float cloudsEnabled;
+            uniform float skyBodiesEnabled;
+            uniform vec3 sunDirection;
+            uniform float nightFactor;
+            uniform float sunsetFactor;
+            uniform float skyTime;
             varying vec3 vWorldPosition;
+            float starHash(vec3 p) {
+                p = fract(p * vec3(443.897, 441.423, 437.195));
+                p += dot(p, p.yzx + 19.19);
+                return fract((p.x + p.y) * p.z);
+            }
             void main() {
                 float h = normalize(vWorldPosition + offset).y;
-                gl_FragColor = vec4(mix(bottomColor, topColor, max(pow(max(h, 0.0), exponent), 0.0)), 1.0);
+                vec3 sky = mix(bottomColor, topColor, max(pow(max(h, 0.0), exponent), 0.0));
+                if (skyBodiesEnabled > 0.5) {
+                    vec3 dir = normalize(vWorldPosition);
+                    float sunDot = max(dot(dir, sunDirection), 0.0);
+                    float horizon = exp(-max(dir.y, 0.0) * 5.5);
+                    sky = mix(sky, mix(vec3(0.28, 0.08, 0.30), vec3(1.0, 0.30, 0.08),
+                        horizon * (0.45 + 0.55 * sunDot * sunDot)), sunsetFactor * horizon * 0.6);
+                    sky += vec3(1.0, 0.85, 0.60) * (pow(sunDot, 7.0) * 0.25
+                        + smoothstep(0.9985, 0.9995, sunDot) * 1.5) * (1.0 - nightFactor);
+                    float moonDot = max(dot(dir, -sunDirection), 0.0);
+                    sky += vec3(0.75, 0.85, 1.0) * (smoothstep(0.9988, 0.9996, moonDot)
+                        + pow(moonDot, 18.0) * 0.2) * nightFactor;
+                    if (nightFactor > 0.05 && dir.y > 0.02) {
+                        float star = starHash(floor(dir * 260.0));
+                        if (star > 0.994) {
+                            float twinkle = 0.65 + 0.35 * sin(skyTime * 2.5 + star * 100.0);
+                            sky += vec3(0.9, 0.95, 1.0) * twinkle * smoothstep(0.02, 0.35, dir.y)
+                                * nightFactor * ((star - 0.994) * 160.0);
+                        }
+                    }
+                }
+                if (cloudsEnabled > 0.5) {
+                    vec4 cloud = texture2D(cloudTexture, gl_FragCoord.xy / cloudResolution);
+                    sky = sky * (1.0 - cloud.a) + cloud.rgb;
+                }
+                gl_FragColor = vec4(sky, 1.0);
             }
         `,
         side: THREE.BackSide
@@ -1058,21 +1104,24 @@ export function startGame(CharacterClass) {
     // which only the NORMAL edges read. Those are off (strength 0), so that
     // was every mesh and every skinned character drawn twice for nothing.
     // Skipped until the slider turns them on; the picture is the same.
-    const _stockPixelRender = renderPixelatedPass.render.bind(renderPixelatedPass);
-    renderPixelatedPass.render = function (r, writeBuffer, ...rest) {
-        if (this.normalEdgeStrength > 0) return _stockPixelRender(r, writeBuffer, ...rest);
-        const u = this.fsQuad.material.uniforms;
-        u.normalEdgeStrength.value = 0;
-        u.depthEdgeStrength.value = this.depthEdgeStrength;
-        r.setRenderTarget(this.beautyRenderTarget);
-        r.render(this.scene, this.camera);
-        u.tDiffuse.value = this.beautyRenderTarget.texture;
-        u.tDepth.value = this.beautyRenderTarget.depthTexture;
-        u.tNormal.value = this.normalRenderTarget.texture;
-        r.setRenderTarget(this.renderToScreen ? null : writeBuffer);
-        if (!this.renderToScreen && this.clear) r.clear();
-        this.fsQuad.render(r);
-    };
+    function optimizePixelatedPass(pass) {
+        const stockRender = pass.render.bind(pass);
+        pass.render = function (r, writeBuffer, ...rest) {
+            if (this.normalEdgeStrength > 0) return stockRender(r, writeBuffer, ...rest);
+            const u = this.fsQuad.material.uniforms;
+            u.normalEdgeStrength.value = 0;
+            u.depthEdgeStrength.value = this.depthEdgeStrength;
+            r.setRenderTarget(this.beautyRenderTarget);
+            r.render(this.scene, this.camera);
+            u.tDiffuse.value = this.beautyRenderTarget.texture;
+            u.tDepth.value = this.beautyRenderTarget.depthTexture;
+            u.tNormal.value = this.normalRenderTarget.texture;
+            r.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+            if (!this.renderToScreen && this.clear) r.clear();
+            this.fsQuad.render(r);
+        };
+    }
+    optimizePixelatedPass(renderPixelatedPass);
 
     composer.addPass(renderPixelatedPass);
     composer.addPass(sharpeningPass);
@@ -1104,6 +1153,12 @@ export function startGame(CharacterClass) {
         renderer.setSize(window.innerWidth, window.innerHeight);
         updateComposerRenderTarget();
         if (levelEditor) levelEditor.setSize(window.innerWidth, window.innerHeight);
+        if (Viewer.renderer) {
+            Viewer.renderer.setPixelRatio(renderer.getPixelRatio());
+            Viewer.renderer.setSize(window.innerWidth, window.innerHeight);
+            Viewer.composer.setPixelRatio(Viewer.renderer.getPixelRatio());
+            updateViewerRenderTarget();
+        }
     }
 
     // ---- Depth-edge fix ----
@@ -1126,15 +1181,16 @@ export function startGame(CharacterClass) {
     // source out from under this, it leaves the stock shader alone and says so
     // rather than silently rendering a broken pass.
     window.pixelDepthEdgeSensitivity = 0.020;  // relative depth step counted as an edge
-    const _pixelEdgeUniforms = {
+    function makePixelEdgeUniforms() { return {
         uEdgeNear: { value: 0.1 },
         uEdgeFar: { value: 1000 },
         uEdgeOrtho: { value: 0 },
         uEdgeLo: { value: 0.055 },
         uEdgeHi: { value: 0.1375 },
-    };
-    (function patchPixelDepthEdge() {
-        const mat = renderPixelatedPass.pixelatedMaterial;
+    }; }
+    const _pixelEdgeUniforms = makePixelEdgeUniforms();
+    function patchPixelDepthEdge(pass, uniforms) {
+        const mat = pass.pixelatedMaterial;
         if (!mat) { console.warn('RenderPixelatedPass: no material to patch'); return; }
         let fs = mat.fragmentShader;
         // 1. helpers + uniforms, right after the varying every version declares
@@ -1190,9 +1246,19 @@ export function startGame(CharacterClass) {
                     return floor(smoothstep(uEdgeLo, uEdgeHi, edge) * 2.) / 2. * nearer;
                 }`);
         mat.fragmentShader = fs;
-        Object.assign(mat.uniforms, _pixelEdgeUniforms);
+        Object.assign(mat.uniforms, uniforms);
         mat.needsUpdate = true;
-    })();
+    }
+    patchPixelDepthEdge(renderPixelatedPass, _pixelEdgeUniforms);
+
+    function updatePixelEdgeUniforms(uniforms, activeCamera) {
+        uniforms.uEdgeNear.value = activeCamera.near;
+        uniforms.uEdgeFar.value = activeCamera.far;
+        uniforms.uEdgeOrtho.value = activeCamera.isOrthographicCamera ? 1 : 0;
+        const sens = Math.max(0.002, window.pixelDepthEdgeSensitivity);
+        uniforms.uEdgeLo.value = sens;
+        uniforms.uEdgeHi.value = sens * 2.5;
+    }
 
     // ---- Light budget ----
     // ONE shadow-casting directional, not two. There used to be a tight,
@@ -3868,6 +3934,39 @@ export function startGame(CharacterClass) {
         return out;
     }
     const _stepWallOut = new THREE.Vector2();
+    const _aiVoxelStepDir = new THREE.Vector3(), _aiVoxelStepOrigin = new THREE.Vector3();
+    const _aiVoxelStepNormal = new THREE.Vector3();
+    function clampAiVoxelStep(pos, nx, nz, out) {
+        out.set(nx, nz);
+        _aiVoxelStepDir.set(nx - pos.x, 0, nz - pos.z);
+        const len = _aiVoxelStepDir.length();
+        if (len < 1e-5) return false;
+        _aiVoxelStepDir.multiplyScalar(1 / len);
+        rayFwd.set(_aiVoxelStepOrigin.set(pos.x, pos.y + 0.5, pos.z), _aiVoxelStepDir);
+        const prevFar = rayFwd.far;
+        rayFwd.far = len + AI_AVOID_RADIUS;
+        let distance = Infinity;
+        const near = aiBotNear();
+        for (let i = 0; i < near.length; i++) {
+            const mesh = near[i];
+            if (!mesh.userData || !mesh.userData.isVoxelDigMesh) continue;
+            const hits = rayFwd.intersectObject(mesh, true);
+            for (let j = 0; j < hits.length; j++) {
+                const hit = hits[j];
+                if (!hit.face) continue;
+                _aiVoxelStepNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld);
+                if (_aiVoxelStepNormal.y < Math.cos(RAMP_WALK_BLOCK_ANGLE)) {
+                    distance = Math.min(distance, hit.distance);
+                    break;
+                }
+            }
+        }
+        rayFwd.far = prevFar;
+        if (distance >= len + AI_AVOID_RADIUS) return false;
+        const allowed = Math.max(0, distance - AI_AVOID_RADIUS);
+        out.set(pos.x + _aiVoxelStepDir.x * allowed, pos.z + _aiVoxelStepDir.z * allowed);
+        return true;
+    }
     const _aiAvoidPerp = new THREE.Vector3();
     // Scratch for the circle/retreat destinations - see aiCircleChance.
     const _aiOrbit = new THREE.Vector3(), _aiOrbitTo = new THREE.Vector3();
@@ -3998,7 +4097,9 @@ export function startGame(CharacterClass) {
         aiBotSeparate(nx, nz, pos.y, delta, _aiSepOut);
         nx = _aiSepOut.x; nz = _aiSepOut.y;
         let ny = pos.y;
-        let blocked = false;
+        const blocked = clampAiVoxelStep(pos, nx, nz, _stepWallOut);
+        if (blocked) { nx = _stepWallOut.x; nz = _stepWallOut.y; }
+        let groundBlocked = false;
         rayDown.set(_tempVec1.set(nx, pos.y + 2.0, nz), _downVec);
         const groundHit = treeLift ? rayDown.intersectObjects(aiBotNear())[0]
             : groundHitNoTreeLift(rayDown.intersectObjects(aiBotNear()), pos.y);
@@ -4013,9 +4114,9 @@ export function startGame(CharacterClass) {
                 // Same treatment as a step too tall: refuse the horizontal
                 // move as well, or it ends up over the drop with its feet
                 // still at the old height.
-                nx = pos.x; nz = pos.z; blocked = true;
+                nx = pos.x; nz = pos.z; groundBlocked = true;
             } else if (newY - pos.y <= AI_MAX_STEP_UP) ny = newY;
-            else { nx = pos.x; nz = pos.z; blocked = true; }
+            else { nx = pos.x; nz = pos.z; groundBlocked = true; }
         } else {
             // Nothing underneath. Holding the current height here is what lets
             // a bot walk out over a drop and stand on nothing - it has to fall.
@@ -4026,11 +4127,11 @@ export function startGame(CharacterClass) {
         // Actual step, not the requested speed - arriving at the target the
         // step shrinks, and the gait should settle with it.
         aiBot.setNetworkState([nx, ny, nz], [facingQuat.x, facingQuat.y, facingQuat.z, facingQuat.w],
-            aiBotLocoState(blocked ? 0 : step / Math.max(delta, 1e-3)), false);
+            aiBotLocoState(groundBlocked ? 0 : Math.hypot(nx - pos.x, nz - pos.z) / Math.max(delta, 1e-3)), false);
         // -1 means "walked into something and could not pass". The caller has
         // to have somewhere else to go: this function has no steering of its
         // own, so on its own it would just press against the wall forever.
-        return blocked ? -1 : dist;
+        return blocked || groundBlocked ? -1 : dist;
     }
 
     // Moves aiBot's group position toward destTarget at the given speed,
@@ -4130,6 +4231,9 @@ export function startGame(CharacterClass) {
         const nextPos = _tempVec3.copy(pos).addScaledVector(moveDir, speed * delta);
         aiBotSeparate(nextPos.x, nextPos.z, pos.y, delta, _aiSepOut);
         nextPos.x = _aiSepOut.x; nextPos.z = _aiSepOut.y;
+        if (clampAiVoxelStep(pos, nextPos.x, nextPos.z, _stepWallOut)) {
+            nextPos.x = _stepWallOut.x; nextPos.z = _stepWallOut.y;
+        }
         rayDown.set(_tempVec1.copy(nextPos).setY(nextPos.y + 2.0), _downVec);
         const groundHit = treeLift ? rayDown.intersectObjects(aiBotNear())[0]
             : groundHitNoTreeLift(rayDown.intersectObjects(aiBotNear()), pos.y);
@@ -4255,6 +4359,7 @@ export function startGame(CharacterClass) {
     let _aiClimbBlendT = 0;
     const _aiHangFwd = new THREE.Vector3();
     const _aiHangNormal = new THREE.Vector3();
+    const _aiClimbStandFwd = new THREE.Vector3();
     // Scratch for the punch block's facing, which used to allocate a fresh
     // Quaternion and Vector3 every frame, per bot, for the whole swing.
     const _aiPunchFaceQuat = new THREE.Quaternion();
@@ -4273,7 +4378,7 @@ export function startGame(CharacterClass) {
     // the same picture for half a dozen different refusals, and they need
     // different fixes.
     let _aiClimbWhy = 'none', _aiClimbRise = 0;
-    let _aiClimbPhase = 'none';   // 'none' | 'jump' | 'pull' | 'leap'
+    let _aiClimbPhase = 'none';   // 'none' | 'jump' | 'hang' | 'pull' | 'drop' | 'leap'
     let _aiClimbT = 0, _aiClimbDur = 0;
     const AI_CLIMB_PROBE = 0.8;   // how far ahead to look for the wall
     const AI_CLIMB_INSET = 0.7;   // land this far past the lip, not balanced on it
@@ -4296,13 +4401,18 @@ export function startGame(CharacterClass) {
     // standing on a canopy can never find anywhere to land. Where the bot is
     // GOING is chosen by the victim, not by whatever happens to be in front,
     // so those queries have no reason to pretend trees are not there.
-    function aiBotSurfaceY(x, z, fromTopY, noTrees) {
+    function aiBotSurfaceY(x, z, fromTopY, noTrees, voxelOnly = false) {
         _tempVec1.set(x, fromTopY, z);
         rayDown.set(_tempVec1, _downVec);
-        const hits = rayDown.intersectObjects(aiBotNear(x, z), true);
+        const voxelMesh = voxelOnly ? voxelMeshBuilder.getMesh() : null;
+        if (voxelOnly && !voxelMesh) return -Infinity;
+        const hits = voxelOnly
+            ? rayDown.intersectObject(voxelMesh, true)
+            : rayDown.intersectObjects(aiBotNear(x, z), true);
         for (let i = 0; i < hits.length; i++) {
             const ud = hits[i].object.userData;
             if (noTrees && ud && ud.isTreeCollider) continue;
+            if (voxelOnly && (!ud || !ud.isVoxelDigMesh)) continue;
             return hits[i].point.y;
         }
         return -Infinity;
@@ -4341,7 +4451,15 @@ export function startGame(CharacterClass) {
         // block taller than that is seen as too tall rather than missed
         // entirely and mistaken for the lower surface behind it.
         // noTrees: a bot must never pick a TREE as the wall to climb.
-        const topY = aiBotSurfaceY(px, pz, pos.y + COMP_CLIMB_MAX + 1.0, !allowTrees);
+        let topY = aiBotSurfaceY(px, pz, pos.y + COMP_CLIMB_MAX + 1.0, !allowTrees);
+        let voxelLedge = false;
+        if (allowTrees && onVoxelLevel()) {
+            const voxelY = aiBotSurfaceY(px, pz, pos.y + COMP_CLIMB_MAX + 1.0, false, true);
+            if (voxelY - pos.y > COMP_LEAP_RISE_MAX && voxelY - pos.y <= maxRise) {
+                topY = voxelY;
+                voxelLedge = true;
+            }
+        }
         const rise = topY - pos.y;
         _aiClimbRise = rise;
         if (rise <= AI_MAX_STEP_UP) { _aiClimbWhy = 'no wall (rise ' + rise.toFixed(2) + ')'; return false; }
@@ -4349,13 +4467,13 @@ export function startGame(CharacterClass) {
         // Landing spot past the lip, and it must be the same surface - one
         // hop, not the first step of a staircase.
         let lx = px + dx * AI_CLIMB_INSET, lz = pz + dz * AI_CLIMB_INSET;
-        let landY = aiBotSurfaceY(lx, lz, topY + 1.0, !allowTrees);
+        let landY = aiBotSurfaceY(lx, lz, topY + 1.0, !allowTrees, voxelLedge);
         // Next step starting immediately past the lip = stairs. Land shorter
         // rather than refusing to climb at all - see the same case in
         // tryCompanionClimbUp.
         if (landY > topY + 0.6) {
             lx = px + dx * COMP_CLIMB_INSET_TIGHT; lz = pz + dz * COMP_CLIMB_INSET_TIGHT;
-            landY = aiBotSurfaceY(lx, lz, topY + 1.0, !allowTrees);
+            landY = aiBotSurfaceY(lx, lz, topY + 1.0, !allowTrees, voxelLedge);
         }
         // Only a surface that DROPS away is unusable - see the same case in
         // tryCompanionClimbUp. A rising one is a ramp or stairs.
@@ -4384,15 +4502,21 @@ export function startGame(CharacterClass) {
         }
         // Hang below the lip, then check the jump can even reach it - the
         // bot may not out-jump the player any more than the companion may.
-        aiBotLedgeHang(px, pz, topY, dx, dz, _aiClimbHang);
+        aiBotLedgeHang(px, pz, topY, dx, dz, _aiClimbHang, voxelLedge);
         // Face the wall, not the walk-in direction - matches the player's grab.
-        const wallN = aiBotSquareHang(dx, dz, _aiClimbHang);
+        const wallN = aiBotSquareHang(dx, dz, _aiClimbHang, voxelLedge);
         if (wallN) {
             _compFaceEuler.set(0, Math.atan2(-wallN.x, -wallN.z), 0);
             _aiClimbQuat.setFromEuler(_compFaceEuler);
         }
         if (_aiClimbHang.y - pos.y > COMP_LEAP_RISE_MAX) {
             _aiClimbWhy = 'grip too high (' + (_aiClimbHang.y - pos.y).toFixed(2) + ' > ' + COMP_LEAP_RISE_MAX + ')';
+            return false;
+        }
+        const lastBlocked = aiBotState.lastBlockedClimb;
+        if (lastBlocked && Math.abs(pos.y - lastBlocked.y) < 1 &&
+            Math.hypot(pos.x - lastBlocked.x, pos.z - lastBlocked.z) < 4 && !aiBotClimbStandClear()) {
+            _aiClimbWhy = 'blocked climb landing';
             return false;
         }
         _aiClimbPhase = 'jump';
@@ -4487,11 +4611,11 @@ export function startGame(CharacterClass) {
     // had walked right up to it, hanging off nothing if it had stopped short.
     // That is the grabbing-on-in-odd-places. The lip is a property of the
     // geometry and has to be measured, not assumed.
-    function aiBotLedgeHang(topX, topZ, topY, dirX, dirZ, out) {
+    function aiBotLedgeHang(topX, topZ, topY, dirX, dirZ, out, voxelOnly = false) {
         let lo = 0, hi = 1.2;   // lo: known on the surface, hi: assumed past the edge
         for (let i = 0; i < 7; i++) {
             const mid = (lo + hi) * 0.5;
-            const sy = aiBotSurfaceY(topX - dirX * mid, topZ - dirZ * mid, topY + 1.0, true);
+            const sy = aiBotSurfaceY(topX - dirX * mid, topZ - dirZ * mid, topY + 1.0, true, voxelOnly);
             if (Math.abs(sy - topY) <= 0.4) lo = mid; else hi = mid;
         }
         out.set(topX - dirX * (hi + COMP_HANG_OUT), topY - COMP_HANG_DROP, topZ - dirZ * (hi + COMP_HANG_OUT));
@@ -4505,21 +4629,61 @@ export function startGame(CharacterClass) {
     // normal - so taking the facing from the direction the bot happened to
     // walk in only matches when it approached dead-on. Any angled approach
     // left it hanging skewed across the face.
-    function aiBotSquareHang(fwdX, fwdZ, hang) {
+    function aiBotSquareHang(fwdX, fwdZ, hang, voxelOnly = false) {
         _aiHangFwd.set(fwdX, 0, fwdZ);
         _tempVec1.set(hang.x, hang.y + 0.4, hang.z);
         rayFwd.set(_tempVec1, _aiHangFwd);
         const hits = rayFwd.intersectObjects(aiBotNear(hang.x, hang.z));
-        if (!hits.length || hits[0].distance > COMP_LEDGE_WALL_REACH || !hits[0].face) return null;
-        _aiHangNormal.copy(hits[0].face.normal).transformDirection(hits[0].object.matrixWorld);
+        const hit = hits.find(h => !voxelOnly || (h.object.userData && h.object.userData.isVoxelDigMesh));
+        if (!hit || hit.distance > COMP_LEDGE_WALL_REACH || !hit.face) return null;
+        _aiHangNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld);
         _aiHangNormal.y = 0;
         if (_aiHangNormal.lengthSq() < 1e-6) return null;
         _aiHangNormal.normalize();      // outward from the wall
         hang.set(
-            hits[0].point.x + _aiHangNormal.x * COMP_HANG_OUT,
+            hit.point.x + _aiHangNormal.x * COMP_HANG_OUT,
             hang.y,
-            hits[0].point.z + _aiHangNormal.z * COMP_HANG_OUT);
+            hit.point.z + _aiHangNormal.z * COMP_HANG_OUT);
         return _aiHangNormal;           // face INTO the wall = negated
+    }
+
+    function aiBotClimbStandClear() {
+        _aiClimbStandFwd.set(0, 0, 1).applyQuaternion(_aiClimbQuat);
+        const inset = COMP_HANG_OUT + 0.25;
+        // Check the lip as well as the final position: the pull animation
+        // moves across the space between them, even though its root is held.
+        return isStandPositionClear(
+            _aiClimbHang.x + _aiClimbStandFwd.x * inset,
+            _aiClimbHang.y + COMP_HANG_DROP + 0.05,
+            _aiClimbHang.z + _aiClimbStandFwd.z * inset, null, null, false)
+            && isStandPositionClear(_aiClimbTop.x, _aiClimbTop.y + 0.05, _aiClimbTop.z, null, null, false);
+    }
+
+    const _aiClimbSearchTarget = new THREE.Vector3();
+    function startAiBotClimbSearch(pos, dx, dz) {
+        const length = Math.hypot(dx, dz);
+        if (length <= 1e-4) return;
+        const last = aiBotState.lastBlockedClimb;
+        const side = last && Math.abs(pos.y - last.y) < 1 &&
+            Math.hypot(pos.x - last.x, pos.z - last.z) < 4 ? last.side : 1;
+        aiBotState.lastBlockedClimb = { x: pos.x, y: pos.y, z: pos.z, side };
+        aiBotState.climbSearch = { x: pos.x, z: pos.z, dx: -dz / length * side, dz: dx / length * side, time: 2.5 };
+    }
+
+    function moveAiBotAroundBlockedClimb(pos, speed, delta) {
+        const search = aiBotState.climbSearch;
+        if (!search) return false;
+        search.time -= delta;
+        if (search.time <= 0 || Math.hypot(pos.x - search.x, pos.z - search.z) >= 2.0) {
+            aiBotState.climbSearch = null;
+            return false;
+        }
+        _aiClimbSearchTarget.set(pos.x + search.dx * 4, pos.y, pos.z + search.dz * 4);
+        if (moveAiBotToward(_aiClimbSearchTarget, speed, delta, null, true, true) < 0) {
+            search.dx = -search.dx; search.dz = -search.dz;
+            aiBotState.lastBlockedClimb.side *= -1;
+        }
+        return true;
     }
 
     // Hop OVER something rather than onto it. tryAiBotClimb only ever lands
@@ -4601,6 +4765,13 @@ export function startGame(CharacterClass) {
         return true;
     }
 
+    function startAiBotBlockedDrop() {
+        _aiClimbPhase = 'drop';
+        _aiClimbWhy = 'blocked climb landing';
+        _aiClimbT = 0;
+        _aiClimbDur = Math.max(0.35, Math.sqrt(2 * Math.max(0, _aiClimbHang.y - _aiClimbFrom.y) / 9.8));
+    }
+
     // Drives an in-progress climb. Returns true while it owns the bot.
     function updateAiBotClimb(delta) {
         if (_aiClimbPhase === 'none') return false;
@@ -4625,16 +4796,54 @@ export function startGame(CharacterClass) {
             aiBot.setNetworkState([jx, jy, jz], [_aiClimbQuat.x, _aiClimbQuat.y, _aiClimbQuat.z, _aiClimbQuat.w],
                 t < 1 ? (_aiClimbT < 0.18 ? 'jump_start' : 'fall') : 'hang_idle', false);
             if (t >= 1) {
-                _aiClimbPhase = 'pull';
+                _aiClimbPhase = 'hang';
                 _aiClimbT = 0;
-                const climbAction = aiBot.actions && aiBot.actions['climb'];
-                _aiClimbDur = climbAction ? climbAction.getClip().duration : 1.0;
+                _aiClimbDur = 0.5;
+            }
+            aiBot.update(delta);
+            return true;
+        }
+        if (_aiClimbPhase === 'hang') {
+            aiBot.group.position.copy(_aiClimbHang);
+            aiBot.setNetworkState(
+                [_aiClimbHang.x, _aiClimbHang.y, _aiClimbHang.z],
+                [_aiClimbQuat.x, _aiClimbQuat.y, _aiClimbQuat.z, _aiClimbQuat.w], 'hang_idle', false);
+            if (t >= 1) {
+                _aiClimbT = 0;
+                if (aiBotClimbStandClear()) {
+                    _aiClimbPhase = 'pull';
+                    const climbAction = aiBot.actions && aiBot.actions['climb'];
+                    _aiClimbDur = climbAction ? climbAction.getClip().duration : 1.0;
+                } else {
+                    startAiBotBlockedDrop();
+                }
+            }
+            aiBot.update(delta);
+            return true;
+        }
+        if (_aiClimbPhase === 'drop') {
+            aiBot.group.position.lerpVectors(_aiClimbHang, _aiClimbFrom, t * t);
+            const p = aiBot.group.position;
+            aiBot.setNetworkState([p.x, p.y, p.z],
+                [_aiClimbQuat.x, _aiClimbQuat.y, _aiClimbQuat.z, _aiClimbQuat.w], t < 1 ? 'fall' : 'land', false);
+            if (t >= 1) {
+                _aiClimbStandFwd.set(0, 0, 1).applyQuaternion(_aiClimbQuat);
+                startAiBotClimbSearch(_aiClimbFrom, _aiClimbStandFwd.x, _aiClimbStandFwd.z);
+                _aiClimbPhase = 'none';
             }
             aiBot.update(delta);
             return true;
         }
         // pull: root held while the climb clip plays, placed on top at the end
         const done = t >= 1;
+        if (done && !aiBotClimbStandClear()) {
+            startAiBotBlockedDrop();
+            aiBot.setNetworkState(
+                [_aiClimbHang.x, _aiClimbHang.y, _aiClimbHang.z],
+                [_aiClimbQuat.x, _aiClimbQuat.y, _aiClimbQuat.z, _aiClimbQuat.w], 'fall', false);
+            aiBot.update(delta);
+            return true;
+        }
         const at = done ? _aiClimbTop : _aiClimbHang;
         aiBot.group.position.copy(at);
         if (done && aiBot.fbxModel) {
@@ -4652,7 +4861,10 @@ export function startGame(CharacterClass) {
         aiBot.setNetworkState([at.x, at.y, at.z], [_aiClimbQuat.x, _aiClimbQuat.y, _aiClimbQuat.z, _aiClimbQuat.w],
             done ? 'idle' : 'climb', false);
         aiBot.update(delta);
-        if (done) _aiClimbPhase = 'none';
+        if (done) {
+            _aiClimbPhase = 'none';
+            aiBotState.lastBlockedClimb = null;
+        }
         return true;
     }
 
@@ -5895,6 +6107,11 @@ export function startGame(CharacterClass) {
             const chaseSpeed = aiBotChaseSpeed(distToVictim);
             const vAbove = vPos.y - pos.y > COMP_CLIMB_WORTH_IT;
 
+            if (!vAbove) {
+                aiBotState.climbSearch = null;
+                aiBotState.lastBlockedClimb = null;
+            }
+            if (moveAiBotAroundBlockedClimb(pos, chaseSpeed, delta)) { aiBot.update(delta); return; }
             // CLIMB FIRST. If there is something climbable directly in front,
             // climbing it is the answer regardless of what else is going on -
             // this used to be tried last, so the bot would walk off toward a
@@ -5906,6 +6123,16 @@ export function startGame(CharacterClass) {
             // distinction is what keeps it from scaling blocks for no reason
             // on flat ground while still letting it follow upward.
             if (tryAiBotClimb(pos, vPos, vAbove ? COMP_CLIMB_MAX : COMP_LEAP_RISE_MAX, vAbove)) { aiBot.update(delta); return; }
+            if (_aiClimbWhy === 'blocked climb landing') {
+                const dx = vPos.x - pos.x, dz = vPos.z - pos.z;
+                const length = Math.hypot(dx, dz);
+                if (length > 1e-4) {
+                    startAiBotClimbSearch(pos, dx, dz);
+                    moveAiBotAroundBlockedClimb(pos, chaseSpeed, delta);
+                    aiBot.update(delta);
+                    return;
+                }
+            }
             // Couldn't land on it - it may still be something to vault.
             if (tryAiBotHopOver(pos, vPos)) { aiBot.update(delta); return; }
 
@@ -6025,7 +6252,7 @@ export function startGame(CharacterClass) {
                 combo: !!opts.combo, charge: !!opts.charge,
                 // See aiCircleChance / aiRetreatAt.
                 circleT: 0, circleDir: 1, retreatT: 0,
-                victim: null, foe: null, avoidSide: 0,
+                victim: null, foe: null, avoidSide: 0, climbSearch: null, lastBlockedClimb: null,
             },
             chaseRunning: false, locoState: 'idle',
             stuckAt: new THREE.Vector3(), stuckT: 0,
@@ -11677,8 +11904,8 @@ export function startGame(CharacterClass) {
     function isHangPositionClear(x, groupY, z, excludeObj, excludeObj2) {
         return isVerticalSpaceClear(x, groupY, groupY + 1.85 + 0.15, z, excludeObj, excludeObj2, 'HANG');
     }
-    function isStandPositionClear(x, feetY, z, excludeObj, excludeObj2) {
-        return isVerticalSpaceClear(x, feetY, feetY + 1.8, z, excludeObj, excludeObj2, 'STAND');
+    function isStandPositionClear(x, feetY, z, excludeObj, excludeObj2, debug = true) {
+        return isVerticalSpaceClear(x, feetY, feetY + 1.8, z, excludeObj, excludeObj2, debug ? 'STAND' : null);
     }
 
     // The ground/wall raycasts only ever look straight down or straight
@@ -13086,6 +13313,12 @@ export function startGame(CharacterClass) {
         const bone = neck || head;
         if (bone) bone.scale.setScalar(scale);
     }
+    function updateViewerRenderTarget() {
+        if (!Viewer.composer) return;
+        Viewer.composer.setSize(
+            Math.floor(window.innerWidth * window.pixelRenderScale),
+            Math.floor(window.innerHeight * window.pixelRenderScale));
+    }
     function ensureViewerLoaded() {
         if (Viewer.loaded) return;
         Viewer.loaded = true;
@@ -13098,11 +13331,12 @@ export function startGame(CharacterClass) {
         // without having to toggle scene.background on and off around it.
         Viewer.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
         Viewer.renderer.setClearColor(0x000000, 0);
+        Viewer.renderer.setPixelRatio(Math.min(window.devicePixelRatio, window.maxPixelRatio));
         Viewer.renderer.setSize(window.innerWidth, window.innerHeight);
         Viewer.renderer.shadowMap.enabled = true;
+        Viewer.renderer.shadowMap.type = renderer.shadowMap.type;
         document.getElementById('viewer-container').appendChild(Viewer.renderer.domElement);
         Viewer.composer = new EffectComposer(Viewer.renderer);
-        Viewer.composer.addPass(new RenderPass(Viewer.scene, Viewer.camera));
         // Copied off the main pass rather than re-stating the numbers: the
         // viewer is built lazily, long after the sliders may have been moved,
         // and hardcoding defaults here made it render the compendium with
@@ -13112,39 +13346,69 @@ export function startGame(CharacterClass) {
         Viewer.pixelatedPass.depthEdgeStrength = renderPixelatedPass.depthEdgeStrength;
         Viewer.pixelatedPass.setPixelSize(renderPixelatedPass.pixelSize);
         Viewer.pixelatedPass.enabled = !!window.pixelEffectEnabled;
+        Viewer.edgeUniforms = makePixelEdgeUniforms();
+        patchPixelDepthEdge(Viewer.pixelatedPass, Viewer.edgeUniforms);
+        // The stock pass darkens alpha as well as color, making strong edges
+        // transparent when composited over the viewer's CSS background.
+        const viewerPixelMat = Viewer.pixelatedPass.pixelatedMaterial;
+        const pixelOutput = 'gl_FragColor = texel * Strength;';
+        if (viewerPixelMat.fragmentShader.includes(pixelOutput)) {
+            viewerPixelMat.fragmentShader = viewerPixelMat.fragmentShader.replace(
+                pixelOutput, 'gl_FragColor = vec4(texel.rgb * Strength, texel.a);');
+            viewerPixelMat.needsUpdate = true;
+        } else {
+            console.warn('RenderPixelatedPass: shader output changed, viewer alpha fix skipped');
+        }
+        optimizePixelatedPass(Viewer.pixelatedPass);
         Viewer.composer.addPass(Viewer.pixelatedPass);
+        Viewer.sharpeningPass = new ShaderPass(sharpeningShader);
+        Viewer.sharpeningPass.enabled = window.sharpeningEnabled;
+        Viewer.sharpeningPass.uniforms.strength.value = window.sharpeningStrength;
+        Viewer.composer.addPass(Viewer.sharpeningPass);
+        Viewer.composer.addPass(new OutputPass());
+        updateViewerRenderTarget();
         Viewer.controls = new OrbitControls(Viewer.camera, Viewer.renderer.domElement);
         Viewer.controls.enableDamping = true;
         Viewer.controls.target.set(0, 0.9, 0);
         Viewer.scene.add(new THREE.HemisphereLight(0xddeeff, 0x202020, 1.2));
-        const viewerLight = new THREE.DirectionalLight(0xffffff, 0.8);
-        viewerLight.position.set(2, 4, 2);
+        const viewerLight = new THREE.DirectionalLight(0xffffff, 1.2);
+        viewerLight.position.set(-3, 5, 4);
+        viewerLight.castShadow = true;
+        viewerLight.shadow.mapSize.set(1024, 1024);
+        viewerLight.shadow.camera.left = -5;
+        viewerLight.shadow.camera.right = 5;
+        viewerLight.shadow.camera.top = 5;
+        viewerLight.shadow.camera.bottom = -5;
+        viewerLight.shadow.camera.near = 0.5;
+        viewerLight.shadow.camera.far = 20;
+        viewerLight.shadow.bias = -0.0002;
         Viewer.scene.add(viewerLight);
-        const viewerFloor = new THREE.Mesh(new THREE.CircleGeometry(2, 32), new THREE.ShadowMaterial({ opacity: 0.3 }));
+        const viewerFloor = new THREE.Mesh(new THREE.CircleGeometry(5, 64), new THREE.ShadowMaterial({ opacity: 0.4 }));
         viewerFloor.rotation.x = -Math.PI / 2;
+        viewerFloor.receiveShadow = true;
         Viewer.scene.add(viewerFloor);
 
         const baseUrl = ASSET_BASE;
+        const enemyTexture = new THREE.TextureLoader().load(ENEMY_TEXTURE_PATH, undefined, undefined,
+            error => console.error('Viewer enemy texture failed to load:', error));
+        enemyTexture.colorSpace = THREE.SRGBColorSpace;
         const viewerCharacterLoader = (color, options = {}) => {
-            const { scale = 1, position = [0, 0, 0], rotationY = 0, parent = Viewer.scene } = options;
+            const { scale = 1, position = [0, 0, 0], rotationY = 0, parent = Viewer.scene, enemy = false } = options;
             const group = new THREE.Group();
             group.position.set(position[0], position[1], position[2]);
             group.rotation.y = rotationY;
             parent.add(group);
-            // Mirrors ClimbGame.html's own Character loader: when the skin is
-            // active, every preview here (player/companions/enemies) shows
-            // the SAME real model instead of the old placeholder regardless
-            // of this toggle - this is a separate loader (different module,
-            // same reason the pixelated pass/outline below copy their
-            // settings instead of sharing an instance) and used to ignore it
-            // entirely.
-            const useSkin = !!window.useStickManSkin;
-            const modelPath = useSkin ? 'Character/Character_Clothed/StickMan_skin.fbx' : 'Character/StickMan.fbx';
-            new FBXLoader().load(baseUrl + modelPath, (object) => {
-                object.scale.setScalar(scale * parseFloat(document.getElementById('scale-slider').value));
+            // Player and companions follow the player skin setting; enemies
+            // use the same skeleton body and texture as the in-game bots.
+            const useSkin = !enemy && !!window.useStickManSkin;
+            const modelPath = enemy ? ENEMY_MODEL_PATH : baseUrl + (useSkin ? 'Character/Character_Clothed/StickMan_skin.fbx' : 'Character/StickMan.fbx');
+            new FBXLoader().load(modelPath, (object) => {
+                object.scale.setScalar(scale * (enemy ? 0.0065 : parseFloat(document.getElementById('scale-slider').value)));
                 object.traverse(child => {
                     if (child.isMesh) {
-                        if (useSkin) {
+                        if (enemy) {
+                            child.material = new THREE.MeshToonMaterial({ color, gradientMap: threeTone, map: enemyTexture });
+                        } else if (useSkin) {
                             // Flat per-slot color (StickMan.fbx-style, no
                             // map/vertexColors) from the shared table
                             // ClimbGame.html's Character builds - the `color`
@@ -13170,11 +13434,9 @@ export function startGame(CharacterClass) {
                         // here rather than shared because Character lives in
                         // a different module, same reason the pixelated pass
                         // above copies its settings instead of an instance.
-                        // Kept in sync with the same global toggle/slider so
-                        // the compendium never shows a different look than
-                        // the scene behind it. Skipped for the skin (by
-                        // request) - no outline shell on its materials.
-                        if (useSkin) return;
+                        // Kept in sync with the same global toggle/slider.
+                        // The skin and enemy avatars have no hull in-game.
+                        if (useSkin || enemy) return;
                         const outlineUniform = { value: window.toonOutlineThickness !== undefined ? window.toonOutlineThickness : 0.02 };
                         const outlineMat = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide });
                         outlineMat.onBeforeCompile = (shader) => {
@@ -13203,7 +13465,7 @@ export function startGame(CharacterClass) {
                         Viewer.outlineMeshes.push(outlineClone);
                         child.parent.add(outlineClone);
                     }
-                });
+                }, undefined, error => console.error('Viewer character failed to load:', modelPath, error));
                 applyViewerHeadScale(object);
                 group.add(object);
                 new FBXLoader().load(baseUrl + 'Animations/Locomotion/Idle.fbx', (animObj) => {
@@ -13236,12 +13498,14 @@ export function startGame(CharacterClass) {
         Viewer.enemyGroup = new THREE.Group();
         Viewer.enemyGroup.visible = false;
         Viewer.scene.add(Viewer.enemyGroup);
-        [0xf26b6b, 0xffa24d, 0xd65ae6].forEach((color, index) => {
+        ['BotYellow', 'BotOrange', 'BotRed'].forEach((key, index) => {
+            const color = AI_BOT_SPECS.find(spec => spec.key === key).color;
             const enemy = viewerCharacterLoader(color, {
-                scale: 0.95,
+                scale: 1,
                 position: [(index - 1) * 1.5, 0, index % 2 === 0 ? 0.45 : -0.35],
                 rotationY: index % 2 === 0 ? 0.7 : -0.7,
                 parent: Viewer.enemyGroup,
+                enemy: true,
             });
             enemy.visible = true;
         });
@@ -13447,6 +13711,11 @@ export function startGame(CharacterClass) {
         if (prevParent) prevParent.add(object); else iconScene.remove(object);
     }
     const viewerLabelEl = document.getElementById('viewer-label');
+    function frameViewerGroup() {
+        const distanceScale = Math.max(1, 0.82 / Viewer.camera.aspect);
+        Viewer.camera.position.set(3.8 * distanceScale, 0.9 + 1.1 * distanceScale, 6.5 * distanceScale);
+        Viewer.controls.target.set(0, 0.9, 0);
+    }
     function setViewerCategory(cat) {
         Viewer.category = cat;
         document.querySelectorAll('.viewer-cat-btn').forEach(b => {
@@ -13467,12 +13736,10 @@ export function startGame(CharacterClass) {
             Viewer.controls.target.set(0, 0.9, 0);
         } else if (cat === 'companions') {
             if (viewerLabelEl) viewerLabelEl.textContent = 'Companions';
-            Viewer.camera.position.set(3.8, 2.0, 6.5);
-            Viewer.controls.target.set(0, 0.9, 0);
+            frameViewerGroup();
         } else if (cat === 'enemies') {
             if (viewerLabelEl) viewerLabelEl.textContent = 'Enemies';
-            Viewer.camera.position.set(3.8, 2.0, 6.5);
-            Viewer.controls.target.set(0, 0.9, 0);
+            frameViewerGroup();
         } else {
             if (viewerLabelEl) viewerLabelEl.textContent = 'Items';
             loadCompassObject(obj => {
@@ -22455,20 +22722,130 @@ export function startGame(CharacterClass) {
     }
     const _placedBuildObjects = [], _postRegistry = [];
     let _buildDeleteTarget = null, _buildBodyLayer = null;
-    let buildRunStart = null, buildRunStartAnchor = null;
+    let _buildLayerCandidate = null, _buildLayerCandidateTime = 0;
+    let buildRunStart = null, buildRunStartAnchor = null, buildRunStartPost = null;
     function resetBuildObjects() {
         _placedBuildObjects.length = 0;
         _postRegistry.length = 0;
         _buildDeleteTarget = null;
         _buildBodyLayer = null;
+        _buildLayerCandidate = null;
+        _buildLayerCandidateTime = 0;
         buildRunStart = null;
         buildRunStartAnchor = null;
+        buildRunStartPost = null;
+    }
+    const voxelDayButton = document.getElementById('voxel-day-cycle-btn');
+    const voxelSunDirection = skyMat.uniforms.sunDirection.value;
+    const voxelLightDirection = new THREE.Vector3(0, 1, 0);
+    const voxelCloudBottom = new THREE.Vector3(0.25, 0.34, 0.45);
+    const voxelCloudTop = new THREE.Vector3(0.73, 0.82, 0.92);
+    const voxelCloudSunColor = new THREE.Vector3(0.25, 0.24, 0.22);
+    const sunsetCloudBottom = new THREE.Vector3(0.22, 0.08, 0.30);
+    const sunsetCloudTop = new THREE.Vector3(1.0, 0.48, 0.28);
+    const nightSkyTop = new THREE.Color(0x060b19), nightSkyBottom = new THREE.Color(0x132240);
+    const sunsetSkyTop = new THREE.Color(0x3a2568), sunsetSkyBottom = new THREE.Color(0xff7e47);
+    const nightLight = new THREE.Color(0x7ca2d6), sunsetLight = new THREE.Color(0xff944d);
+    const dayCycleColors = [skyMat.uniforms.topColor.value, skyMat.uniforms.bottomColor.value,
+        scene.fog.color, ambientLight.color, dirLight.color, fillLight.color];
+    const dayCycleLights = [ambientLight, dirLight, fillLight];
+    let voxelDaySaved = null, voxelDayAngle = Math.PI / 2;
+    function stopVoxelDayCycle() {
+        if (voxelDaySaved) {
+            dayCycleColors.forEach((color, i) => color.copy(voxelDaySaved.colors[i]));
+            dayCycleLights.forEach((light, i) => { light.intensity = voxelDaySaved.intensities[i]; });
+            voxelDaySaved = null;
+        }
+        voxelDayAngle = Math.PI / 2;
+        voxelSunDirection.set(0, 1, 0);
+        voxelLightDirection.set(0, 1, 0);
+        voxelCloudBottom.set(0.25, 0.34, 0.45);
+        voxelCloudTop.set(0.73, 0.82, 0.92);
+        voxelCloudSunColor.set(0.25, 0.24, 0.22);
+        skyMat.uniforms.nightFactor.value = 0;
+        skyMat.uniforms.sunsetFactor.value = 0;
+        voxelDayButton.textContent = 'Start day/night cycle';
+    }
+    voxelDayButton.addEventListener('click', () => {
+        if (voxelDaySaved) {
+            stopVoxelDayCycle();
+        } else if (onVoxelLevel()) {
+            voxelDaySaved = {
+                colors: dayCycleColors.map(color => color.clone()),
+                intensities: dayCycleLights.map(light => light.intensity)
+            };
+            voxelDayButton.textContent = 'Reset sun to noon';
+        }
+    });
+    function updateVoxelDayCycle(delta) {
+        const voxelLevel = onVoxelLevel();
+        voxelDayButton.disabled = !voxelLevel;
+        skyMat.uniforms.skyBodiesEnabled.value = voxelLevel ? 1 : 0;
+        skyMat.uniforms.skyTime.value += delta;
+        if (!voxelLevel && voxelDaySaved) stopVoxelDayCycle();
+        if (!voxelDaySaved) return;
+        voxelDayAngle = (voxelDayAngle + delta * Math.PI * 2 * 0.45 / 24) % (Math.PI * 2);
+        const elevation = Math.sin(voxelDayAngle);
+        const horizontal = Math.cos(voxelDayAngle);
+        const azimuth = THREE.MathUtils.degToRad(215);
+        voxelSunDirection.set(Math.cos(azimuth) * horizontal, elevation, Math.sin(azimuth) * horizontal);
+        voxelLightDirection.copy(voxelSunDirection);
+        if (elevation < -0.05) voxelLightDirection.negate();
+        voxelLightDirection.y = Math.max(voxelLightDirection.y, elevation < -0.05 ? 0.2 : 0.14);
+        voxelLightDirection.normalize();
+        const night = THREE.MathUtils.smoothstep(-elevation, -0.02, 0.28);
+        const day = 1 - night;
+        const sunset = Math.exp(-Math.pow((elevation - 0.04) / 0.19, 2));
+        skyMat.uniforms.nightFactor.value = night;
+        skyMat.uniforms.sunsetFactor.value = sunset;
+        dayCycleColors[0].copy(nightSkyTop).lerp(voxelDaySaved.colors[0], day).lerp(sunsetSkyTop, sunset * 0.85);
+        dayCycleColors[1].copy(nightSkyBottom).lerp(voxelDaySaved.colors[1], day).lerp(sunsetSkyBottom, sunset * 0.9);
+        scene.fog.color.copy(dayCycleColors[1]);
+        ambientLight.color.copy(nightLight).lerp(voxelDaySaved.colors[3], day).lerp(sunsetLight, sunset * 0.3);
+        dirLight.color.copy(nightLight).lerp(voxelDaySaved.colors[4], day).lerp(sunsetLight, sunset * 0.95);
+        fillLight.color.copy(nightLight).lerp(voxelDaySaved.colors[5], day).lerp(sunsetLight, sunset * 0.5);
+        ambientLight.intensity = voxelDaySaved.intensities[0] * (1 - night * 0.7);
+        dirLight.intensity = voxelDaySaved.intensities[1] * (1 - night * 0.8);
+        fillLight.intensity = voxelDaySaved.intensities[2] * (1 - night * 0.7);
+        voxelCloudBottom.set(0.25 * day + 0.015 * night, 0.34 * day + 0.025 * night, 0.45 * day + 0.06 * night);
+        voxelCloudTop.set(0.73 * day + 0.07 * night, 0.82 * day + 0.10 * night, 0.92 * day + 0.18 * night);
+        voxelCloudBottom.lerp(sunsetCloudBottom, sunset * 0.65);
+        voxelCloudTop.lerp(sunsetCloudTop, sunset * 0.8);
+        voxelCloudSunColor.set(0.25 * day + 0.03 * night, 0.24 * day + 0.05 * night, 0.22 * day + 0.09 * night);
     }
     window.setVoxelSunny = on => {
+        stopVoxelDayCycle();
         window.voxelSunny = on;
         setSunnyLook(on && (currentLevel === 'local_voxel' || isGridVoxelLevel()));
     };
+    const voxelCloudsToggle = document.getElementById('toggle-voxel-clouds');
+    let voxelClouds = null;
+    const cloudDrawingSize = new THREE.Vector2();
+    function renderVoxelClouds(activeCamera, delta) {
+        const enabled = voxelCloudsToggle.checked && onVoxelLevel();
+        skyMat.uniforms.cloudsEnabled.value = enabled ? 1 : 0;
+        if (!enabled) return;
+        if (!voxelClouds) {
+            voxelClouds = createVoxelClouds(renderer);
+            if (!voxelClouds) {
+                voxelCloudsToggle.checked = false;
+                skyMat.uniforms.cloudsEnabled.value = 0;
+                return;
+            }
+            skyMat.uniforms.cloudTexture.value = voxelClouds.texture;
+        }
+        if (window.pixelEffectEnabled) {
+            skyMat.uniforms.cloudResolution.value.set(
+                renderPixelatedPass.beautyRenderTarget.width, renderPixelatedPass.beautyRenderTarget.height);
+        } else {
+            renderer.getDrawingBufferSize(cloudDrawingSize);
+            skyMat.uniforms.cloudResolution.value.copy(cloudDrawingSize);
+        }
+        voxelClouds.setAtmosphere(voxelLightDirection, voxelCloudBottom, voxelCloudTop, voxelCloudSunColor);
+        voxelClouds.render(activeCamera, delta, skyMat.uniforms.cloudResolution.value);
+    }
     async function buildLevel() {
+        stopVoxelDayCycle();
         releaseVoxelBuilder();
         {
             const voxelLevel = currentLevel === 'local_voxel' || isGridVoxelLevel();
@@ -23323,13 +23700,6 @@ export function startGame(CharacterClass) {
     // the camera needs no button at all, and the button adds a diagonal
     // on top when wanted.
     let buildManualRotationY = 0;
-    // Locked ground layer under the character - measured exactly ONCE,
-    // the first frame B's gizmo shows after being off (see the per-frame
-    // block's own downward raycast), then left alone until it goes off
-    // again. Standing right at a step's own edge, re-measuring every
-    // frame never stayed stable (which side a boundary-adjacent ray
-    // lands on can flip on sub-millimeter position noise) - a single
-    // reading simply can't.
     const _buildRaycaster = new THREE.Raycaster();
     const _buildAimDir = new THREE.Vector3(), _buildCellCenter = new THREE.Vector3(),
         _buildSnapCandidate = new THREE.Vector3(), _buildFallbackPoint = new THREE.Vector3(),
@@ -23473,26 +23843,20 @@ export function startGame(CharacterClass) {
     buildGizmoDot.raycast = () => {};
     addOutlineRecursive(buildGizmoDot, 0x000000, 1.5);
     scene.add(buildGizmoDot);
-    // Local snap-grid overlay, by request: the top-face diagonals of every
-    // nearby cell (own layer only) plus a dot at each corner/edge-mid/
-    // center, so the whole local lattice of valid snap points is visible
-    // while B is held, not just the single one currently aimed at. White,
-    // depth-tested off (reads through terrain/the character, same as
-    // every other build gizmo), and rebuilt fresh each frame it's shown -
-    // cheap at this scale (a handful of cells) so there's no need to
-    // cache it against the player not having moved.
+    // The local snap lattice is depth-tested so characters and objects
+    // can occlude it. Geometry is cached until the cell or terrain changes.
     // Pulled in from 2 (5x5) to 1 (3x3) - by request, it was covering too
     // much ground to still read as "around the player", not the whole map.
     const BUILD_GRID_RADIUS = 1;
     const buildGridLines = new THREE.LineSegments(new THREE.BufferGeometry(),
-        new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.55 }));
+        new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: true, depthWrite: false, transparent: true, opacity: 0.55 }));
     buildGridLines.renderOrder = 996;
     buildGridLines.visible = false;
     buildGridLines.frustumCulled = false;
     buildGridLines.raycast = () => {};
     scene.add(buildGridLines);
     const buildGridDots = new THREE.Points(new THREE.BufferGeometry(),
-        new THREE.PointsMaterial({ color: 0xffffff, size: 5, sizeAttenuation: false, depthTest: false, transparent: true, opacity: 0.85 }));
+        new THREE.PointsMaterial({ color: 0xffffff, size: 5, sizeAttenuation: false, depthTest: true, depthWrite: false, transparent: true, opacity: 0.85 }));
     buildGridDots.renderOrder = 996;
     buildGridDots.visible = false;
     buildGridDots.frustumCulled = false;
@@ -23619,7 +23983,10 @@ export function startGame(CharacterClass) {
         // Project each shared lattice point onto the actual bevelled mesh.
         // At a rounded cliff corner the ideal X/Z can be outside the mesh,
         // so retaining that X/Z while sampling a different location is wrong.
-        const sample = (x, z) => buildSurfacePoint(mesh, x, idealY, z, cs);
+        const sample = (x, z) => {
+            const point = buildSurfacePoint(mesh, x, idealY, z, cs);
+            return point ? point.clone().addScaledVector(_upVec, cs * 0.01) : null;
+        };
         function drawEdge(a, b) {
             let previous = sample(a[0], a[1]);
             for (let i = 1; i <= 4; i++) {
@@ -23754,17 +24121,20 @@ export function startGame(CharacterClass) {
             });
         }
     }
+    function cancelBuildRun() {
+        const startPost = buildRunStartPost;
+        buildRunStart = null;
+        buildRunStartAnchor = null;
+        buildRunStartPost = null;
+        if (startPost) {
+            if (_buildDeleteTarget === startPost) setBuildDeleteTarget(null);
+            removeBuildEntry(startPost);
+        }
+        hideBuildRunLine();
+    }
     function deleteNearestBuildObject() {
-        // X cancels a pending fence run instead, by request, while one
-        // is open - the real post startOrCommitFenceRun planted for the
-        // start point goes too, so cancelling actually undoes the
-        // operation rather than leaving that post stray.
         if (buildRunStart) {
-            const startPost = _postRegistry.find(p => p.mesh.position.distanceTo(buildRunStart) < POST_MERGE_EPS);
-            buildRunStart = null;
-            buildRunStartAnchor = null;
-            if (startPost) removeBuildEntry(startPost);
-            hideBuildRunLine();
+            cancelBuildRun();
             return;
         }
         if (!_buildDeleteTarget) return;
@@ -24031,13 +24401,16 @@ export function startGame(CharacterClass) {
             // placeFenceRun's own getOrCreatePost call on commit will
             // find this same post (within POST_MERGE_EPS) and reuse it
             // rather than making a second one.
+            const postCount = _postRegistry.length;
             const post = getOrCreatePost(buildTargetPoint);
             buildRunStart = post.mesh.position.clone();
             buildRunStartAnchor = buildTargetAnchor.clone();
+            buildRunStartPost = _postRegistry.length > postCount ? post : null;
         } else {
             if (placeFenceRun(buildRunStartAnchor, buildTargetAnchor)) {
                 buildRunStart = null;
                 buildRunStartAnchor = null;
+                buildRunStartPost = null;
             }
         }
     }
@@ -24640,10 +25013,37 @@ export function startGame(CharacterClass) {
     // object "teleporting" next to whatever it was placed into.
     const _carryOverlapBox = new THREE.Box3();
     const _carryObstacleBox = new THREE.Box3();
+    const _carryVoxelSideBox = new THREE.Box3();
+    const _carryVoxelInverse = new THREE.Matrix4();
+    const _carryVoxelTriangle = new THREE.Triangle();
+    function carryBoxHitsVoxel(box, mesh) {
+        const geometry = mesh.geometry;
+        const tree = geometry.boundsTree;
+        if (tree) {
+            _carryVoxelInverse.copy(mesh.matrixWorld).invert();
+            return tree.intersectsBox(box, _carryVoxelInverse);
+        }
+        const positions = geometry.attributes.position;
+        const index = geometry.index;
+        const count = index ? index.count : positions.count;
+        for (let i = 0; i + 2 < count; i += 3) {
+            _carryVoxelTriangle.a.fromBufferAttribute(positions, index ? index.getX(i) : i).applyMatrix4(mesh.matrixWorld);
+            _carryVoxelTriangle.b.fromBufferAttribute(positions, index ? index.getX(i + 1) : i + 1).applyMatrix4(mesh.matrixWorld);
+            _carryVoxelTriangle.c.fromBufferAttribute(positions, index ? index.getX(i + 2) : i + 2).applyMatrix4(mesh.matrixWorld);
+            if (box.intersectsTriangle(_carryVoxelTriangle)) return true;
+        }
+        return false;
+    }
+    function carrySideHitsVoxel(box, mesh) {
+        _carryVoxelSideBox.copy(box);
+        _carryVoxelSideBox.min.y += 0.02;
+        return carryBoxHitsVoxel(_carryVoxelSideBox, mesh);
+    }
     function overlapsSolidCollidable(pos, excludeMesh) {
         _carryOverlapBox.setFromCenterAndSize(pos, _carrySizeVec);
         return collidables.some(obj => {
             if (obj === ground || obj === excludeMesh || (obj.userData && (obj.userData.isCarryable || obj.userData.isSandbagCollider)) || activeLockInstances.includes(obj)) return false;
+            if (obj.userData && obj.userData.isVoxelDigMesh) return carryBoxHitsVoxel(_carryOverlapBox, obj);
             getObstacleBox(obj, _carryObstacleBox);
             return _carryOverlapBox.intersectsBox(_carryObstacleBox);
         });
@@ -28576,23 +28976,27 @@ export function startGame(CharacterClass) {
         const v = parseFloat(e.target.value);
         window.pixelRenderScale = v;
         updateComposerRenderTarget();
+        updateViewerRenderTarget();
         document.getElementById('pixel-render-scale-val').textContent = v.toFixed(2);
     });
 
     document.getElementById('toggle-nearest-neighbor').addEventListener('change', e => {
         window.nearestNeighborUpscaling = e.target.checked;
         updateComposerRenderTarget();
+        updateViewerRenderTarget();
     });
 
     document.getElementById('toggle-sharpening').addEventListener('change', e => {
         window.sharpeningEnabled = e.target.checked;
         sharpeningPass.enabled = e.target.checked;
+        if (Viewer.sharpeningPass) Viewer.sharpeningPass.enabled = e.target.checked;
     });
 
     document.getElementById('sharpening-strength-slider').addEventListener('input', e => {
         const v = parseFloat(e.target.value);
         window.sharpeningStrength = v;
         sharpeningPass.uniforms.strength.value = v;
+        if (Viewer.sharpeningPass) Viewer.sharpeningPass.uniforms.strength.value = v;
         document.getElementById('sharpening-strength-val').textContent = v.toFixed(2);
     });
 
@@ -28848,7 +29252,8 @@ export function startGame(CharacterClass) {
             if (Viewer.companionGroup) applyViewerHeadScale(Viewer.companionGroup);
             if (Viewer.enemyGroup) applyViewerHeadScale(Viewer.enemyGroup);
             if (compassObjectModel) applyViewerHeadScale(compassObjectModel);
-            if (Viewer.composer) {
+            if (window.pixelEffectEnabled) {
+                updatePixelEdgeUniforms(Viewer.edgeUniforms, Viewer.camera);
                 Viewer.composer.render();
             } else {
                 Viewer.renderer.render(Viewer.scene, Viewer.camera);
@@ -30067,7 +30472,9 @@ export function startGame(CharacterClass) {
         const dirTexel = (window.shadowRange * 2) / dirLight.shadow.mapSize.width;
         const dirSnapX = Math.round(lightTrack.x / dirTexel) * dirTexel;
         const dirSnapZ = Math.round(lightTrack.z / dirTexel) * dirTexel;
-        dirLight.position.set(dirSnapX, lightTrack.y + 40, dirSnapZ);
+        updateVoxelDayCycle(delta);
+        dirLight.position.set(dirSnapX + voxelLightDirection.x * 40,
+            lightTrack.y + voxelLightDirection.y * 40, dirSnapZ + voxelLightDirection.z * 40);
         dirLight.target.position.set(dirSnapX, lightTrack.y, dirSnapZ);
 
         // window.dialogueInputLocked (see the village NPC dialogue) forces
@@ -30528,6 +30935,7 @@ export function startGame(CharacterClass) {
                 if (c.isCarried) break;
                 c.velocity.y -= 30 * subDelta;
 
+                const prevX = c.mesh.position.x;
                 c.mesh.position.x += c.velocity.x * subDelta;
                 carryBox.setFromCenterAndSize(c.mesh.position, _carrySizeVec);
                 let earlyExit = false;
@@ -30560,6 +30968,17 @@ export function startGame(CharacterClass) {
                     // than an invisible wall in the shape of open air.
                     if (obj === ground || obj === c.mesh || obj.userData?.isCarryable || obj.userData?.isSandbagCollider
                         || obj.userData?.isSlopeRamp || activeLockInstances.includes(obj)) return;
+                    if (obj.userData?.isVoxelDigMesh) {
+                        if (c.mesh.position.x === prevX || !carrySideHitsVoxel(carryBox, obj)) return;
+                        if (c.mesh.userData.isJar && c.velocity.length() > 5.0) {
+                            breakJar(c.mesh, c.velocity);
+                            earlyExit = true; return;
+                        }
+                        c.mesh.position.x = prevX;
+                        c.velocity.x *= -0.25;
+                        carryBox.setFromCenterAndSize(c.mesh.position, _carrySizeVec);
+                        return;
+                    }
                     getObstacleBox(obj, obstacleBox);
                     if (carryBox.intersectsBox(obstacleBox)) {
                         const speed = c.velocity.length();
@@ -30576,6 +30995,7 @@ export function startGame(CharacterClass) {
                 });
                 if (earlyExit) break;
 
+                const prevZ = c.mesh.position.z;
                 c.mesh.position.z += c.velocity.z * subDelta;
                 carryBox.setFromCenterAndSize(c.mesh.position, _carrySizeVec);
                 carryableNear(c).forEach(obj => {
@@ -30602,6 +31022,17 @@ export function startGame(CharacterClass) {
                     // trunk's box rather than the whole tree's.
                     if (obj === ground || obj === c.mesh || obj.userData?.isCarryable || obj.userData?.isSandbagCollider
                         || obj.userData?.isSlopeRamp || activeLockInstances.includes(obj)) return;
+                    if (obj.userData?.isVoxelDigMesh) {
+                        if (c.mesh.position.z === prevZ || !carrySideHitsVoxel(carryBox, obj)) return;
+                        if (c.mesh.userData.isJar && c.velocity.length() > 5.0) {
+                            breakJar(c.mesh, c.velocity);
+                            earlyExit = true; return;
+                        }
+                        c.mesh.position.z = prevZ;
+                        c.velocity.z *= -0.25;
+                        carryBox.setFromCenterAndSize(c.mesh.position, _carrySizeVec);
+                        return;
+                    }
                     getObstacleBox(obj, obstacleBox);
                     if (carryBox.intersectsBox(obstacleBox)) {
                         const speed = c.velocity.length();
@@ -30618,6 +31049,7 @@ export function startGame(CharacterClass) {
                 });
                 if (earlyExit) break;
 
+                const prevY = c.mesh.position.y;
                 c.mesh.position.y += c.velocity.y * subDelta;
                 // The floor a carryable rests on. This was hardcoded to 0.5 -
                 // the world origin plus half a jar - which is right on a level
@@ -30724,6 +31156,16 @@ export function startGame(CharacterClass) {
                     // passes above.
                     if (obj === ground || obj === c.mesh || obj.userData?.isCarryable || obj.userData?.isSandbagCollider
                         || obj.userData?.isSlopeRamp || activeLockInstances.includes(obj)) return;
+                    if (obj.userData?.isVoxelDigMesh) {
+                        // The downward floor ray handles landings; only the
+                        // upward sweep needs a separate ceiling response.
+                        if (c.velocity.y > 0 && carryBoxHitsVoxel(carryBox, obj)) {
+                            c.mesh.position.y = prevY;
+                            c.velocity.y *= -0.2;
+                            carryBox.setFromCenterAndSize(c.mesh.position, _carrySizeVec);
+                        }
+                        return;
+                    }
                     getObstacleBox(obj, obstacleBox);
                     if (carryBox.intersectsBox(obstacleBox)) {
                         const overlapY = Math.min(carryBox.max.y - obstacleBox.min.y, obstacleBox.max.y - carryBox.min.y);
@@ -31661,19 +32103,7 @@ export function startGame(CharacterClass) {
                     const cs = voxelMeshBuilder.cubeSize;
                     const mesh = voxelMeshBuilder.getMesh();
                     const parentPos = mesh.parent ? mesh.parent.position : { x: 0, y: 0, z: 0 };
-                    // Locked to the character's OWN layer, measured ONCE -
-                    // the first frame this shows after being off (null
-                    // _buildBodyLayer) - and left alone completely until
-                    // B's mode goes off again. No amount of per-frame
-                    // re-checking (plain rounding, then a hysteresis lock,
-                    // then a multi-frame debounce) ever stayed fully
-                    // stable standing anywhere near a step's own edge,
-                    // since which side a boundary-adjacent ray lands on
-                    // can depend on sub-millimeter position noise - a
-                    // single confident reading, taken once, simply can't
-                    // flip afterward.
-                    //
-                    // That one reading is a straight-down ray from above
+                    // The initial reading is a straight-down ray from above
                     // the character's own CELL CENTER (not their literal
                     // X/Z - the solid geometry right under the exact feet
                     // can already be bevelled away close enough to an
@@ -31690,6 +32120,28 @@ export function startGame(CharacterClass) {
                         } else {
                             _buildBodyLayer = Math.round((char.group.position.y - parentPos.y) / cs - 0.5);
                         }
+                    }
+                    // Change layers only after the character has actually
+                    // landed on voxel terrain at a different height. The
+                    // margin and short confirmation avoid flicker at bevels.
+                    const currentTop = (_buildBodyLayer + 0.5) * cs + parentPos.y;
+                    const nextLayer = Math.round((char.group.position.y - parentPos.y) / cs - 0.5);
+                    if (isGrounded && !isLedgeGrabbing && !isClimbingUp && lastGroundObject === mesh &&
+                        nextLayer !== _buildBodyLayer && Math.abs(char.group.position.y - currentTop) > cs * 0.6) {
+                        if (_buildLayerCandidate !== nextLayer) {
+                            _buildLayerCandidate = nextLayer;
+                            _buildLayerCandidateTime = 0;
+                        }
+                        _buildLayerCandidateTime += delta;
+                        if (_buildLayerCandidateTime >= 0.15) {
+                            if (buildRunStart) cancelBuildRun();
+                            _buildBodyLayer = nextLayer;
+                            _buildLayerCandidate = null;
+                            _buildLayerCandidateTime = 0;
+                        }
+                    } else {
+                        _buildLayerCandidate = null;
+                        _buildLayerCandidateTime = 0;
                     }
                     const gy = _buildBodyLayer;
                     // Aimed by intersecting the camera's view ray with the
@@ -31847,6 +32299,8 @@ export function startGame(CharacterClass) {
                     buildTargetPoint = null;
                     buildTargetAnchor = null;
                     _buildBodyLayer = null;
+                    _buildLayerCandidate = null;
+                    _buildLayerCandidateTime = 0;
                     setBuildDeleteTarget(null);
                 }
                 if (onVoxelLevel() && buildPlacingMode) {
@@ -31871,7 +32325,7 @@ export function startGame(CharacterClass) {
                         // Not fence any more, or mode just turned off -
                         // a pending start point from a different object
                         // would be confusing to keep around silently.
-                        if (!isFence) { buildRunStart = null; buildRunStartAnchor = null; }
+                        if (!isFence) { buildRunStart = null; buildRunStartAnchor = null; buildRunStartPost = null; }
                     }
                 } else {
                     objectPlaceBtn.style.display = 'none';
@@ -31881,6 +32335,7 @@ export function startGame(CharacterClass) {
                     hideBuildRunLine();
                     buildRunStart = null;
                     buildRunStartAnchor = null;
+                    buildRunStartPost = null;
                 }
                 buildBtn.classList.toggle('active', onVoxelLevel() && buildPlacingMode);
             } else if (isHoldingMovable || window.isCarryingObj || window.isCarryStarting || window.isCarryDropping) {
@@ -31891,12 +32346,15 @@ export function startGame(CharacterClass) {
                 if (_digIndicator) _digIndicator.visible = false;
                 buildGizmoDot.visible = false; buildTargetPoint = null; buildTargetAnchor = null;
                 _buildBodyLayer = null;
+                _buildLayerCandidate = null;
+                _buildLayerCandidateTime = 0;
                 buildGridLines.visible = false; buildGridDots.visible = false;
                 for (const k in _buildGhosts) _buildGhosts[k].visible = false;
                 _buildFenceStartGhost.visible = false;
                 hideBuildRunLine();
                 buildRunStart = null;
                 buildRunStartAnchor = null;
+                buildRunStartPost = null;
                 setBuildDeleteTarget(null);
                 objectPlaceBtn.style.display = 'none';
                 if (buildDeleteEl) buildDeleteEl.style.display = 'none';
@@ -34281,19 +34739,13 @@ if (leftArrow) {
         // After every character has been moved for this frame, and against the
         // camera actually being rendered - the ortho toggle can swap it.
         updateCharacterShadowCulling(activeCamera);
+        renderVoxelClouds(activeCamera, delta);
         if (window.pixelEffectEnabled) {
             renderPixelatedPass.camera = activeCamera;
             // Linearising depth needs the camera's own near/far, and which
             // projection it is - read here rather than at setup because the
             // ortho toggle can swap the camera at any time.
-            _pixelEdgeUniforms.uEdgeNear.value = activeCamera.near;
-            _pixelEdgeUniforms.uEdgeFar.value = activeCamera.far;
-            _pixelEdgeUniforms.uEdgeOrtho.value = activeCamera.isOrthographicCamera ? 1 : 0;
-            const sens = Math.max(0.002, window.pixelDepthEdgeSensitivity);
-            _pixelEdgeUniforms.uEdgeLo.value = sens;
-            // 2.5x gives the smoothstep a band to work in; too tight and the
-            // half-step quantisation below it turns into aliasing.
-            _pixelEdgeUniforms.uEdgeHi.value = sens * 2.5;
+            updatePixelEdgeUniforms(_pixelEdgeUniforms, activeCamera);
             composer.render();
         } else {
             renderer.render(scene, activeCamera);
@@ -34343,6 +34795,11 @@ if (leftArrow) {
         if (Viewer.camera) {
             Viewer.camera.aspect = window.innerWidth/window.innerHeight; Viewer.camera.updateProjectionMatrix();
             Viewer.renderer.setSize(window.innerWidth, window.innerHeight);
+            updateViewerRenderTarget();
+            if (Viewer.active && (Viewer.category === 'companions' || Viewer.category === 'enemies')) {
+                frameViewerGroup();
+                Viewer.controls.update();
+            }
         }
     }
     window.addEventListener('resize', handleViewportResize);
