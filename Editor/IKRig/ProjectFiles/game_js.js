@@ -19,6 +19,7 @@ import * as voxelMeshBuilder from './voxel_mesh_builder.js';
 import { createInfiniteWorld } from './voxel_infinite.js';
 import { drawVoxelMap } from './voxel_map.js';
 import { createVoxelClouds } from './voxel_clouds.js';
+import { buildIslandCaveVoxelLevel } from './island_cave_voxel_level.js';
 
 // ---- Accelerated raycasting ----
 // Measured, not assumed: the readout showed a 144fps spot and an 85fps spot
@@ -314,6 +315,7 @@ export function startGame(CharacterClass) {
             const o = list[i];
             const g = o && o.geometry;
             if (!g || !g.attributes || !g.attributes.position) continue;
+            if (islandCaveEffects && o === voxelMeshBuilder.getMesh()) continue;
             const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
             if (tris < minTris) {
                 // Also drops a tree built under a lower threshold, so the
@@ -14695,6 +14697,7 @@ export function startGame(CharacterClass) {
     const AMBUSH_AIRTIME = 0.95;
     let _ambush = null, _ambushCount = 0;
     const _debris = [];
+    window._ambushDebris = _debris;
     // Transient fallback only, for the brief window before
     // RoundCubeParticles.glb finishes loading (see below) - every debris
     // piece that actually ships is one of its 40 chunks.
@@ -22991,7 +22994,31 @@ export function startGame(CharacterClass) {
         shadows.cloudShadowStrength.value = Math.min(0.7, cloudSettings.coverage * cloudSettings.density * 0.65)
             * (1 - skyMat.uniforms.nightFactor.value * 0.65);
     }
+    let islandCaveEffects = null;
+    let islandCaveVoxelData = null;
     async function buildLevel() {
+        if (islandCaveEffects) {
+            let maxIslandDist = 0;
+            voxelMeshBuilder.voxels.forEach((value, key) => {
+                const [x, , z] = key.split(',').map(Number);
+                maxIslandDist = Math.max(maxIslandDist, Math.hypot(x, z));
+            });
+            islandCaveVoxelData = {
+                voxels: new Map(voxelMeshBuilder.voxels),
+                voxelBlockType: new Map(voxelMeshBuilder.voxelBlockType),
+                voxelTexSlot: new Map(voxelMeshBuilder.voxelTexSlot),
+                lift: islandCaveEffects.lift,
+                maxIslandDist
+            };
+            islandCaveEffects.dispose();
+            islandCaveEffects = null;
+            if (_digIndicator && _digIndicator.parent) _digIndicator.parent.remove(_digIndicator);
+            voxelMeshBuilder.disposeMesh();
+            voxelMeshBuilder.grassGrowth.clear();
+            voxelMeshBuilder.sandFresh.clear();
+            voxelMeshBuilder.setCubeSize(3 / (window.voxelSubdiv || 1));
+            applyVoxelShape();
+        }
         stopVoxelDayCycle();
         releaseVoxelBuilder();
         {
@@ -23074,6 +23101,24 @@ export function startGame(CharacterClass) {
         else if (currentLevel === "local_stairs") buildStairsLevel();
         else if (currentLevel === "local_glb") buildLevelFromGlb();
         else if (currentLevel === "local_water") buildWaterTestLevel();
+        else if (currentLevel === "local_island_cave") {
+            if (voxelMeshBuilder.getMesh() && _voxelArchipelagoData) {
+                _voxelArchipelagoData = {
+                    voxels: new Map(voxelMeshBuilder.voxels),
+                    voxelBlockType: new Map(voxelMeshBuilder.voxelBlockType),
+                    voxelTexSlot: new Map(voxelMeshBuilder.voxelTexSlot),
+                    maxIslandDist: _voxelArchipelagoData.maxIslandDist
+                };
+            }
+            ground.visible = false;
+            islandCaveEffects = buildIslandCaveVoxelLevel({
+                THREE, voxelBuilder: voxelMeshBuilder, levelGroup, collidables, char, star, threeTone,
+                waterBody: defaultWaterBody, linkWaterMeshToBody, applyShorelineFoam,
+                applyVoxelFoam, voxelData: islandCaveVoxelData, setBuildButtonShown, windowObject: window, skyMesh, renderer
+            });
+            attachDigIndicator(voxelMeshBuilder.getMesh());
+            syncIslandCaveSettings();
+        }
         else if (currentLevel === "local_json") buildLevelFromJson(level2Json);
         else if (currentLevel === "local_village") buildVillageLevel();
         else if (currentLevel === "local_forest" || currentLevel === "local_forest_free"
@@ -23108,13 +23153,13 @@ export function startGame(CharacterClass) {
         // spots where something blocks the ray too close to y=0), so
         // tufts were landing right on/through the water plane. Skip it
         // for this level rather than special-casing that assumption.
-        if (currentLevel === "local_water") { clearGrass(); clearFlowers(); } else { buildGrass(); buildFlowers(); }
+        if (currentLevel === "local_water" || currentLevel === "local_island_cave") { clearGrass(); clearFlowers(); } else { buildGrass(); buildFlowers(); }
     }
 
     async function populateLevelsAndLoad() {
         console.log('[Init] populateLevelsAndLoad called, window.startLevel=' + window.startLevel);
         const select = document.getElementById('level-select');
-        select.innerHTML = '<option value="local_stairs">Level 1 (Stairs)</option><option value="local_glb">Level 2 (Model)</option><option value="local_json">Level 3 (JSON)</option><option value="local_water">Water Test</option><option value="local_village">Village</option><option value="local_forest">Forest</option><option value="local_forest_free">Forest (no story)</option><option value="local_forest_linear">Forest (linear)</option><option value="local_voxel">Voxel (authored)</option><option value="local_voxel_inf">Voxel (endless)</option><option value="local_voxel_stages">Voxel (stages)</option><option value="local_voxel_big_s">Voxel big S</option><option value="local_voxel_big_m">Voxel big M</option><option value="local_voxel_big_l">Voxel big L</option><option value="local_blank">Blank (UI screenshots)</option>';
+        select.innerHTML = '<option value="local_stairs">Level 1 (Stairs)</option><option value="local_glb">Level 2 (Model)</option><option value="local_json">Level 3 (JSON)</option><option value="local_water">Water Test</option><option value="local_island_cave">Island Cave (prototype)</option><option value="local_village">Village</option><option value="local_forest">Forest</option><option value="local_forest_free">Forest (no story)</option><option value="local_forest_linear">Forest (linear)</option><option value="local_voxel">Voxel (authored)</option><option value="local_voxel_inf">Voxel (endless)</option><option value="local_voxel_stages">Voxel (stages)</option><option value="local_voxel_big_s">Voxel big S</option><option value="local_voxel_big_m">Voxel big M</option><option value="local_voxel_big_l">Voxel big L</option><option value="local_blank">Blank (UI screenshots)</option>';
         try {
             const res = await fetch('https://api.github.com/repos/XYremesher/CustomGizmo/contents/Levels');
             if (res.ok) {
@@ -23149,6 +23194,23 @@ export function startGame(CharacterClass) {
         try { buildLevelFromJson(JSON.parse(document.getElementById('json-textarea').value)); document.getElementById('json-modal').style.display = 'none'; } catch (e) {}
     });
     document.getElementById('level-select').addEventListener('change', (e) => { currentLevel = e.target.value; buildLevel(); });
+    function syncIslandCaveSettings() {
+        const radius = Number(document.getElementById('island-cave-radius').value);
+        const backface = Number(document.getElementById('island-cave-backface').value);
+        document.getElementById('island-cave-radius-val').textContent = radius.toFixed(2);
+        document.getElementById('island-cave-backface-val').textContent = backface.toFixed(2);
+        if (!islandCaveEffects) return;
+        islandCaveEffects.settings.overlay = document.getElementById('island-cave-overlay').checked;
+        islandCaveEffects.settings.player = document.getElementById('island-cave-player-dither').checked;
+        islandCaveEffects.settings.near = document.getElementById('island-cave-near-dither').checked;
+        islandCaveEffects.settings.plants = document.getElementById('island-cave-plant-dither').checked;
+        islandCaveEffects.settings.radius = radius;
+        islandCaveEffects.settings.backface = backface;
+    }
+    ['island-cave-overlay', 'island-cave-player-dither', 'island-cave-near-dither',
+        'island-cave-plant-dither', 'island-cave-radius', 'island-cave-backface'].forEach(id => {
+        document.getElementById(id).addEventListener('input', syncIslandCaveSettings);
+    });
     // Re-applies immediately rather than waiting for a level rebuild, so the
     // backdrop can be flipped while lining a shot up.
     document.getElementById('toggle-blank-white').addEventListener('change', () => {
@@ -23582,7 +23644,8 @@ export function startGame(CharacterClass) {
         }
         _ditherLevelHold = Math.max(0, _ditherLevelHold - delta);
         let treeWanted = false;
-        // Nothing dissolves while you are on a ledge.
+        // Outside Island Cave, nothing dissolves while you are on a ledge.
+        // Island Cave keeps only the held object solid and still probes other occluders.
         //
         // Hanging is the one time the thing between you and the camera is the
         // thing you are HOLDING. Dissolving it takes away the only context the
@@ -23593,7 +23656,8 @@ export function startGame(CharacterClass) {
         // through whatever is in front, which is the other half of this system
         // and is exactly the case it was built for.
         //
-        const ditherHeld = isLedgeGrabbing || isClimbingUp;
+        const heldObject = (isLedgeGrabbing || isClimbingUp) ? ledgeWallObject : null;
+        const ditherHeld = (isLedgeGrabbing || isClimbingUp) && !islandCaveEffects;
         if (ditherHeld) {
             _ditherLevelHold = 0;
             for (let i = 0; i < ditherOccluders.length; i++) ditherOccluders[i].userData._ditherHold = 0;
@@ -23641,6 +23705,10 @@ export function startGame(CharacterClass) {
             // cheaper than walking 12 triangles.
             for (let i = 0; i < ditherOccluders.length; i++) {
                 const obj = ditherOccluders[i];
+                if (islandCaveEffects && obj === heldObject) {
+                    obj.userData._ditherHold = 0;
+                    continue;
+                }
                 // An authored level is ONE mesh, so dissolving it because it
                 // happens to stand between camera and player takes out the
                 // whole structure - the ground included. What is worth
@@ -23719,6 +23787,7 @@ export function startGame(CharacterClass) {
             if (!ditherHeld) {
                 for (let i = 0; i < ditherLevelMeshes.length; i++) {
                     const m = ditherLevelMeshes[i];
+                    if (islandCaveEffects && m === heldObject) continue;
                     // An InstancedMesh reports one box for every copy it
                     // draws, so for the frame wall that box is the whole
                     // level. Raycast it and three.js walks the instances.
@@ -23835,7 +23904,8 @@ export function startGame(CharacterClass) {
             // shooters, the built blocks. The level's own big surfaces are
             // not here any more; they are held on as materials, above.
             const blockTarget = obj.userData._ditherHold > 0 ? window.ditherStrength : 0;
-            u.value = ditherHeld ? 0 : u.value + THREE.MathUtils.clamp(blockTarget - u.value, -step, step);
+            u.value = ditherHeld || (islandCaveEffects && obj === heldObject)
+                ? 0 : u.value + THREE.MathUtils.clamp(blockTarget - u.value, -step, step);
         }
     }
 
@@ -25405,6 +25475,7 @@ export function startGame(CharacterClass) {
             window.playSound?.('dig' + cubeSoundName(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z));
             if (dug.water) window.playSound?.('splash');
             voxelMeshBuilder.removeVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
+            if (islandCaveEffects) islandCaveEffects.geometryChanged();
             clearDecorAroundVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
             removeRubbleAt(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
             digBurst(dug);
@@ -25451,6 +25522,7 @@ export function startGame(CharacterClass) {
             const blockType = kind === 'soil' ? 'soil' : undefined;
             const texSlot = kind === 'rock' ? voxelMeshBuilder.STONE_SLOT : kind === 'sand' ? voxelMeshBuilder.SAND_SLOT : undefined;
             voxelMeshBuilder.addVoxel(pv.x, pv.y, pv.z, blockType, texSlot);
+            if (islandCaveEffects) islandCaveEffects.geometryChanged();
             // No placeRock sound yet - placeSoil doubles for it.
             window.playSound?.(kind === 'sand' ? 'placeSand' : 'placeSoil');
             clearDecorAroundVoxel(pv.x, pv.y, pv.z);
@@ -26182,6 +26254,11 @@ export function startGame(CharacterClass) {
         if (!m || !m.isMesh || m.isInstancedMesh || m.userData.isVoxelDigMesh) return false;
         if (m === ground) return false;
         const ud = m.userData;
+        if (islandCaveEffects && (isLedgeGrabbing || isClimbingUp)) {
+            const original = ud._shellFrom || m.material;
+            if (m === ledgeWallObject || (window.ditherHoleEnabled && original
+                && !Array.isArray(original) && original.userData.ditherUniform)) return false;
+        }
         if (ud && (ud.isTreeCollider || ud.isGroundSlab || ud.isCarryable
             || ud.isSandbagCollider || ud.softObstacle)) return false;
         const mat = m.material;
@@ -26465,6 +26542,7 @@ export function startGame(CharacterClass) {
     if (baseRightEl) baseRightEl.style.display = window.cameraJoystickEnabled ? 'flex' : 'none';
 
     let stamina = 100, isGrounded = false, isLedgeGrabbing = false, isClimbingUp = false, ledgeTarget = new THREE.Vector3(), jumpMomentum = new THREE.Vector3();
+    let ledgeWallObject = null;
     // Set true the instant a ledge grab commits (position also hard-snaps
     // onto the wall that same frame - see isLedgeGrabbing's own set site).
     // Consumed (and cleared) the very next frame, the first one the 'ledge'
@@ -31677,6 +31755,7 @@ export function startGame(CharacterClass) {
             rayFwd.set(chest, charFwd);
             const wallHits = rayFwd.intersectObjects(solidCollidables);
             if (wallHits.length > 0 && wallHits[0].distance < 1.0) {
+                ledgeWallObject = wallHits[0].object;
                 const n = wallHits[0].face.normal.clone().transformDirection(wallHits[0].object.matrixWorld).setY(0).normalize();
                 char.group.position.x = wallHits[0].point.x + n.x * ledgeOffset;
                 char.group.position.z = wallHits[0].point.z + n.z * ledgeOffset;
@@ -31850,6 +31929,7 @@ export function startGame(CharacterClass) {
                             const currentWallObj2 = (wallHits.length > 0 ? wallHits[0].object : null) || findNearestObstacle(char.group.position.x, char.group.position.y + 1.0, char.group.position.z, 0.6);
                             if (isHangPositionClear(candX, candGroupY, candZ, sH[0].object, currentWallObj2)) {
                                 char.group.position.set(candX, candGroupY, candZ);
+                                ledgeWallObject = sH[0].object;
                                 ledgeTarget.copy(h[0].point); char.group.lookAt(_tempVec3.copy(char.group.position).sub(n)); handled = true;
                                 debugBranch = 'wrap-success';
                             } else debugBranch = 'wrap-blocked-by-hangPositionClear';
@@ -32195,7 +32275,7 @@ export function startGame(CharacterClass) {
                 // character (position-based, no raycast), and both DIG and
                 // ADD buttons are always shown. DIG is full-opacity when a
                 // voxel exists at the cube; ADD when the slot is empty.
-                if ((currentLevel === 'local_voxel' || isGridVoxelLevel()) && voxelMeshBuilder.getMesh()) {
+                if ((currentLevel === 'local_voxel' || currentLevel === 'local_island_cave' || isGridVoxelLevel()) && voxelMeshBuilder.getMesh()) {
                     if (mineBtn) mineBtn.style.display = 'flex';
                     // _minePointerDown shows the cube the instant the button
                     // is pressed/dragged, without waiting for a completed
@@ -33599,6 +33679,7 @@ export function startGame(CharacterClass) {
 
                         if (liftsOffGround && isHangPositionClear(hangX, hangGroupY, hangZ, wall.object)) {
                             isLedgeGrabbing = true; ledgeMoveLocked = true; justGrabbedLedge = true;
+                            ledgeWallObject = wall.object;
                             // Drop a punch that is still mid-swing. Blocking
                             // new ones is not enough on its own: a jab thrown
                             // a moment before catching the ledge keeps
@@ -34831,6 +34912,12 @@ export function startGame(CharacterClass) {
         // and because a block that has stopped occluding still needs its fade
         // driven back down to solid.
         const activeCamera = window.orthoCameraEnabled ? orthoCamera : camera;
+        if (!isLedgeGrabbing && !isClimbingUp) ledgeWallObject = null;
+        if (islandCaveEffects) {
+            const target = window.pixelEffectEnabled ? renderPixelatedPass.beautyRenderTarget : null;
+            islandCaveEffects.update(activeCamera, renderer, delta, target, ledgeWallObject);
+            islandCaveEffects.updateVoxelMask(scene);
+        }
         updateVoxelCaveWater();
         updateDitherOccluders(activeCamera, trackingPoint, delta);
 
@@ -34880,7 +34967,7 @@ export function startGame(CharacterClass) {
                 break;
             }
         }
-        char.setXrayVisible(playerOccluded);
+        char.setXrayVisible(playerOccluded && !(islandCaveEffects && islandCaveEffects.isOverlayVisible()));
         // Driven from the SAME answer the ghost is, and that is the point.
         //
         // It was gated on the camera being inside a box, which is only the
@@ -34929,15 +35016,25 @@ if (leftArrow) {
         // camera actually being rendered - the ortho toggle can swap it.
         updateCharacterShadowCulling(activeCamera);
         renderVoxelClouds(activeCamera, delta);
+        if (islandCaveEffects && _carryOutline) islandCaveEffects.updateVoxelMask(_outlineScene);
+        if (islandCaveEffects) islandCaveEffects.prepareMask(renderer, scene, activeCamera);
+        const caveExtras = [];
+        if (islandCaveEffects) {
+            if (_digIndicator && _digIndicator.visible) caveExtras.push(_digIndicator);
+            if (window._ambushDebris) for (const d of window._ambushDebris) if (d.m && d.m.visible) caveExtras.push(d.m);
+          if (heldCarryable && (window.isCarryingObj || window.isCarryStarting)) caveExtras.push(heldCarryable);
+        }
         if (window.pixelEffectEnabled) {
             renderPixelatedPass.camera = activeCamera;
             // Linearising depth needs the camera's own near/far, and which
             // projection it is - read here rather than at setup because the
             // ortho toggle can swap the camera at any time.
             updatePixelEdgeUniforms(_pixelEdgeUniforms, activeCamera);
-            composer.render();
+            if (islandCaveEffects) islandCaveEffects.renderPixelated(composer, scene, renderPixelatedPass, caveExtras);
+            else composer.render();
         } else {
             renderer.render(scene, activeCamera);
+            if (islandCaveEffects) islandCaveEffects.render(renderer, scene, activeCamera, caveExtras);
         }
         // On top of the finished frame, either way - see renderCarryOutline.
         // Both paths, because the pixel pass being off does not make an

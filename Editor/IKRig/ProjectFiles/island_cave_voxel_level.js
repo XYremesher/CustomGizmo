@@ -1,0 +1,639 @@
+import { createIslandCaveVoxelMask } from './island_cave_voxel_mask.js';
+import { findCaveRegions } from './island_cave_regions.js';
+
+function sdRoundBox(x, y, z, bx, by, bz, radius) {
+    const qx = Math.abs(x) - bx;
+    const qy = Math.abs(y) - by;
+    const qz = Math.abs(z) - bz;
+    return Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0))
+        + Math.min(Math.max(qx, qy, qz), 0) - radius;
+}
+
+function smin(a, b, k) {
+    const h = Math.max(k - Math.abs(a - b), 0) / k;
+    return Math.min(a, b) - h * h * k * 0.25;
+}
+
+function caveSdf(x, y, z) {
+    const room = sdRoundBox(x, y - 1.15, z + 0.35, 1.55, 0.95, 1.50, 0.38);
+    const tunnel = sdRoundBox(x, y - 1.08, z - 1.85, 1.12, 0.85, 1.85, 0.32);
+    return smin(room, tunnel, 0.35);
+}
+
+function terrainSdf(x, y, z) {
+    let solid = sdRoundBox(x, y + 0.55, z - 0.5, 4.4, 0.55, 4.4, 0.32);
+    const mainHill = sdRoundBox(x, y - 1.65, z + 0.35, 2.55, 1.75, 2.45, 0.52);
+    const leftHill = sdRoundBox(x, y - 1.25, z + 0.55, 1.35, 1.35, 1.65, 0.45);
+    const rightHill = sdRoundBox(x, y - 1.35, z + 0.45, 1.35, 1.45, 1.75, 0.45);
+    solid = smin(solid, mainHill, 0.35);
+    solid = smin(solid, leftHill, 0.35);
+    solid = smin(solid, rightHill, 0.35);
+    return Math.max(solid, -caveSdf(x, y, z));
+}
+
+const ISLAND_SCALE = 2;
+
+function createVoxelData(voxelBuilder) {
+    const data = {
+        voxels: new Map(),
+        voxelBlockType: new Map(),
+        voxelTexSlot: new Map(),
+        maxIslandDist: 0
+    };
+    const s = ISLAND_SCALE;
+    for (let x = -6 * s; x <= 6 * s; x++) {
+        for (let y = -2 * s; y <= 5 * s; y++) {
+            for (let z = -6 * s; z <= 6 * s; z++) {
+                if (terrainSdf(x / s, y / s, z / s) >= 0) continue;
+                const key = `${x},${y},${z}`;
+                data.voxels.set(key, true);
+                data.maxIslandDist = Math.max(data.maxIslandDist, Math.hypot(x, z));
+                if (caveSdf(x / s, y / s, z / s) < 0.85) {
+                    data.voxelTexSlot.set(key, voxelBuilder.STONE_SLOT);
+                } else if (y <= 0) {
+                    data.voxelTexSlot.set(key, voxelBuilder.SAND_SLOT);
+                } else {
+                    data.voxelBlockType.set(key, 'soil');
+                }
+            }
+        }
+    }
+    return data;
+}
+
+function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, plantObjects, lift, skyMesh, voxelBuilder, renderer) {
+    const uniforms = {
+        uCaveResolution: { value: new THREE.Vector2(1, 1) },
+        uCavePlayerScreen: { value: new THREE.Vector2() },
+        uCavePlayer: { value: new THREE.Vector3() },
+        uCavePlayerDistance: { value: 0 },
+        uCaveOcclusion: { value: 0 },
+        uCavePlantOcclusion: { value: 0 },
+        uCaveHeldTerrain: { value: 0 },
+        uCaveOverlay: { value: 0 },
+        uCaveWorldToLocal: { value: new THREE.Matrix4() },
+        uCavePortals: { value: null },
+        uCavePortalCount: { value: 0 },
+        uCaveVoxelSize: { value: voxelBuilder.cubeSize },
+        uCaveNearEnabled: { value: 0 },
+        uCavePortalOpen: { value: 0 },
+        uCavePlayerEnabled: { value: 1 },
+        uCavePlantsEnabled: { value: 1 },
+        uCaveOverlayMask: { value: null },
+        uCaveOverlayDrawSize: { value: new THREE.Vector2(1, 1) },
+        uCaveOverlayEdgeWidth: { value: 1 }
+    };
+    const settings = { overlay: true, player: true, near: false, plants: true, radius: 0.34, backface: 0.5 };
+    const bayer = `
+        float caveBayer(vec2 p) {
+            float x = mod(p.x, 4.0), y = mod(p.y, 4.0);
+            float hi = mod(2.0 * floor(x * 0.5) + 3.0 * floor(y * 0.5), 4.0);
+            float lo = mod(2.0 * mod(x, 2.0) + 3.0 * mod(y, 2.0), 4.0);
+            return (4.0 * hi + lo) / 16.0;
+        }`;
+    uniforms.uCaveRadius = { value: settings.radius };
+    uniforms.uCaveBackface = { value: settings.backface };
+    const declarations = `
+        varying vec3 vCaveWorld;
+        uniform vec2 uCaveResolution, uCavePlayerScreen;
+        uniform vec3 uCavePlayer;
+        uniform float uCavePlayerDistance, uCaveOcclusion, uCaveOverlay;
+        uniform float uCaveNearEnabled, uCavePlayerEnabled, uCavePlantsEnabled, uCaveRadius;
+        uniform float uCavePlantOcclusion, uCaveHeldTerrain, uCaveBackface, uCavePortalOpen;
+        uniform mat4 uCaveWorldToLocal;
+        uniform sampler2D uCavePortals;
+        uniform int uCavePortalCount;
+        uniform float uCaveVoxelSize;
+        ${bayer}`;
+    const nearCut = `
+        float caveDistance = distance(cameraPosition, vCaveWorld);
+        float caveNear = 1.0 - smoothstep(1.0, 2.3, caveDistance);
+        if (uCaveNearEnabled > 0.5 && caveNear > 0.01 && caveNear >= caveBayer(gl_FragCoord.xy)) discard;`;
+    const playerCut = isPlant => `
+        if (uCavePlayerEnabled > 0.5 && ${isPlant ? 'uCavePlantsEnabled > 0.5 && uCavePlantOcclusion' : 'uCaveHeldTerrain < 0.5 && uCaveOcclusion'} > 0.01 && caveDistance < uCavePlayerDistance - 0.05) {
+            vec2 diff = (gl_FragCoord.xy - uCavePlayerScreen) / max(uCaveResolution.y, 1.0);
+            float d = length(diff);
+            float depth = 1.0 - smoothstep(uCavePlayerDistance - 0.5, uCavePlayerDistance - 0.05, caveDistance);
+            float height = smoothstep(uCavePlayer.y - 0.25, uCavePlayer.y + 0.15, vCaveWorld.y);
+            float cut = (1.0 - smoothstep(uCaveRadius * ${isPlant ? '0.85, uCaveRadius * 1.35' : '0.35, uCaveRadius * 0.95'}, d))
+                * ${isPlant ? '1.0 * uCavePlantOcclusion' : '0.85 * uCaveOcclusion'} * height * depth;
+            if (cut > 0.01 && cut >= caveBayer(gl_FragCoord.xy)) discard;
+        }`;
+    const portalCut = `
+        if (uCaveOverlay * uCavePortalOpen > 0.01) {
+            vec3 origin = (uCaveWorldToLocal * vec4(cameraPosition, 1.0)).xyz;
+            vec3 point = (uCaveWorldToLocal * vec4(vCaveWorld, 1.0)).xyz;
+            vec3 ray = point - origin;
+            float mask = 0.0;
+            for (int i = 0; i < uCavePortalCount; i++) {
+                vec4 portal = texture2D(uCavePortals, vec2((float(i) + 0.5) / float(uCavePortalCount), 0.5));
+                bool alongX = abs(portal.w) < 1.5;
+                float component = alongX ? ray.x : ray.z;
+                if (component * sign(portal.w) <= 0.001) continue;
+                float t = ((alongX ? portal.x : portal.z) - (alongX ? origin.x : origin.z)) / component;
+                if (t <= 1.0) continue;
+                vec3 hit = origin + ray * t;
+                vec2 delta = alongX ? abs(hit.zy - portal.zy) : abs(hit.xy - portal.xy);
+                float edge = max(delta.x, delta.y) - uCaveVoxelSize * 0.5;
+                mask = max(mask, 1.0 - smoothstep(0.0, 0.1 * uCaveVoxelSize, edge));
+            }
+            float portalAlpha = mask * uCaveOverlay * uCavePortalOpen;
+            if (portalAlpha > 0.01 && portalAlpha >= caveBayer(gl_FragCoord.xy)) discard;
+        }`;
+
+    // The projected cave silhouette changes with the camera, so its feather
+    // has to be measured in screen space rather than on the mesh's vertices.
+    const overlayDeclarations = `
+        uniform sampler2D uCaveOverlayMask;
+        uniform vec2 uCaveOverlayDrawSize;
+        uniform float uCaveOverlayEdgeWidth;
+        float caveMaskAt(vec2 uv) {
+            if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 1.0;
+            return texture2D(uCaveOverlayMask, uv).r;
+        }
+        float caveEdgeFade() {
+            vec2 uv = gl_FragCoord.xy / uCaveOverlayDrawSize;
+            vec2 d = vec2(uCaveOverlayEdgeWidth) / uCaveOverlayDrawSize;
+            float coverage = 0.0;
+            coverage += caveMaskAt(uv + d * vec2(1.0, 0.0));
+            coverage += caveMaskAt(uv + d * vec2(-1.0, 0.0));
+            coverage += caveMaskAt(uv + d * vec2(0.0, 1.0));
+            coverage += caveMaskAt(uv + d * vec2(0.0, -1.0));
+            coverage += caveMaskAt(uv + d * vec2(0.707, 0.707));
+            coverage += caveMaskAt(uv + d * vec2(-0.707, 0.707));
+            coverage += caveMaskAt(uv + d * vec2(0.707, -0.707));
+            coverage += caveMaskAt(uv + d * vec2(-0.707, -0.707));
+            return clamp((coverage * 0.125 - 0.35) / 0.65, 0.0, 1.0);
+        }`;
+
+    function decorate(material, mode) {
+        const previous = material.onBeforeCompile;
+        const previousKey = material.customProgramCacheKey;
+        material.onBeforeCompile = function (shader, renderer) {
+            previous.call(this, shader, renderer);
+            Object.assign(shader.uniforms, uniforms);
+            if (mode === 'terrain') {
+                const foamMask = 'float shorelineMask = (shorelineAbove - shorelineAboveBand) * fFoamOn;';
+                if (!shader.fragmentShader.includes(foamMask)) {
+                    throw new Error('[Island Cave] Terrain shoreline foam shader layout changed.');
+                }
+                shader.fragmentShader = shader.fragmentShader.replace(
+                    foamMask, `${foamMask}\nif (!gl_FrontFacing) shorelineMask = 0.0;`);
+                const lightsInclude = '#include <lights_fragment_begin>';
+                const directionalLight = 'getDirectionalLightInfo( directionalLight, directLight );';
+                if (!shader.fragmentShader.includes(lightsInclude)
+                    || !THREE.ShaderChunk.lights_fragment_begin.includes(directionalLight)) {
+                    throw new Error('[Island Cave] Terrain directional light shader layout changed.');
+                }
+                const lightsChunk = THREE.ShaderChunk.lights_fragment_begin.replace(
+                    directionalLight, `${directionalLight}
+                    if (!gl_FrontFacing) directLight.color = vec3(0.0);`);
+                shader.fragmentShader = shader.fragmentShader.replace(lightsInclude, lightsChunk);
+            }
+            shader.vertexShader = shader.vertexShader
+                .replace('#include <common>', `#include <common>
+                    varying vec3 vCaveWorld;`)
+                .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+                    vCaveWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+            shader.fragmentShader = shader.fragmentShader
+                .replace('#include <common>', `#include <common>\n${declarations}\n${mode === 'overlay' ? overlayDeclarations : ''}`)
+                .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+                    ${nearCut}
+                    ${mode === 'terrain' ? portalCut + playerCut(false) : mode === 'plant' ? portalCut + playerCut(true) : ''}
+                    ${mode === 'terrain' ? 'if (!gl_FrontFacing) gl_FragColor.rgb *= uCaveBackface;' : ''}
+                    ${mode === 'overlay' ? `
+                    float caveAlpha = uCaveOverlay * caveEdgeFade();
+                    if (caveAlpha <= 0.01 || caveAlpha < caveBayer(gl_FragCoord.xy)) discard;` : ''}`);
+            if (mode === 'plant') {
+                shader.fragmentShader = shader.fragmentShader
+                    .replace('#include <common>', '#include <common>\nuniform sampler2D uCaveOverlayMask;\nuniform vec2 uCaveOverlayDrawSize;\nuniform float uCaveOverlayEdgeWidth;')
+                    .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+                        if (uCaveOverlay > 0.01) {
+                            vec2 uv = gl_FragCoord.xy / uCaveResolution;
+                            vec2 edge = vec2(uCaveOverlayEdgeWidth * 0.25) / uCaveOverlayDrawSize;
+                            float caveMask = texture2D(uCaveOverlayMask, uv).r;
+                            caveMask = max(caveMask, texture2D(uCaveOverlayMask, uv + vec2(edge.x, 0.0)).r);
+                            caveMask = max(caveMask, texture2D(uCaveOverlayMask, uv - vec2(edge.x, 0.0)).r);
+                            caveMask = max(caveMask, texture2D(uCaveOverlayMask, uv + vec2(0.0, edge.y)).r);
+                            caveMask = max(caveMask, texture2D(uCaveOverlayMask, uv - vec2(0.0, edge.y)).r);
+                            if (caveMask * uCaveOverlay > caveBayer(gl_FragCoord.xy)) discard;
+                        }`);
+            }
+        };
+        material.customProgramCacheKey = () => `${previousKey.call(material)}|islandCave:${mode}`;
+        material.needsUpdate = true;
+    }
+
+    const sourceMaterial = terrain.material;
+    terrain.material = sourceMaterial.clone();
+    terrain.material.onBeforeCompile = sourceMaterial.onBeforeCompile;
+    terrain.material.customProgramCacheKey = sourceMaterial.customProgramCacheKey;
+    terrain.material.side = THREE.DoubleSide;
+    decorate(terrain.material, 'terrain');
+    Object.values(plants).forEach(material => decorate(material, 'plant'));
+    decorate(seabed.material, 'near');
+
+    const waterSource = water.material;
+    water.material = waterSource.clone();
+    Object.keys(waterSource.uniforms).forEach(key => { water.material.uniforms[key] = waterSource.uniforms[key]; });
+    Object.assign(water.material.uniforms, uniforms);
+    water.material.vertexShader = water.material.vertexShader
+        .replace('varying vec2 vUv;', 'varying vec2 vUv;\nvarying vec3 vCaveWorld;')
+        .replace('gl_Position =', 'vCaveWorld = (modelMatrix * vec4(pos, 1.0)).xyz;\n                    gl_Position =');
+    water.material.fragmentShader = water.material.fragmentShader
+        .replace('varying vec2 vUv;', `varying vec2 vUv;\n${declarations}`)
+        .replace('void main() {', `void main() {\n${nearCut}`);
+    water.material.needsUpdate = true;
+
+    let caveRegions = findCaveRegions(voxelBuilder.voxels);
+    let activeRegion = null;
+    let portalTexture = null;
+    const localPlayer = new THREE.Vector3();
+    const localCamera = new THREE.Vector3();
+    function makeCaveGeometry(region) {
+        const sourceGeometry = terrain.geometry;
+        const caveGeometry = sourceGeometry.clone();
+        const index = sourceGeometry.index;
+        const position = sourceGeometry.attributes.position;
+        const caveIndices = [];
+        const cubeSize = voxelBuilder.cubeSize;
+        const end = Math.min(sourceGeometry.drawRange.start + sourceGeometry.drawRange.count, index.count);
+        for (let i = sourceGeometry.drawRange.start; region && i + 2 < end; i += 3) {
+            const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
+            const x = (position.getX(a) + position.getX(b) + position.getX(c)) / 3;
+            const y = (position.getY(a) + position.getY(b) + position.getY(c)) / 3;
+            const z = (position.getZ(a) + position.getZ(b) + position.getZ(c)) / 3;
+            const ux = position.getX(b) - position.getX(a);
+            const uy = position.getY(b) - position.getY(a);
+            const uz = position.getZ(b) - position.getZ(a);
+            const vx = position.getX(c) - position.getX(a);
+            const vy = position.getY(c) - position.getY(a);
+            const vz = position.getZ(c) - position.getZ(a);
+            const nx = uy * vz - uz * vy;
+            const ny = uz * vx - ux * vz;
+            const nz = ux * vy - uy * vx;
+            const normalLength = Math.hypot(nx, ny, nz);
+            if (!normalLength) continue;
+            for (const distance of [0.01, 0.15, 0.35, 0.55, 0.75]) {
+                const offset = distance * cubeSize / normalLength;
+                const key = `${Math.round((x + nx * offset) / cubeSize)},${Math.round((y + ny * offset) / cubeSize)},${Math.round((z + nz * offset) / cubeSize)}`;
+                if (!region.cells.has(key)) continue;
+                caveIndices.push(a, b, c);
+                break;
+            }
+        }
+        caveGeometry.setIndex(caveIndices);
+        caveGeometry.setDrawRange(0, caveIndices.length);
+        return caveGeometry;
+    }
+    const overlayMaterial = sourceMaterial.clone();
+    overlayMaterial.onBeforeCompile = sourceMaterial.onBeforeCompile;
+    overlayMaterial.customProgramCacheKey = sourceMaterial.customProgramCacheKey;
+    overlayMaterial.polygonOffset = true;
+    overlayMaterial.polygonOffsetFactor = -1;
+    overlayMaterial.polygonOffsetUnits = -1;
+    decorate(overlayMaterial, 'overlay');
+    const overlay = new THREE.Mesh(makeCaveGeometry(null), overlayMaterial);
+    overlay.layers.set(1);
+    overlay.receiveShadow = true;
+    root.add(overlay);
+    const voxelMask = createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMesh, char.group);
+
+    const maskTarget = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: true, stencilBuffer: false });
+    const maskMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+    function selectRegion(region) {
+        if (region && region.portals.length > renderer.capabilities.maxTextureSize) {
+            throw new Error('[Island Cave] Too many cave openings for the GPU portal texture.');
+        }
+        const geometry = makeCaveGeometry(region);
+        const portals = region ? region.portals : [];
+        const data = new Float32Array(Math.max(1, portals.length) * 4);
+        portals.forEach((portal, i) => {
+            data[i * 4] = portal.x * voxelBuilder.cubeSize;
+            data[i * 4 + 1] = portal.y * voxelBuilder.cubeSize;
+            data[i * 4 + 2] = portal.z * voxelBuilder.cubeSize;
+            data[i * 4 + 3] = portal.direction;
+        });
+        const texture = new THREE.DataTexture(data, Math.max(1, portals.length), 1, THREE.RGBAFormat, THREE.FloatType);
+        texture.needsUpdate = true;
+        overlay.geometry.dispose();
+        overlay.geometry = geometry;
+        if (portalTexture) portalTexture.dispose();
+        portalTexture = texture;
+        uniforms.uCavePortals.value = texture;
+        uniforms.uCavePortalCount.value = portals.length;
+        activeRegion = region;
+    }
+    selectRegion(null);
+    const clearColor = new THREE.Color();
+    function drawOverlay(renderer, scene, camera, extras) {
+        if (uniforms.uCaveOverlay.value <= 0.01) return;
+        const changed = [];
+        const cameraMask = camera.layers.mask;
+        const background = scene.background;
+        const autoClear = renderer.autoClear;
+        const shadowAutoUpdate = renderer.shadowMap.autoUpdate;
+        const shadowUpdate = renderer.shadowMap.needsUpdate;
+        try {
+            camera.layers.set(1);
+            scene.background = null;
+            renderer.autoClear = false;
+            renderer.shadowMap.autoUpdate = false;
+            renderer.shadowMap.needsUpdate = false;
+            scene.traverse(object => {
+                if (object.isLight) { changed.push([object, object.layers.mask]); object.layers.enable(1); }
+            });
+            char.group.traverse(object => { changed.push([object, object.layers.mask]); object.layers.enable(1); });
+            // Objects inside the cave were drawn before the overlay, which now covers them.
+            extras.forEach(extra => extra.traverse(object => { changed.push([object, object.layers.mask]); object.layers.enable(1); }));
+            renderer.clearDepth();
+            renderer.render(scene, camera);
+        } finally {
+            changed.forEach(([object, mask]) => { object.layers.mask = mask; });
+            camera.layers.mask = cameraMask;
+            scene.background = background;
+            renderer.autoClear = autoClear;
+            renderer.shadowMap.autoUpdate = shadowAutoUpdate;
+            renderer.shadowMap.needsUpdate = shadowUpdate;
+        }
+    }
+    uniforms.uCaveOverlayMask.value = maskTarget.texture;
+    const raycaster = new THREE.Raycaster();
+    const direction = new THREE.Vector3();
+    const player = new THREE.Vector3();
+    const screen = new THREE.Vector3();
+    const size = new THREE.Vector2();
+    return {
+        settings,
+        lift,
+        geometryChanged() {
+            voxelMask.geometryChanged();
+            caveRegions = findCaveRegions(voxelBuilder.voxels);
+            selectRegion(null);
+            uniforms.uCaveOverlay.value = 0;
+        },
+        updateVoxelMask(scene) {
+            voxelMask.update(scene);
+        },
+        isOverlayVisible() {
+            return uniforms.uCaveOverlay.value > 0.01;
+        },
+        update(camera, renderer, delta, renderSize, heldObject) {
+            player.copy(char.group.position);
+            uniforms.uCaveWorldToLocal.value.copy(root.matrixWorld).invert();
+            localPlayer.copy(player);
+            localPlayer.y += 0.55;
+            localPlayer.applyMatrix4(uniforms.uCaveWorldToLocal.value);
+            const cubeSize = voxelBuilder.cubeSize;
+            const cell = `${Math.round(localPlayer.x / cubeSize)},${Math.round(localPlayer.y / cubeSize)},${Math.round(localPlayer.z / cubeSize)}`;
+            const region = caveRegions.byCell.get(cell);
+            const inCave = !!region;
+            if (region && region !== activeRegion) selectRegion(region);
+            player.y += 0.55;
+            uniforms.uCavePlayer.value.copy(player);
+            screen.copy(player).project(camera);
+            if (renderSize) size.set(renderSize.width, renderSize.height); else renderer.getDrawingBufferSize(size);
+            uniforms.uCaveResolution.value.copy(size);
+            uniforms.uCavePlayerScreen.value.set((screen.x * 0.5 + 0.5) * size.x, (screen.y * 0.5 + 0.5) * size.y);
+            direction.subVectors(player, camera.position);
+            const distance = direction.length();
+            uniforms.uCavePlayerDistance.value = distance;
+            let occluded = false, plantOccluded = false, portalNeeded = false, blockedView = false;
+            if (distance > 0.05) {
+                raycaster.set(camera.position, direction.multiplyScalar(1 / distance));
+                raycaster.far = distance - 0.05;
+                const blocked = raycaster.intersectObject(terrain, false).length > 0;
+                blockedView = blocked;
+                if (!inCave) occluded = blocked;
+                portalNeeded = blocked;
+                if (settings.player && settings.plants) {
+                    plantOccluded = raycaster.intersectObjects(plantObjects, true).length > 0;
+                }
+            }
+            localCamera.copy(camera.position).applyMatrix4(uniforms.uCaveWorldToLocal.value);
+            const cameraCell = `${Math.round(localCamera.x / cubeSize)},${Math.round(localCamera.y / cubeSize)},${Math.round(localCamera.z / cubeSize)}`;
+            if (activeRegion && activeRegion.cells.has(cameraCell)) portalNeeded = true;
+            // The overlay is only for a view that terrain gets in the way of.
+            const overlayNeeded = inCave && (blockedView || voxelBuilder.voxels.has(cameraCell));
+            const fade = Math.min(1, delta * 10);
+            uniforms.uCavePortalOpen.value += ((portalNeeded ? 1 : 0) - uniforms.uCavePortalOpen.value) * fade;
+            uniforms.uCaveOverlay.value += ((settings.overlay && overlayNeeded ? 1 : 0) - uniforms.uCaveOverlay.value) * fade;
+            uniforms.uCaveOcclusion.value += ((occluded ? 1 : 0) - uniforms.uCaveOcclusion.value) * fade;
+            uniforms.uCavePlantOcclusion.value += ((plantOccluded ? 1 : 0) - uniforms.uCavePlantOcclusion.value) * fade;
+            uniforms.uCaveHeldTerrain.value = heldObject === terrain ? 1 : 0;
+            uniforms.uCaveNearEnabled.value = settings.near ? 1 : 0;
+            uniforms.uCavePlayerEnabled.value = settings.player ? 1 : 0;
+            uniforms.uCavePlantsEnabled.value = settings.plants ? 1 : 0;
+            uniforms.uCaveRadius.value = settings.radius;
+            uniforms.uCaveBackface.value = settings.backface;
+        },
+        prepareMask(renderer, scene, camera) {
+            if (uniforms.uCaveOverlay.value <= 0.01) return;
+            const cameraMask = camera.layers.mask;
+            const background = scene.background;
+            const overrideMaterial = scene.overrideMaterial;
+            const autoClear = renderer.autoClear;
+            const shadowAutoUpdate = renderer.shadowMap.autoUpdate;
+            const shadowUpdate = renderer.shadowMap.needsUpdate;
+            const renderTarget = renderer.getRenderTarget();
+            const clearAlpha = renderer.getClearAlpha();
+            renderer.getClearColor(clearColor);
+            try {
+                camera.layers.set(1);
+                scene.background = null;
+                renderer.autoClear = false;
+                renderer.shadowMap.autoUpdate = false;
+                renderer.shadowMap.needsUpdate = false;
+                renderer.getDrawingBufferSize(size);
+                uniforms.uCaveOverlayDrawSize.value.copy(size);
+                uniforms.uCaveOverlayEdgeWidth.value = 16 * renderer.getPixelRatio();
+                const width = Math.max(1, Math.ceil(size.x * 0.5));
+                const height = Math.max(1, Math.ceil(size.y * 0.5));
+                if (maskTarget.width !== width || maskTarget.height !== height) maskTarget.setSize(width, height);
+                // Render just the cave overlay before adding the player to its layer.
+                scene.overrideMaterial = maskMaterial;
+                renderer.setRenderTarget(maskTarget);
+                renderer.setClearColor(0x000000, 0);
+                renderer.clear();
+                renderer.render(scene, camera);
+            } finally {
+                camera.layers.mask = cameraMask;
+                scene.background = background;
+                scene.overrideMaterial = overrideMaterial;
+                renderer.autoClear = autoClear;
+                renderer.shadowMap.autoUpdate = shadowAutoUpdate;
+                renderer.shadowMap.needsUpdate = shadowUpdate;
+                renderer.setRenderTarget(renderTarget);
+                renderer.setClearColor(clearColor, clearAlpha);
+            }
+        },
+        render(renderer, scene, camera, extras = []) {
+            drawOverlay(renderer, scene, camera, extras);
+        },
+        // Draws the interior inside the pixelation pass's own targets, so its
+        // depth and normals feed the same edge detection as the rest of the scene.
+        renderPixelated(composer, scene, pass, extras = []) {
+            if (uniforms.uCaveOverlay.value <= 0.01) { composer.render(); return; }
+            const previous = scene.onAfterRender;
+            let drawing = false;
+            scene.onAfterRender = (renderer, renderedScene, camera) => {
+                previous.call(scene, renderer, renderedScene, camera);
+                const target = renderer.getRenderTarget();
+                if (drawing || (target !== pass.beautyRenderTarget && target !== pass.normalRenderTarget)) return;
+                drawing = true;
+                const drawSize = uniforms.uCaveOverlayDrawSize.value;
+                const savedSize = drawSize.clone();
+                const savedEdge = uniforms.uCaveOverlayEdgeWidth.value;
+                drawSize.set(target.width, target.height);
+                uniforms.uCaveOverlayEdgeWidth.value = savedEdge * target.width / Math.max(1, savedSize.x);
+                try {
+                    drawOverlay(renderer, renderedScene, camera, extras);
+                } finally {
+                    drawSize.copy(savedSize);
+                    uniforms.uCaveOverlayEdgeWidth.value = savedEdge;
+                    drawing = false;
+                }
+            };
+            try {
+                composer.render();
+            } finally {
+                scene.onAfterRender = previous;
+            }
+        },
+        dispose() {
+            voxelMask.dispose();
+            maskTarget.dispose();
+            maskMaterial.dispose();
+            portalTexture.dispose();
+            overlay.geometry.dispose();
+            overlayMaterial.dispose();
+            terrain.material.dispose();
+            water.material.dispose();
+        }
+    };
+}
+
+function addMushroom(THREE, parent, x, y, z, scale, materials) {
+    const plant = new THREE.Group();
+    plant.position.set(x, y, z);
+    plant.scale.setScalar(scale);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.72, 7), materials.stem);
+    stem.position.y = 0.12;
+    plant.add(stem);
+    const cap = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), materials.cap);
+    cap.position.y = 0.65;
+    plant.add(cap);
+    const berry = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), materials.berry);
+    berry.position.set(0.18, 0.95, 0.12);
+    plant.add(berry);
+    parent.add(plant);
+    return plant;
+}
+
+export function buildIslandCaveVoxelLevel({ THREE, voxelBuilder, levelGroup, collidables, char, star, threeTone,
+    waterBody, linkWaterMeshToBody, applyShorelineFoam, applyVoxelFoam, voxelData: savedVoxelData,
+    setBuildButtonShown, windowObject, skyMesh, renderer }) {
+    if (!renderer.capabilities.isWebGL2) throw new Error('Island Cave voxel masking requires WebGL 2.');
+    const cubeSize = 3 / (windowObject.voxelSubdiv || 1);
+    const seed = 47291;
+
+    if (voxelBuilder.getMesh()) voxelBuilder.disposeMesh();
+    voxelBuilder.setCubeSize(cubeSize);
+    voxelBuilder.setBevelRadius(windowObject.voxelBevelRadius ?? 0.18);
+    voxelBuilder.setRadiusRange(windowObject.voxelRadiusMin ?? 0.12, windowObject.voxelRadiusMax ?? 0.18,
+        windowObject.voxelRadiusSeed ?? seed);
+    voxelBuilder.setBevelDetail(windowObject.voxelBevelDetail ?? 1);
+
+    const voxelData = savedVoxelData || createVoxelData(voxelBuilder);
+    voxelBuilder.build(voxelData);
+    applyVoxelFoam();
+
+    const terrain = voxelBuilder.getMesh();
+    const terrainGeometry = terrain.geometry;
+    terrain.castShadow = true;
+    terrain.receiveShadow = true;
+    terrain.userData.groundSampleSpread = 0.5;
+    terrain.userData.softObstacle = true;
+    terrain.userData.isVoxelDigMesh = true;
+    if (typeof terrainGeometry.computeBoundsTree === 'function') terrainGeometry.computeBoundsTree({ indirect: true });
+
+    const root = new THREE.Group();
+    root.add(terrain);
+    root.updateMatrixWorld(true);
+    const initialBounds = new THREE.Box3().setFromObject(root);
+    const lift = savedVoxelData ? savedVoxelData.lift : 2 - initialBounds.min.y;
+    root.position.y = lift;
+    root.updateMatrixWorld(true);
+    levelGroup.add(root);
+    collidables.push(terrain);
+
+    waterBody.uniforms.uFoamEnabled.value = 1;
+    waterBody.uniforms.uWaveAmplitude.value = windowObject.voxelWaveAmplitude || 0.07;
+    const waterY = lift - 0.78 * cubeSize;
+    waterBody.uniforms.uWaterLevel.value = waterY;
+    voxelBuilder.setGroundWaterY(waterY);
+    windowObject._voxelWaterY = waterY;
+
+    const waterSize = (voxelData.maxIslandDist + 6) * cubeSize * 2;
+    const water = new THREE.Mesh(
+        new THREE.PlaneGeometry(waterSize, waterSize),
+        waterBody.waterMaterial
+    );
+    water.rotation.x = -Math.PI / 2;
+    water.position.set(0, waterY, 0);
+    levelGroup.add(water);
+    linkWaterMeshToBody(water, waterBody);
+
+    const seabed = new THREE.Mesh(
+        new THREE.PlaneGeometry(waterSize, waterSize),
+        new THREE.MeshToonMaterial({ color: 0xc9b27c, gradientMap: threeTone })
+    );
+    seabed.rotation.x = -Math.PI / 2;
+    seabed.position.set(0, waterY - 0.5 * cubeSize - 0.02, 0);
+    seabed.receiveShadow = true;
+    seabed.userData.softObstacle = true;
+    levelGroup.add(seabed);
+    collidables.push(seabed);
+
+    applyShorelineFoam(voxelBuilder.triplanarMaterial);
+    if (char.bodyMaterials) {
+        char.bodyMaterials.forEach(material => applyShorelineFoam(material, {
+            objScale: windowObject.charFoamScale,
+            trackGlobal: 'charFoamScale'
+        }));
+    }
+
+    const bounds = new THREE.Box3().setFromObject(root);
+    const raycaster = new THREE.Raycaster();
+    const down = new THREE.Vector3(0, -1, 0);
+    const normal = new THREE.Vector3();
+    const worldScale = cubeSize * ISLAND_SCALE;
+    raycaster.set(new THREE.Vector3(0, bounds.max.y + 5, 3.2 * worldScale), down);
+    const spawnHit = raycaster.intersectObject(terrain, false)[0];
+    char.group.position.set(0, spawnHit ? spawnHit.point.y + 0.52 : lift + 0.52, 3.2 * worldScale);
+    char.group.rotation.y = Math.PI;
+    if (windowObject.resetPlayerMomentum) windowObject.resetPlayerMomentum();
+
+    const plants = {
+        stem: new THREE.MeshToonMaterial({ color: 0x16a34a, gradientMap: threeTone }),
+        cap: new THREE.MeshToonMaterial({ color: 0x5b8c2a, gradientMap: threeTone }),
+        berry: new THREE.MeshToonMaterial({ color: 0xf43f5e, gradientMap: threeTone })
+    };
+    const mushroomSites = [[-3, -2], [2, -3], [3, 0], [-2, 2], [0, -4]];
+    const plantObjects = [];
+    mushroomSites.forEach(([sx, sz], i) => {
+        const x = sx * worldScale, z = sz * worldScale;
+        raycaster.set(new THREE.Vector3(x, bounds.max.y + 5, z), down);
+        const hits = raycaster.intersectObject(terrain, false);
+        if (!hits.length || !hits[0].face) return;
+        normal.copy(hits[0].face.normal).transformDirection(terrain.matrixWorld);
+        if (normal.y > 0.65) plantObjects.push(addMushroom(THREE, levelGroup, x, hits[0].point.y, z, i > 2 ? 0.8 : 1, plants));
+    });
+
+    const effects = createCaveEffects(THREE, terrain, root, char, water, seabed, plants, plantObjects, lift, skyMesh, voxelBuilder, renderer);
+    star.visible = false;
+    windowObject.jumpButtonEnabled = true;
+    windowObject.punchButtonEnabled = true;
+    setBuildButtonShown(true);
+    return effects;
+}
