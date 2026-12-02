@@ -136,6 +136,7 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
                 vec2 delta = alongX ? abs(hit.zy - portal.zy) : abs(hit.xy - portal.xy);
                 float edge = max(delta.x, delta.y) - uCaveVoxelSize * 0.5;
                 mask = max(mask, 1.0 - smoothstep(0.0, 0.1 * uCaveVoxelSize, edge));
+                if (mask >= 0.999) break;
             }
             float portalAlpha = mask * uCaveOverlay * uCavePortalOpen;
             if (portalAlpha > 0.01 && portalAlpha >= caveBayer(gl_FragCoord.xy)) discard;
@@ -248,8 +249,16 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
     let caveRegions = findCaveRegions(voxelBuilder.voxels);
     let activeRegion = null;
     let portalTexture = null;
+    let portalData = null;
+    let visiblePortalIndices = [];
     const localPlayer = new THREE.Vector3();
     const localCamera = new THREE.Vector3();
+    const portalFrustum = new THREE.Frustum();
+    const portalProjection = new THREE.Matrix4();
+    const portalLocalBox = new THREE.Box3();
+    const portalWorldBox = new THREE.Box3();
+    const portalCenter = new THREE.Vector3();
+    const portalSize = new THREE.Vector3();
     function makeCaveGeometry(region) {
         const sourceGeometry = terrain.geometry;
         const caveGeometry = sourceGeometry.clone();
@@ -298,7 +307,7 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
     overlay.receiveShadow = true;
     root.add(overlay);
     const voxelMask = createIslandCaveVoxelMask(
-        THREE, terrain, overlay, water, skyMesh, char.group, voxelBuilder.voxels, voxelBuilder.cubeSize);
+        THREE, terrain, overlay, water, skyMesh, char.group, voxelBuilder.voxels, voxelBuilder.cubeSize, [water, seabed]);
 
     const maskTarget = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: true, stencilBuffer: false });
     const maskMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
@@ -308,22 +317,77 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
         }
         const geometry = makeCaveGeometry(region);
         const portals = region ? region.portals : [];
-        const data = new Float32Array(Math.max(1, portals.length) * 4);
-        portals.forEach((portal, i) => {
-            data[i * 4] = portal.x * voxelBuilder.cubeSize;
-            data[i * 4 + 1] = portal.y * voxelBuilder.cubeSize;
-            data[i * 4 + 2] = portal.z * voxelBuilder.cubeSize;
-            data[i * 4 + 3] = portal.direction;
-        });
-        const texture = new THREE.DataTexture(data, Math.max(1, portals.length), 1, THREE.RGBAFormat, THREE.FloatType);
+        portalData = new Float32Array(Math.max(1, portals.length) * 4);
+        const texture = new THREE.DataTexture(
+            portalData, Math.max(1, portals.length), 1, THREE.RGBAFormat, THREE.FloatType);
         texture.needsUpdate = true;
         overlay.geometry.dispose();
         overlay.geometry = geometry;
         if (portalTexture) portalTexture.dispose();
         portalTexture = texture;
         uniforms.uCavePortals.value = texture;
-        uniforms.uCavePortalCount.value = portals.length;
+        uniforms.uCavePortalCount.value = 0;
+        visiblePortalIndices = [];
         activeRegion = region;
+    }
+    function updateVisiblePortals(camera) {
+        if (!activeRegion || !portalTexture) {
+            uniforms.uCavePortalCount.value = 0;
+            return;
+        }
+        const portals = activeRegion.portals;
+        camera.updateMatrixWorld(true);
+        root.updateMatrixWorld(true);
+        portalProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        portalFrustum.setFromProjectionMatrix(portalProjection);
+        const visible = [];
+        for (let i = 0; i < portals.length; i++) {
+            const portal = portals[i];
+            const alongX = Math.abs(portal.direction) < 1.5;
+            const plane = alongX ? portal.x : portal.z;
+            const cameraAxis = alongX ? localCamera.x : localCamera.z;
+            if ((plane - cameraAxis) * portal.direction <= 0) continue;
+            portalCenter.set(portal.x, portal.y, portal.z).multiplyScalar(voxelBuilder.cubeSize);
+            portalSize.set(voxelBuilder.cubeSize, voxelBuilder.cubeSize, voxelBuilder.cubeSize);
+            if (alongX) portalSize.x *= 0.04;
+            else portalSize.z *= 0.04;
+            portalLocalBox.setFromCenterAndSize(portalCenter, portalSize);
+            portalWorldBox.copy(portalLocalBox).applyMatrix4(root.matrixWorld);
+            let insideScreen = true;
+            for (let planeIndex = 0; planeIndex < 4; planeIndex++) {
+                if (!portalFrustum.planes[planeIndex].intersectsBox(portalWorldBox)) {
+                    insideScreen = false;
+                    break;
+                }
+            }
+            if (insideScreen) visible.push(i);
+        }
+        // Nearby portals are more likely to match first in the fragment shader.
+        visible.sort((a, b) => {
+            const pa = portals[a], pb = portals[b];
+            const ax = pa.x * voxelBuilder.cubeSize - localCamera.x;
+            const ay = pa.y * voxelBuilder.cubeSize - localCamera.y;
+            const az = pa.z * voxelBuilder.cubeSize - localCamera.z;
+            const bx = pb.x * voxelBuilder.cubeSize - localCamera.x;
+            const by = pb.y * voxelBuilder.cubeSize - localCamera.y;
+            const bz = pb.z * voxelBuilder.cubeSize - localCamera.z;
+            return ax * ax + ay * ay + az * az - (bx * bx + by * by + bz * bz);
+        });
+        const changed = visible.length !== visiblePortalIndices.length
+            || visible.some((index, i) => index !== visiblePortalIndices[i]);
+        if (changed) {
+            portalData.fill(0);
+            visible.forEach((index, i) => {
+                const portal = portals[index];
+                portalData[i * 4] = portal.x * voxelBuilder.cubeSize;
+                portalData[i * 4 + 1] = portal.y * voxelBuilder.cubeSize;
+                portalData[i * 4 + 2] = portal.z * voxelBuilder.cubeSize;
+                portalData[i * 4 + 3] = portal.direction;
+            });
+            portalTexture.needsUpdate = true;
+            visiblePortalIndices = visible;
+        }
+        uniforms.uCavePortalCount.value = visible.length;
     }
     selectRegion(null);
     const clearColor = new THREE.Color();
@@ -420,6 +484,7 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
             localCamera.copy(camera.position).applyMatrix4(uniforms.uCaveWorldToLocal.value);
             const cameraCell = `${Math.round(localCamera.x / cubeSize)},${Math.round(localCamera.y / cubeSize)},${Math.round(localCamera.z / cubeSize)}`;
             if (activeRegion && activeRegion.cells.has(cameraCell)) portalNeeded = true;
+            updateVisiblePortals(camera);
             // The overlay is only for a view that terrain gets in the way of.
             const overlayNeeded = inCave && (blockedView || voxelBuilder.voxels.has(cameraCell));
             const fade = Math.min(1, delta * 10);

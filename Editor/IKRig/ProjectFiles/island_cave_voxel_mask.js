@@ -19,7 +19,8 @@ export function buildVoxelOccupancyVolume(voxels) {
     return { data, min: [minX, minY, minZ], size: [sizeX, sizeY, sizeZ] };
 }
 
-export function createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMesh, playerGroup, voxels, cubeSize) {
+export function createIslandCaveVoxelMask(
+    THREE, terrain, overlay, water, skyMesh, playerGroup, voxels, cubeSize, excludedObjects = []) {
     function createOccupancyTexture(volume) {
         const texture = new THREE.Data3DTexture(volume.data, volume.size[0], volume.size[1], volume.size[2]);
         texture.format = THREE.RedFormat;
@@ -64,6 +65,7 @@ export function createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMes
         vIslandMaskWorld = (modelMatrix * islandMaskPosition).xyz;`;
     const patched = new Map();
     const warned = new Set();
+    const excluded = new Set([terrain, overlay, skyMesh, ...excludedObjects]);
     let active = true;
     let maskEnabled = true;
 
@@ -165,7 +167,7 @@ export function createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMes
                 if (entry) restore(material, entry);
             });
             scene.traverse(object => {
-                if (!object.isMesh || object === terrain || object === overlay || object === skyMesh) return;
+                if (!object.isMesh || excluded.has(object)) return;
                 const materials = Array.isArray(object.material) ? object.material : [object.material];
                 materials.forEach(material => {
                     if (!playerMaterials.has(material)) patch(material);
