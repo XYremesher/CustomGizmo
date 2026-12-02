@@ -1151,9 +1151,16 @@ export function startGame(CharacterClass) {
     // existing backing store, so setSize has to follow it, and the composer's
     // target is derived from that size in turn - miss either and the canvas
     // and the buffers it renders through disagree about how big they are.
+    function getRenderPixelRatio() {
+        const mobileCaveCap = currentLevel === 'local_island_cave'
+            && window.matchMedia('(pointer: coarse)').matches ? 1.0 : Infinity;
+        return Math.min(window.devicePixelRatio, window.maxPixelRatio, mobileCaveCap);
+    }
+
     function applyRenderResolution() {
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, window.maxPixelRatio));
+        renderer.setPixelRatio(getRenderPixelRatio());
         renderer.setSize(window.innerWidth, window.innerHeight);
+        composer.setPixelRatio(renderer.getPixelRatio());
         updateComposerRenderTarget();
         if (levelEditor) levelEditor.setSize(window.innerWidth, window.innerHeight);
         if (Viewer.renderer) {
@@ -22997,6 +23004,7 @@ export function startGame(CharacterClass) {
     let islandCaveEffects = null;
     let islandCaveVoxelData = null;
     async function buildLevel() {
+        applyRenderResolution();
         if (islandCaveEffects) {
             let maxIslandDist = 0;
             voxelMeshBuilder.voxels.forEach((value, key) => {
