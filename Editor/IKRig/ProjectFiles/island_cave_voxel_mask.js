@@ -19,13 +19,12 @@ export function buildVoxelOccupancyVolume(voxels) {
     return { data, min: [minX, minY, minZ], size: [sizeX, sizeY, sizeZ] };
 }
 
-export function createIslandCaveVoxelMask(
-    THREE, terrain, overlay, water, skyMesh, playerGroup, voxels, cubeSize, excludedObjects = []) {
+export function createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMesh, playerGroup, voxels, cubeSize) {
     function createOccupancyTexture(volume) {
         const texture = new THREE.Data3DTexture(volume.data, volume.size[0], volume.size[1], volume.size[2]);
         texture.format = THREE.RedFormat;
         texture.type = THREE.UnsignedByteType;
-        texture.minFilter = texture.magFilter = THREE.NearestFilter;
+        texture.minFilter = texture.magFilter = THREE.LinearFilter;
         texture.wrapS = texture.wrapT = texture.wrapR = THREE.ClampToEdgeWrapping;
         texture.unpackAlignment = 1;
         texture.needsUpdate = true;
@@ -52,8 +51,8 @@ export function createIslandCaveVoxelMask(
         bool islandInsideVoxel() {
             if (uIslandMaskEnabled < 0.5) return false;
             vec3 p = (uIslandMaskInverse * vec4(vIslandMaskWorld, 1.0)).xyz;
-            vec3 cell = floor(p / uIslandMaskVoxelSize + 0.5) - uIslandMaskGridMin;
-            if (any(lessThan(cell, vec3(0.0))) || any(greaterThanEqual(cell, uIslandMaskGridSize))) return false;
+            vec3 cell = p / uIslandMaskVoxelSize - uIslandMaskGridMin;
+            if (any(lessThan(cell, vec3(-0.5))) || any(greaterThan(cell, uIslandMaskGridSize - 0.5))) return false;
             vec3 uvw = (cell + 0.5) / uIslandMaskGridSize;
             return texture(uIslandMaskVoxels, uvw).r > 0.5;
         }`;
@@ -65,7 +64,7 @@ export function createIslandCaveVoxelMask(
         vIslandMaskWorld = (modelMatrix * islandMaskPosition).xyz;`;
     const patched = new Map();
     const warned = new Set();
-    const excluded = new Set([terrain, overlay, skyMesh, ...excludedObjects]);
+    const excluded = new Set([terrain, overlay, skyMesh]);
     let active = true;
     let maskEnabled = true;
 
