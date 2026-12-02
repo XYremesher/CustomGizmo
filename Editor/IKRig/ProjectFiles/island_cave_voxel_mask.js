@@ -1,35 +1,60 @@
-import { MeshBVHUniformStruct, shaderStructs, shaderIntersectFunction } from 'three-mesh-bvh';
+export function buildVoxelOccupancyVolume(voxels) {
+    const cells = [];
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (const key of voxels.keys()) {
+        const [x, y, z] = key.split(',').map(Number);
+        cells.push([x, y, z]);
+        minX = Math.min(minX, x); minY = Math.min(minY, y); minZ = Math.min(minZ, z);
+        maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); maxZ = Math.max(maxZ, z);
+    }
+    if (!cells.length) minX = minY = minZ = maxX = maxY = maxZ = 0;
+    const sizeX = maxX - minX + 1;
+    const sizeY = maxY - minY + 1;
+    const sizeZ = maxZ - minZ + 1;
+    const data = new Uint8Array(sizeX * sizeY * sizeZ);
+    for (const [x, y, z] of cells) {
+        data[(x - minX) + sizeX * ((y - minY) + sizeY * (z - minZ))] = 255;
+    }
+    return { data, min: [minX, minY, minZ], size: [sizeX, sizeY, sizeZ] };
+}
 
-export function createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMesh, playerGroup) {
-    const bvh = new MeshBVHUniformStruct();
-    bvh.updateFrom(terrain.geometry.boundsTree);
-    terrain.geometry.computeBoundingBox();
+export function createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMesh, playerGroup, voxels, cubeSize) {
+    function createOccupancyTexture(volume) {
+        const texture = new THREE.Data3DTexture(volume.data, volume.size[0], volume.size[1], volume.size[2]);
+        texture.format = THREE.RedFormat;
+        texture.type = THREE.UnsignedByteType;
+        texture.minFilter = texture.magFilter = THREE.NearestFilter;
+        texture.wrapS = texture.wrapT = texture.wrapR = THREE.ClampToEdgeWrapping;
+        texture.unpackAlignment = 1;
+        texture.needsUpdate = true;
+        return texture;
+    }
+    let volume = buildVoxelOccupancyVolume(voxels);
+    let occupancyTexture = createOccupancyTexture(volume);
     const uniforms = {
-        uIslandMaskBvh: { value: bvh },
+        uIslandMaskVoxels: { value: occupancyTexture },
         uIslandMaskInverse: { value: new THREE.Matrix4() },
-        uIslandMaskMin: { value: terrain.geometry.boundingBox.min.clone() },
-        uIslandMaskMax: { value: terrain.geometry.boundingBox.max.clone() },
+        uIslandMaskGridMin: { value: new THREE.Vector3(...volume.min) },
+        uIslandMaskGridSize: { value: new THREE.Vector3(...volume.size) },
+        uIslandMaskVoxelSize: { value: cubeSize },
         uIslandMaskEnabled: { value: terrain.geometry.drawRange.count > 0 ? 1 : 0 }
     };
     const declarations = `
-        precision highp usampler2D;
-        precision highp isampler2D;
+        precision highp sampler3D;
         varying vec3 vIslandMaskWorld;
         uniform mat4 uIslandMaskInverse;
-        uniform vec3 uIslandMaskMin, uIslandMaskMax;
+        uniform sampler3D uIslandMaskVoxels;
+        uniform vec3 uIslandMaskGridMin, uIslandMaskGridSize;
+        uniform float uIslandMaskVoxelSize;
         uniform float uIslandMaskEnabled;
-        ${shaderStructs}
-        uniform BVH uIslandMaskBvh;
-        ${shaderIntersectFunction}
         bool islandInsideVoxel() {
             if (uIslandMaskEnabled < 0.5) return false;
             vec3 p = (uIslandMaskInverse * vec4(vIslandMaskWorld, 1.0)).xyz;
-            if (any(lessThan(p, uIslandMaskMin)) || any(greaterThan(p, uIslandMaskMax))) return false;
-            uvec4 faceIndices = uvec4(0u);
-            vec3 faceNormal = vec3(0.0), barycoord = vec3(0.0);
-            float side = 0.0, distance = 0.0;
-            return bvhIntersectFirstHit(uIslandMaskBvh, p, normalize(vec3(0.742, 0.539, 0.399)),
-                faceIndices, faceNormal, barycoord, side, distance) && side < 0.0;
+            vec3 cell = floor(p / uIslandMaskVoxelSize + 0.5) - uIslandMaskGridMin;
+            if (any(lessThan(cell, vec3(0.0))) || any(greaterThanEqual(cell, uIslandMaskGridSize))) return false;
+            vec3 uvw = (cell + 0.5) / uIslandMaskGridSize;
+            return texture(uIslandMaskVoxels, uvw).r > 0.5;
         }`;
     const vertexPosition = `
         vec4 islandMaskPosition = vec4(transformed, 1.0);
@@ -98,6 +123,22 @@ export function createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMes
         patched.delete(material);
     }
 
+    function updateOccupancyTexture() {
+        const nextVolume = buildVoxelOccupancyVolume(voxels);
+        const sameSize = volume.size.every((size, axis) => size === nextVolume.size[axis]);
+        if (sameSize) {
+            occupancyTexture.image.data = nextVolume.data;
+            occupancyTexture.needsUpdate = true;
+        } else {
+            occupancyTexture.dispose();
+            occupancyTexture = createOccupancyTexture(nextVolume);
+            uniforms.uIslandMaskVoxels.value = occupancyTexture;
+        }
+        volume = nextVolume;
+        uniforms.uIslandMaskGridMin.value.set(...volume.min);
+        uniforms.uIslandMaskGridSize.value.set(...volume.size);
+    }
+
     return {
         isEnabled() {
             return maskEnabled;
@@ -108,13 +149,8 @@ export function createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMes
         },
         geometryChanged() {
             const geometry = terrain.geometry;
+            updateOccupancyTexture();
             uniforms.uIslandMaskEnabled.value = maskEnabled && geometry.drawRange.count > 0 ? 1 : 0;
-            if (!uniforms.uIslandMaskEnabled.value) return;
-            if (!geometry.boundsTree) geometry.computeBoundsTree({ indirect: true });
-            geometry.computeBoundingBox();
-            uniforms.uIslandMaskMin.value.copy(geometry.boundingBox.min);
-            uniforms.uIslandMaskMax.value.copy(geometry.boundingBox.max);
-            bvh.updateFrom(geometry.boundsTree);
         },
         update(scene) {
             uniforms.uIslandMaskInverse.value.copy(terrain.matrixWorld).invert();
@@ -139,7 +175,7 @@ export function createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMes
         dispose() {
             active = false;
             patched.forEach((entry, material) => restore(material, entry));
-            bvh.dispose();
+            occupancyTexture.dispose();
         }
     };
 }
