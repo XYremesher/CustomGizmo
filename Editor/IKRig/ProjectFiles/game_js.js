@@ -15572,6 +15572,7 @@ export function startGame(CharacterClass) {
         window._perfTest = m.createPerfTest({
             renderer, scene,
             applyResolution: () => applyRenderResolution(),
+            islandCaveEffects: () => islandCaveEffects,
             ground: () => voxelMeshBuilder.getMesh(),
             water: () => [_infWater, voxelWaterPlane],
             decor: () => [..._infGrass, ..._infRings, ..._infStones],

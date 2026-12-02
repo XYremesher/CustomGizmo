@@ -106,6 +106,12 @@ function rows(game) {
         mesh.material = plain;
         return () => { mesh.material = was; plain.dispose(); };
     };
+    const voxelMask = () => {
+        const effects = game.islandCaveEffects();
+        if (!effects || !effects.isVoxelMaskEnabled()) return null;
+        effects.setVoxelMaskEnabled(false);
+        return () => effects.setVoxelMaskEnabled(true);
+    };
     const enemies = () => {
         const groups = game.bots().map(b => b.group);
         if (!groups.length) return null;
@@ -122,6 +128,7 @@ function rows(game) {
         ['pixelate', pixelate],
         ['high resolution', ratio],
         ['ground shader', ground],
+        ['voxel mask', voxelMask],
         ['water', () => hide(game.water())],
         ['grass + pebbles', () => hide(game.decor())],
         ['enemies drawn', enemies],

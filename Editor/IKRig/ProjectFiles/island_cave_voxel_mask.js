@@ -40,6 +40,7 @@ export function createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMes
     const patched = new Map();
     const warned = new Set();
     let active = true;
+    let maskEnabled = true;
 
     function patch(material) {
         const existing = patched.get(material);
@@ -98,9 +99,16 @@ export function createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMes
     }
 
     return {
+        isEnabled() {
+            return maskEnabled;
+        },
+        setEnabled(enabled) {
+            maskEnabled = !!enabled;
+            uniforms.uIslandMaskEnabled.value = maskEnabled && terrain.geometry.drawRange.count > 0 ? 1 : 0;
+        },
         geometryChanged() {
             const geometry = terrain.geometry;
-            uniforms.uIslandMaskEnabled.value = geometry.drawRange.count > 0 ? 1 : 0;
+            uniforms.uIslandMaskEnabled.value = maskEnabled && geometry.drawRange.count > 0 ? 1 : 0;
             if (!uniforms.uIslandMaskEnabled.value) return;
             if (!geometry.boundsTree) geometry.computeBoundsTree({ indirect: true });
             geometry.computeBoundingBox();

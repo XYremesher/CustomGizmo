@@ -375,6 +375,12 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
         updateVoxelMask(scene) {
             voxelMask.update(scene);
         },
+        isVoxelMaskEnabled() {
+            return voxelMask.isEnabled();
+        },
+        setVoxelMaskEnabled(enabled) {
+            voxelMask.setEnabled(enabled);
+        },
         isOverlayVisible() {
             return uniforms.uCaveOverlay.value > 0.01;
         },
