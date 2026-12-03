@@ -2,6 +2,7 @@
 // Newest FIRST: add each new entry at the top of the list. Time is local
 // (Europe/Istanbul), "YYYY-MM-DD HH:MM".
 window.PP_CHANGELOG = [
+    { time: '2026-12-03 17:24', text: 'Island Cave artık açılış bölümü. B menüsünde kamp ateşi (FIRE): hareket eden alev shader’ı ve titreyen ışık. Delik ağaç gövdesini açınca dipte halkalı kesit görünüyor; gövde içindeki çimler kaldırıldı. Asılırken önünde engel yokken delik açılmıyor. Gece ayın belli belirsiz gölgesi var. Bulut panelinde preset menüsü: Default ve Dense.' },
     { time: '2026-12-03 16:56', text: 'Stage seviyeleri artık 4 yöne açılıyor; komşu aşamalar sisli, girince sis 3 saniyede kalkıyor. Aşama değişimi için sınırın 1 tile ötesine geçmek gerekiyor, sınırda gidip gelince yükleme olmuyor. Voxel seviyelerinde sağ üstte gece-gündüz butonu var. Island’da ağaç gövdeleri delikte az açılıyor.' },
     { time: '2026-12-03 16:40', text: 'Island Cave: oyun adanın tepesinde başlıyor. Tepelerde ağaç öbekleri ve çiçekler var. Delik koni şeklinde: karaktere yakın kaya dar, kameraya doğru genişliyor. Çim, çiçek ve ağaçlar da delikte dither oluyor. ENEMY butonu ve authored voxel B\'si geldi. Tutunduğun kaya her açıdan delinmiyor. Bu "i" butonu eklendi.' },
     { time: '2026-12-03 16:27', text: 'Island Cave: çim; mağaradan tepeye 8 basamaklı merdiven ve tavanda şaft. Tepede kaya varken tırmanmayı engelleme artık panelde seçenek (varsayılan kapalı).' },

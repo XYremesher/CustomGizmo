@@ -130,7 +130,7 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
     // not deleted; the panel's "Cave overlay" box turns it back on. While it is
     // off, the round player cut (uCaveOcclusion) runs inside caves too.
     const settings = { overlay: false, player: true, near: false, plants: true, radius: 0.34, backface: 0.5,
-        insideScale: 1.35, climbMargin: 1.0, heldGap: 0.8, heldDepthPad: 0.5,
+        insideScale: 1.35, climbMargin: 1.0, heldGap: 0.8, heldDepthPad: 0.5, heldReach: 2.5,
         // Cone cut: a world-space radius coneBase at the player, growing by
         // coneSlope per unit toward the camera, so rock just above a player
         // deep in a pit opens wide while the rock beside them stays.
@@ -359,7 +359,7 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
         if (decorDone.has(object)) return;
         decorDone.add(object);
         object.traverse(child => {
-            if (!child.isMesh || !child.material) return;
+            if (!child.isMesh || !child.material || child.userData.noDecor) return;
             // Trunks (the tree model's TreeBody meshes) get the gentler cut.
             const mode = child.name.startsWith('TreeBody') ? 'trunk' : 'decor';
             child.material = Array.isArray(child.material) ? child.material.map(m => decorClone(m, mode)) : decorClone(child.material, mode);
@@ -376,6 +376,7 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
     const localPlayer = new THREE.Vector3();
     const heldFacing = new THREE.Vector3();
     const heldOffset = new THREE.Vector3();
+    const heldGrip = new THREE.Vector3();
     const localCamera = new THREE.Vector3();
     const portalFrustum = new THREE.Frustum();
     const portalProjection = new THREE.Matrix4();
@@ -622,18 +623,28 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
                 // the ray grazes the wall and leaves it metres away, but
                 // still ON the wall face the player hangs on - the plane
                 // through the hang spot facing back along the character.
-                let heldExit = false;
-                if (holding && hits.length >= 2) {
-                    const exit = hits[hits.length - 1];
+                // Dropped from the END, run by run: looking over the ledge
+                // from above, the ray can graze the rounded top edge as well
+                // as pass through the block, which gives the held rock two
+                // (entry, exit) runs, and dropping only the last left the
+                // other one to read as an occluder - a cut right beside the
+                // hands with nothing else in front. A run is the held rock
+                // when its exit is close to the player (heldGap), on the
+                // wall face (plane test), or within heldReach of the grip.
+                if (holding) {
                     heldFacing.set(0, 0, 1).applyQuaternion(char.group.quaternion).setY(0).normalize();
-                    heldOffset.subVectors(exit.point, char.group.position);
-                    const plane = heldOffset.dot(heldFacing);   // + = into the wall
-                    heldExit = distance - exit.distance < settings.heldGap
-                        || (plane > -0.3 && plane < 0.6 && heldOffset.y > -2.5 && heldOffset.y < 2.0);
-                }
-                if (heldExit) {
-                    heldEntry = hits[hits.length - 2].distance;
-                    hits.length -= 2;
+                    heldGrip.copy(char.group.position).addScaledVector(heldFacing, 0.1).y += 1.85;
+                    while (hits.length >= 2) {
+                        const exit = hits[hits.length - 1];
+                        heldOffset.subVectors(exit.point, char.group.position);
+                        const plane = heldOffset.dot(heldFacing);   // + = into the wall
+                        const held = distance - exit.distance < settings.heldGap
+                            || (plane > -0.3 && plane < 0.6 && heldOffset.y > -2.5 && heldOffset.y < 2.0)
+                            || exit.point.distanceTo(heldGrip) < settings.heldReach;
+                        if (!held) break;
+                        heldEntry = hits[hits.length - 2].distance;
+                        hits.length -= 2;
+                    }
                 }
                 const blocked = hits.length > 0;
                 exitGap = blocked ? distance - hits[hits.length - 1].distance : 0;

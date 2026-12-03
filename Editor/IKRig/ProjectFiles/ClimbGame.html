@@ -2145,6 +2145,13 @@
                     <button id="voxel-day-cycle-btn" type="button" disabled style="width:100%;margin-bottom:8px;">Start day/night cycle</button><br>
                     <label>Time of day: <span id="cloud-time-val">12:00</span></label>
                     <input type="range" id="cloud-time" min="0" max="24" step="0.1" value="12" style="width:100%;"><br>
+                    <label>Cloud preset
+                        <select id="cloud-preset" style="width:100%;">
+                            <option value="">Custom</option>
+                            <option value="default">Default</option>
+                            <option value="dense">Dense</option>
+                        </select>
+                    </label><br>
                     <label><input type="checkbox" id="cloud-scattering" checked> Sun scattering (silver lining)</label><br>
                     <label><input type="checkbox" id="cloud-shadows"> Cloud shadows on voxel terrain</label><br>
                     <label><input type="checkbox" id="cloud-dither"> Dithered alpha</label><br>

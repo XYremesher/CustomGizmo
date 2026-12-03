@@ -2236,6 +2236,7 @@ export function startGame(CharacterClass) {
         // _voxelDecor can still hold the last authored build's.
         if (currentLevel === 'local_voxel') _voxelDecor.forEach(tree => placeTreeRings(rings, tree));
         [...meshes, ...rings].forEach(m => { m.instanceMatrix.needsUpdate = true; });
+        cullGrassUnderTrees(meshes, _voxelDecor);
     }
     function buildGrass() {
         // The level is built synchronously in one go and buildGrass() runs at
@@ -16426,6 +16427,9 @@ export function startGame(CharacterClass) {
         if (!toggle || toggle.checked) _infTrees.forEach(list => list.forEach(e => placeTreeRings(_infRings, e.tree)));
         _infGrass.forEach(m => { m.instanceMatrix.needsUpdate = true; });
         _infRings.forEach(m => { m.instanceMatrix.needsUpdate = true; });
+        const infTrees = [];
+        _infTrees.forEach(list => list.forEach(e => e.tree && infTrees.push(e.tree)));
+        cullGrassUnderTrees(_infGrass, infTrees);
     }
 
     function tickInfiniteVoxel(dt) {
@@ -16502,6 +16506,127 @@ export function startGame(CharacterClass) {
         }
         return true;
     }
+    // Stump cap: a flat cross-section of the trunk at ground level, added
+    // inside each Island Cave tree. Normally the trunk hides it. When the
+    // player cut opens the trunk, the cap shows as the tree's cut base on the
+    // ground instead of the hollow inside of the mesh.
+    // The shape is sliced out of the trunk mesh once (TreeBody, in the tree
+    // root's own space): every triangle edge that crosses the plane gives a
+    // point, and the points sorted by angle make the outline. At ground level
+    // it is a flared hexagon of radius about 1.0, not the 0.45 shaft higher
+    // up, which is why it is measured rather than guessed.
+    // _treeStumpRadius is that outline's largest radius, used to clear grass
+    // from under trunks.
+    const TREE_STUMP_Y = 0.04;
+    let _treeStumpGeo = null, _treeStumpMat = null, _treeStumpRadius = 1.0;
+    function buildTreeStumpGeometry() {
+        if (_treeStumpGeo || !treeModel) return _treeStumpGeo;
+        treeModel.updateMatrixWorld(true);
+        const inv = treeModel.matrixWorld.clone().invert();
+        const pts = [];
+        const a = new THREE.Vector3(), b = new THREE.Vector3(), m = new THREE.Matrix4();
+        treeModel.traverse(o => {
+            if (!o.isMesh || !o.name.startsWith('TreeBody')) return;
+            m.multiplyMatrices(inv, o.matrixWorld);
+            const p = o.geometry.attributes.position, idx = o.geometry.index;
+            const n = idx ? idx.count : p.count;
+            const at = (k, v) => v.fromBufferAttribute(p, idx ? idx.getX(k) : k).applyMatrix4(m);
+            for (let t = 0; t < n; t += 3) for (let e = 0; e < 3; e++) {
+                at(t + e, a); at(t + (e + 1) % 3, b);
+                if ((a.y - TREE_STUMP_Y) * (b.y - TREE_STUMP_Y) >= 0) continue;
+                const s = (TREE_STUMP_Y - a.y) / (b.y - a.y);
+                pts.push([a.x + (b.x - a.x) * s, a.z + (b.z - a.z) * s]);
+            }
+        });
+        if (pts.length < 3) return null;
+        const cx = pts.reduce((s, q) => s + q[0], 0) / pts.length;
+        const cz = pts.reduce((s, q) => s + q[1], 0) / pts.length;
+        pts.sort((p, q) => Math.atan2(p[1] - cz, p[0] - cx) - Math.atan2(q[1] - cz, q[0] - cx));
+        // A hair inside the bark so the cap never pokes through the trunk.
+        const ring = pts.map(([x, z]) => [cx + (x - cx) * 0.97, cz + (z - cz) * 0.97]);
+        _treeStumpRadius = Math.max(...pts.map(([x, z]) => Math.hypot(x, z)));
+        // Fan triangulation from the centre. The outline is convex, and a
+        // fan gives the centre vertex for the ring texture.
+        const pos = [cx, 0, cz], uv = [0.5, 0.5], index = [];
+        const rMax = Math.max(...ring.map(([x, z]) => Math.hypot(x - cx, z - cz)));
+        ring.forEach(([x, z]) => {
+            pos.push(x, 0, z);
+            uv.push(0.5 + 0.5 * (x - cx) / rMax, 0.5 + 0.5 * (z - cz) / rMax);
+        });
+        for (let i = 0; i < ring.length; i++) index.push(0, 1 + (i + 1) % ring.length, 1 + i);
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        g.setIndex(index);
+        g.computeVertexNormals();
+        g.translate(0, TREE_STUMP_Y, 0);
+        // Growth rings drawn once into a small canvas: pale wood with darker
+        // rings, a darker heart, and a band of bark colour at the rim.
+        const cv = document.createElement('canvas');
+        cv.width = cv.height = 128;
+        const c2 = cv.getContext('2d');
+        c2.fillStyle = '#c99a62';
+        c2.fillRect(0, 0, 128, 128);
+        for (let r = 60; r > 3; r -= 5 + (r % 3)) {
+            c2.beginPath();
+            c2.arc(64 + Math.sin(r) * 1.5, 64 + Math.cos(r * 1.3) * 1.5, r, 0, Math.PI * 2);
+            c2.strokeStyle = r > 56 ? '#5b3a22' : 'rgba(120,78,40,0.55)';
+            c2.lineWidth = r > 56 ? 8 : 1.6;
+            c2.stroke();
+        }
+        c2.beginPath(); c2.arc(64, 64, 4, 0, Math.PI * 2); c2.fillStyle = '#8a5a30'; c2.fill();
+        const tex = new THREE.CanvasTexture(cv);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        _treeStumpMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, side: THREE.DoubleSide });
+        _treeStumpGeo = g;
+        return g;
+    }
+    function addTreeStump(tree) {
+        if (!buildTreeStumpGeometry()) return;
+        const cap = new THREE.Mesh(_treeStumpGeo, _treeStumpMat);
+        cap.name = 'TreeStumpCap';
+        cap.userData.noDecor = true;
+        cap.raycast = () => {};
+        cap.castShadow = false;
+        cap.receiveShadow = true;
+        tree.add(cap);
+    }
+    // Hides grass tufts that grew inside a trunk: any instance closer to a
+    // tree's centre than the trunk's ground radius (plus a margin for the
+    // tuft's own width), at about the tree's height, gets a zero matrix.
+    // Bucketed by a 4 m grid so the infinite levels stay cheap.
+    function cullGrassUnderTrees(meshes, trees) {
+        if (!trees || !trees.length) return;
+        buildTreeStumpGeometry();
+        const CELL = 4, grid = new Map();
+        trees.forEach(t => {
+            const k = Math.floor(t.position.x / CELL) + ',' + Math.floor(t.position.z / CELL);
+            if (!grid.has(k)) grid.set(k, []);
+            grid.get(k).push(t);
+        });
+        meshes.forEach(mesh => {
+            if (!mesh || !mesh.isInstancedMesh) return;
+            const arr = mesh.instanceMatrix.array;
+            let changed = false;
+            for (let i = 0; i < mesh.count; i++) {
+                const o = i * 16, x = arr[o + 12], y = arr[o + 13], z = arr[o + 14];
+                const gx = Math.floor(x / CELL), gz = Math.floor(z / CELL);
+                let hit = false;
+                for (let dx = -1; dx <= 1 && !hit; dx++) for (let dz = -1; dz <= 1 && !hit; dz++) {
+                    const list = grid.get((gx + dx) + ',' + (gz + dz));
+                    if (!list) continue;
+                    for (const t of list) {
+                        if (Math.abs(y - t.position.y) > 1.2) continue;
+                        if (Math.hypot(x - t.position.x, z - t.position.z) < _treeStumpRadius * t.scale.x + 0.2) { hit = true; break; }
+                    }
+                }
+                if (!hit) continue;
+                for (let k = 0; k < 12; k++) arr[o + k] = 0;
+                changed = true;
+            }
+            if (changed) mesh.instanceMatrix.needsUpdate = true;
+        });
+    }
     // Island Cave: trees in clumps on the hill tops. Clump centres are flat
     // soil column tops at least ISLAND_CLUMP_GAP cells apart; each takes a
     // tree on a few flat tops within a cell of it, one per cell (a cube is
@@ -16547,10 +16672,13 @@ export function startGame(CharacterClass) {
                 const scale = THREE.MathUtils.lerp(window.forestMinScale, window.forestMaxScale, Math.random());
                 const tree = spawnStandaloneTree(px, pz, Math.random() * Math.PI * 2, scale, (y + 0.5) * cs + off.y);
                 if (!tree) continue;
+                addTreeStump(tree);
                 _voxelDecor.push(tree);
                 if (vb.surfaceKind(`${x},${y},${z}`) === 'sand') { markSandTree(tree); vb.soilUnder(x, y, z); }
             }
         }
+        // The grass was built before the trees arrived.
+        cullGrassUnderTrees([...grassMeshes, ...flowerMeshes], _voxelDecor);
     }
     function scatterVoxelTrees(root, budget, avoid) {
         if (!treeModel) return;
@@ -17759,6 +17887,127 @@ export function startGame(CharacterClass) {
         const m = new THREE.Mesh(g, shinyJarMat);
         m.castShadow = true; m.receiveShadow = true;
         return m;
+    }
+    // Campfire for B's object list: a ring of stones, crossed logs, and a
+    // flame made of three crossed quads sharing one ShaderMaterial. The flame
+    // shape is drawn in the fragment shader: a teardrop whose edge is pushed
+    // around by noise scrolling upward. The vertex shader sways the top of
+    // each quad. A PointLight flickers with the same clock. The flame and the
+    // light are updated from the flame's onBeforeRender, so a fire nobody sees
+    // costs nothing.
+    // The flame is alpha-blended, not additive: additive washed out to pale
+    // yellow over light grass. It writes no depth. It is marked noOutline so
+    // the build highlight and ghost leave it alone. The light is tagged
+    // isCampfireLight so the ghost preview can drop it.
+    // Adding or removing a light changes the light count that every lit
+    // shader is compiled for. Placing or deleting the first fire can
+    // therefore cost one recompile hitch.
+    const _campfireLogGeo = new THREE.CylinderGeometry(0.06, 0.075, 0.6, 7);
+    const _campfireStoneGeo = new THREE.DodecahedronGeometry(0.11, 0);
+    const _campfireFlameGeo = new THREE.PlaneGeometry(0.75, 1.15, 1, 6).translate(0, 0.575, 0);
+    const _campfireLogMat = new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 0.95 });
+    const _campfireCharMat = new THREE.MeshStandardMaterial({ color: 0x2a1a10, roughness: 1, emissive: 0xff4a10, emissiveIntensity: 0.35 });
+    const _campfireStoneMat = new THREE.MeshStandardMaterial({ color: 0x77736c, roughness: 0.9, flatShading: true });
+    const _campfireFlameUniforms = { uTime: { value: 0 } };
+    const _campfireFlameMat = new THREE.ShaderMaterial({
+        uniforms: _campfireFlameUniforms,
+        transparent: true, depthWrite: false, side: THREE.DoubleSide,
+        blending: THREE.NormalBlending, fog: false,
+        vertexShader: `
+            uniform float uTime;
+            attribute float aSeed;
+            varying vec2 vUv;
+            varying float vSeed;
+            void main() {
+                vUv = uv;
+                vSeed = aSeed;
+                vec3 p = position;
+                float h = uv.y * uv.y;
+                p.x += sin(uTime * 3.1 + uv.y * 4.0 + aSeed * 6.0) * 0.07 * h;
+                p.z += cos(uTime * 2.3 + uv.y * 3.0 + aSeed * 4.0) * 0.05 * h;
+                p.y *= 0.9 + 0.12 * sin(uTime * 5.7 + aSeed * 9.0);
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+            }`,
+        fragmentShader: `
+            uniform float uTime;
+            varying vec2 vUv;
+            varying float vSeed;
+            float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+            float noise(vec2 p) {
+                vec2 i = floor(p), f = fract(p);
+                f = f * f * (3.0 - 2.0 * f);
+                return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+                           mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+            }
+            void main() {
+                vec2 uv = vUv;
+                float t = uTime + vSeed * 7.0;
+                float n = noise(vec2(uv.x * 4.0, uv.y * 3.0 - t * 2.6)) * 0.6
+                        + noise(vec2(uv.x * 9.0, uv.y * 7.0 - t * 4.1)) * 0.4;
+                float x = uv.x - 0.5 + (n - 0.5) * 0.32 * uv.y;
+                float width = 0.42 * pow(max(1.0 - uv.y, 0.0), 0.75) * (0.55 + 0.45 * smoothstep(0.0, 0.25, uv.y));
+                float d = abs(x) / max(width, 0.001);
+                float body = smoothstep(1.0, 0.35, d) * smoothstep(0.0, 0.06, uv.y);
+                body *= smoothstep(0.15, 0.55, n + 0.55 - uv.y * 0.55);
+                if (body < 0.01) discard;
+                float core = smoothstep(0.7, 0.0, d) * smoothstep(0.75, 0.1, uv.y);
+                vec3 col = mix(vec3(0.85, 0.12, 0.02), vec3(1.0, 0.5, 0.08), body);
+                col = mix(col, vec3(1.0, 0.92, 0.6), core);
+                gl_FragColor = vec4(col * (1.0 + core * 0.6), clamp(body * 1.3, 0.0, 1.0));
+            }`
+    });
+    function makeCampfire() {
+        const g = new THREE.Group();
+        for (let i = 0; i < 8; i++) {
+            const a = i / 8 * Math.PI * 2;
+            const s = new THREE.Mesh(_campfireStoneGeo, _campfireStoneMat);
+            s.position.set(Math.cos(a) * 0.42, 0.06, Math.sin(a) * 0.42);
+            s.rotation.set(a * 1.7, a * 2.3, a * 0.9);
+            s.scale.setScalar(0.85 + 0.3 * ((i * 37) % 7) / 7);
+            g.add(s);
+        }
+        for (let i = 0; i < 4; i++) {
+            const a = i / 4 * Math.PI * 2 + 0.4;
+            const log = new THREE.Mesh(_campfireLogGeo, i % 2 ? _campfireCharMat : _campfireLogMat);
+            // Leaned inward like a small teepee: the base sits out near the
+            // stones, the top meets the others above the centre.
+            const foot = new THREE.Vector3(Math.cos(a) * 0.3, 0.03, Math.sin(a) * 0.3);
+            const tip = new THREE.Vector3(Math.cos(a) * 0.03, 0.45, Math.sin(a) * 0.03);
+            log.position.addVectors(foot, tip).multiplyScalar(0.5);
+            log.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tip.sub(foot).normalize());
+            g.add(log);
+        }
+        for (let i = 0; i < 3; i++) {
+            const geo = _campfireFlameGeo.clone();
+            const seed = new Float32Array(geo.attributes.position.count).fill(i / 3);
+            geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+            const flame = new THREE.Mesh(geo, _campfireFlameMat);
+            flame.position.y = 0.06;
+            flame.rotation.y = i / 3 * Math.PI;
+            flame.scale.setScalar(1 - i * 0.12);
+            flame.renderOrder = 5;
+            flame.castShadow = false;
+            flame.userData.noOutline = true;
+            flame.raycast = () => {};
+            g.add(flame);
+        }
+        const light = new THREE.PointLight(0xff8a3a, 2.6, 9, 1.6);
+        light.position.y = 0.55;
+        light.userData.isCampfireLight = true;
+        g.add(light);
+        const base = 2.6, seed = Math.random() * 100;
+        g.children.find(c => c.userData.noOutline).onBeforeRender = () => {
+            const t = performance.now() * 0.001;
+            _campfireFlameUniforms.uTime.value = t;
+            light.intensity = base * (0.82 + 0.1 * Math.sin(t * 13 + seed) + 0.08 * Math.sin(t * 29.7 + seed * 2) + 0.06 * Math.sin(t * 7.3));
+            light.position.x = 0.04 * Math.sin(t * 9.1 + seed);
+            light.position.z = 0.04 * Math.cos(t * 8.3 + seed);
+        };
+        g.traverse(c => { if (c.isMesh && !c.userData.noOutline) { c.castShadow = true; c.receiveShadow = true; } });
+        // Sized against a 3 m voxel: at 1.0 it read as a pile of twigs.
+        g.scale.setScalar(1.6);
+        g.userData.isCampfire = true;
+        return g;
     }
     // Placeholder for B's object list (voxel levels) - there's no real
     // fence asset yet, just two posts and two rails, about one voxel wide.
@@ -23157,6 +23406,46 @@ export function startGame(CharacterClass) {
     document.getElementById('cloud-style').addEventListener('change', e => {
         cloudSettings.style = Number(e.target.value);
     });
+    // Cloud presets. Picking one writes every control in the panel and fires
+    // its own event, so the readouts and cloudSettings update through the
+    // normal path. "default" is the panel as the page loads; "dense" is the
+    // set Kaan sent as a screenshot on 2026-12-03. Touching any control
+    // afterwards switches the menu back to Custom.
+    const CLOUD_PRESETS = {
+        default: { ...cloudSettings },
+        dense: { resolution: 1, steps: 10, count: 12, spread: 0.9, density: 3, coverage: 0.25,
+            scatter: 1.9, sunAngle: 360, size: 1.25, wind: 3,
+            scattering: true, shadows: true, dither: true, box: false, style: 0 }
+    };
+    const cloudPresetSelect = document.getElementById('cloud-preset');
+    let applyingCloudPreset = false;
+    function applyCloudPreset(name) {
+        const preset = CLOUD_PRESETS[name];
+        if (!preset) return;
+        applyingCloudPreset = true;
+        for (const [id] of cloudSliders) {
+            const input = document.getElementById(`cloud-${id}`);
+            input.value = preset[id === 'sun-angle' ? 'sunAngle' : id];
+            input.dispatchEvent(new Event('input'));
+        }
+        for (const key of ['scattering', 'shadows', 'dither', 'box']) {
+            const box = document.getElementById(`cloud-${key}`);
+            box.checked = preset[key];
+            box.dispatchEvent(new Event('change'));
+        }
+        const style = document.getElementById('cloud-style');
+        style.value = String(preset.style);
+        style.dispatchEvent(new Event('change'));
+        applyingCloudPreset = false;
+    }
+    if (cloudPresetSelect) {
+        cloudPresetSelect.addEventListener('change', () => applyCloudPreset(cloudPresetSelect.value));
+        const toCustom = () => { if (!applyingCloudPreset) cloudPresetSelect.value = ''; };
+        for (const [id] of cloudSliders) document.getElementById(`cloud-${id}`).addEventListener('input', toCustom);
+        for (const id of ['scattering', 'shadows', 'dither', 'box', 'style'])
+            document.getElementById(`cloud-${id}`).addEventListener('change', toCustom);
+    }
+    window.applyCloudPreset = applyCloudPreset;
     const voxelDayButton = document.getElementById('voxel-day-cycle-btn');
     // The on-screen sun/moon button just presses the panel's one.
     const dayNightBtn = document.getElementById('daynight-btn');
@@ -23170,6 +23459,13 @@ export function startGame(CharacterClass) {
     const voxelLightDirection = new THREE.Vector3(0, 1, 0);
     const voxelSunLightDirection = new THREE.Vector3(0, 1, 0);
     const voxelMoonLightDirection = new THREE.Vector3(0, 1, 0);
+    // Direction of the shadow-casting dirLight: the sun by day, swinging to
+    // the moon by night. Only dirLight casts shadows, so at night it carries
+    // window.moonShadowShare of the moonlight (the plain moon light keeps the
+    // rest). That share is what makes the faint moon shadows; at 0 there are
+    // none, as before.
+    const voxelShadowLightDirection = new THREE.Vector3(0, 1, 0);
+    window.moonShadowShare = window.moonShadowShare ?? 0.08;
     const voxelMoonLight = new THREE.DirectionalLight(0x7ca2d6, 0);
     const voxelCloudBottom = new THREE.Vector3(0.25, 0.34, 0.45);
     const voxelCloudTop = new THREE.Vector3(0.73, 0.82, 0.92);
@@ -23210,6 +23506,7 @@ export function startGame(CharacterClass) {
         voxelSunDirection.set(0, 1, 0);
         voxelLightDirection.set(0, 1, 0);
         voxelSunLightDirection.set(0, 1, 0);
+        voxelShadowLightDirection.set(0, 1, 0);
         voxelCloudBottom.set(0.25, 0.34, 0.45);
         voxelCloudTop.set(0.73, 0.82, 0.92);
         voxelCloudSunColor.set(0.25, 0.24, 0.22);
@@ -23278,8 +23575,10 @@ export function startGame(CharacterClass) {
         dirLight.color.copy(nightLight).lerp(voxelDaySaved.colors[4], day).lerp(sunsetLight, sunset * 0.95);
         fillLight.color.copy(nightLight).lerp(voxelDaySaved.colors[5], day).lerp(sunsetLight, sunset * 0.5);
         ambientLight.intensity = voxelDaySaved.intensities[0] * (1 - night * 0.7);
-        dirLight.intensity = voxelDaySaved.intensities[1] * day;
-        voxelMoonLight.intensity = voxelDaySaved.intensities[1] * night * 0.2;
+        const moonShare = THREE.MathUtils.clamp(window.moonShadowShare, 0, 0.2);
+        dirLight.intensity = voxelDaySaved.intensities[1] * (day + night * moonShare);
+        voxelMoonLight.intensity = voxelDaySaved.intensities[1] * night * (0.2 - moonShare);
+        voxelShadowLightDirection.copy(voxelSunLightDirection).lerp(voxelMoonLightDirection, night).normalize();
         fillLight.intensity = voxelDaySaved.intensities[2] * (1 - night * 0.7);
         voxelCloudBottom.set(0.25 * day + 0.015 * night, 0.34 * day + 0.025 * night, 0.45 * day + 0.06 * night);
         voxelCloudTop.set(0.73 * day + 0.07 * night, 0.82 * day + 0.10 * night, 0.92 * day + 0.18 * night);
@@ -23517,12 +23816,13 @@ export function startGame(CharacterClass) {
                 });
             }
         } catch (e) {}
-        // The LINEAR forest on load, from its own start: the corridor
-        // mouth, with all three recruits still out there to be found along it.
-        // window.startLevel overrides this without an edit, and
+        // Island Cave on load (Kaan's call, 2026-12-03: it is the opening
+        // section). ?level=... or window.startLevel overrides this without an
+        // edit. (This used to open the linear forest, then the authored voxel
+        // level.) For the forest,
         // window.forestDebugEnd = true skips ahead to the foot of the stairs
         // with two of them already collected (see forestDebugStartAtEnd).
-        select.value = window.startLevel || new URLSearchParams(location.search).get('level') || 'local_voxel'; currentLevel = select.value;
+        select.value = window.startLevel || new URLSearchParams(location.search).get('level') || 'local_island_cave'; currentLevel = select.value;
         console.log('[Init] currentLevel set to:', currentLevel);
         buildLevel(); // async, but initial load doesn't need to await
     }
@@ -24361,7 +24661,7 @@ export function startGame(CharacterClass) {
     function addOutlineRecursive(root, color, scaleFactor) {
         const outlineMat = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide, depthTest: false, transparent: true, opacity: 0.9 });
         root.traverse(child => {
-            if (!child.isMesh || child.userData.isOutline) return;
+            if (!child.isMesh || child.userData.isOutline || child.userData.noOutline) return;
             const outline = new THREE.Mesh(child.geometry, outlineMat);
             outline.scale.multiplyScalar(scaleFactor);
             outline.renderOrder = (child.renderOrder || 0) - 1;
@@ -24384,6 +24684,7 @@ export function startGame(CharacterClass) {
         // ground at anything but a dead-center snap.
         { kind: 'fence', label: 'FENCE', liftY: 0,   make: () => makeFallbackFence() },
         { kind: 'jar',   label: 'JAR',   liftY: 0.5, make: () => jarTemplate ? jarTemplate.clone() : makeFallbackJar() },
+        { kind: 'campfire', label: 'FIRE', liftY: 0, make: () => makeCampfire() },
     ];
     // Every point worth snapping an object to on the voxel's TOP face
     // only - its own center, its 4 side-edge midpoints, its 4 corners.
@@ -24471,8 +24772,12 @@ export function startGame(CharacterClass) {
         if (_buildGhosts[kind]) return _buildGhosts[kind];
         const entry = PLACE_OBJECTS.find(e => e.kind === kind);
         const obj = entry.make();
+        // A campfire ghost must not light the scene.
+        const ghostLights = [];
+        obj.traverse(child => { if (child.isLight) ghostLights.push(child); });
+        ghostLights.forEach(l => l.parent.remove(l));
         obj.traverse(child => {
-            if (!child.isMesh) return;
+            if (!child.isMesh || child.userData.noOutline) return;
             const mats = (Array.isArray(child.material) ? child.material : [child.material]).map(m => m.clone());
             mats.forEach(m => { m.transparent = true; m.opacity = 0.45; m.depthTest = false; applyRimLight(m); });
             child.material = Array.isArray(child.material) ? mats : mats[0];
@@ -31078,8 +31383,8 @@ export function startGame(CharacterClass) {
         const dirSnapX = Math.round(lightTrack.x / dirTexel) * dirTexel;
         const dirSnapZ = Math.round(lightTrack.z / dirTexel) * dirTexel;
         updateVoxelDayCycle(delta);
-        dirLight.position.set(dirSnapX + voxelSunLightDirection.x * 40,
-            lightTrack.y + voxelSunLightDirection.y * 40, dirSnapZ + voxelSunLightDirection.z * 40);
+        dirLight.position.set(dirSnapX + voxelShadowLightDirection.x * 40,
+            lightTrack.y + voxelShadowLightDirection.y * 40, dirSnapZ + voxelShadowLightDirection.z * 40);
         dirLight.target.position.set(dirSnapX, lightTrack.y, dirSnapZ);
         if (voxelDaySaved) {
             voxelMoonLight.position.set(dirSnapX + voxelMoonLightDirection.x * 40,

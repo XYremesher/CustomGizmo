@@ -1,5 +1,15 @@
 # Geliştirme Günlüğü
 
+## 3 Aralık 2026 (gece, 2) — Kamp ateşi, kütük kesiti, ay gölgesi, bulut preset'i
+
+- Island Cave açılış seviyesi oldu (`?level` verilmezse).
+- Asılırken delik: ışının tutunulan kayaya ait bütün çıkış parçaları atılıyor (tutuş noktasına 2.5 birimden yakın olanlar da). Headless: engel olmayan dört kamera açısında occlusion 0; kameranın gerçekten kayanın arkasında kaldığı iki açıda delik açılıyor.
+- Kamp ateşi B listesinde (FIRE): taş halka, eğik kütükler, üç çapraz düzlemde shader alevi (gürültüyle yukarı akan damla biçimi, tepesi sallanıyor) ve titreyen PointLight. Alev normal alfa karışımlı; additive açık çimde soluk sarıya dönüyordu. 3 m'lik voxel'e göre 1.6× ölçekli. Not: ilk ateşi koymak ya da silmek ışık sayısını değiştirdiği için bir kerelik shader derleme takılması yapabilir.
+- Kütük kesiti: gövde mesh'i (TreeBody) zemin seviyesinde dilimlenip kesit çıkarıldı. Taban altıgen, yarıçapı ~1.0; yukarıdaki 0.45'lik gövde değil. Halkalı doku ile her Island ağacının içinde duruyor, delik gövdeyi açınca görünüyor.
+- Gövde içindeki çimler kaldırıldı (Island, authored ve sonsuz seviyeler). Island'da 47 tutam silindi, gövde içinde kalan 0.
+- Ay gölgesi: gece gölge düşüren ışık aya dönüyor ve ay ışığının %40'ını taşıyor (`window.moonShadowShare` 0.08). Kalanı gölgesiz ay ışığında.
+- Bulut panelinde preset menüsü: Default (sayfanın ilk açılış değerleri) ve Dense (ekran görüntüsündeki ayarlar).
+
 ## 3 Aralık 2026 (gece) — Stage ızgarası, stage sisi, gece-gündüz butonu
 
 - Stage'ler 2B ızgarada: (sx, sz) aşaması (2r+1)² tile'lık bir kare. Bulunduğun aşama hep yüklü. 8 komşudan 5 tile'dan yakın olduğun her biri yükleniyor (kenarda o yön, köşede iki yön ve çapraz). Komşu 7 tile'dan uzaklaşınca boşaltılıyor. Aşama ancak sınırdan 1 tile içeri girince değişiyor, sınırda gidip gelmek yükleme yaptırmıyor. Headless: 2 sütun ötede aşama değişmedi, geri dönüşte yükleme olmadı, 6 sütunda değişti. Aynı anda en fazla 4 aşama yüklü (676 tile; eski düzende 3, 507).
