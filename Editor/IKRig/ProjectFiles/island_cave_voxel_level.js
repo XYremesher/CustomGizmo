@@ -182,12 +182,15 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
         float caveNear = 1.0 - smoothstep(1.0, 2.3, caveDistance);
         if (uCaveNearEnabled > 0.5 && caveNear > 0.01 && caveNear >= caveBayer(gl_FragCoord.xy)) discard;`;
     // kind: 'terrain' (cut while rock hides the player), 'plant' (while a
-    // plant does), 'decor' (grass, flowers, trees: while either does).
+    // plant does), 'decor' (grass, flowers, canopies: while either does),
+    // 'trunk' (tree trunks: like decor but a smaller, thinner cut - a trunk
+    // is narrow, and a big hole in one reads as the tree being broken).
     const playerCut = kind => {
         const occlusion = kind === 'terrain' ? 'uCaveOcclusion'
             : kind === 'plant' ? '(uCavePlantsEnabled > 0.5 ? uCavePlantOcclusion : 0.0)'
             : 'max(uCaveOcclusion, uCavePlantsEnabled > 0.5 ? uCavePlantOcclusion : 0.0)';
-        const soft = kind === 'terrain' ? ['0.35', '0.95'] : ['0.85', '1.35'];
+        const soft = kind === 'terrain' ? ['0.35', '0.95'] : kind === 'trunk' ? ['0.3', '0.6'] : ['0.85', '1.35'];
+        const strength = kind === 'terrain' ? '0.85' : kind === 'trunk' ? '0.45' : '1.0';
         return `
         if (uCavePlayerEnabled > 0.5 && ${occlusion} > 0.01 && caveDistance < uCavePlayerDistance - uCaveDepthMargin) {
             vec2 diff = (gl_FragCoord.xy - uCavePlayerScreen) / max(uCaveResolution.y, 1.0);
@@ -196,7 +199,7 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
             float depth = 1.0 - smoothstep(uCavePlayerDistance - uCaveDepthMargin - 0.45, uCavePlayerDistance - uCaveDepthMargin, caveDistance);
             float height = smoothstep(uCavePlayer.y - 0.25, uCavePlayer.y + 0.15, vCaveWorld.y);
             float cut = (1.0 - smoothstep(r * ${soft[0]}, r * ${soft[1]}, d))
-                * ${kind === 'terrain' ? '0.85' : '1.0'} * ${occlusion} * height * depth;
+                * ${strength} * ${occlusion} * height * depth;
             if (cut > 0.01 && cut >= caveBayer(gl_FragCoord.xy)) discard;
         }`;
     };
@@ -285,7 +288,7 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
                 .replace('#include <common>', `#include <common>\n${declarations}\n${mode === 'overlay' ? overlayDeclarations : ''}`)
                 .replace('#include <dithering_fragment>', `#include <dithering_fragment>
                     ${nearCut}
-                    ${mode === 'terrain' ? portalCut + playerCut('terrain') : mode === 'plant' ? portalCut + playerCut('plant') : mode === 'decor' ? playerCut('decor') : ''}
+                    ${mode === 'terrain' ? portalCut + playerCut('terrain') : mode === 'plant' ? portalCut + playerCut('plant') : mode === 'decor' || mode === 'trunk' ? playerCut(mode) : ''}
                     ${mode === 'terrain' ? 'if (!gl_FrontFacing) gl_FragColor.rgb *= uCaveBackface;' : ''}
                     ${mode === 'overlay' ? `
                     float caveAlpha = uCaveOverlay * caveEdgeFade();
@@ -338,15 +341,17 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
     // level's meshes are pointed at it.
     const decorClones = new Map();
     const decorDone = new WeakSet();
-    function decorClone(material) {
-        let clone = decorClones.get(material);
+    function decorClone(material, mode) {
+        const byMode = decorClones.get(material) || new Map();
+        decorClones.set(material, byMode);
+        let clone = byMode.get(mode);
         if (!clone) {
             clone = material.clone();
             clone.onBeforeCompile = material.onBeforeCompile;
             clone.customProgramCacheKey = material.customProgramCacheKey;
             clone.userData = material.userData;
-            decorate(clone, 'decor');
-            decorClones.set(material, clone);
+            decorate(clone, mode);
+            byMode.set(mode, clone);
         }
         return clone;
     }
@@ -355,7 +360,9 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
         decorDone.add(object);
         object.traverse(child => {
             if (!child.isMesh || !child.material) return;
-            child.material = Array.isArray(child.material) ? child.material.map(decorClone) : decorClone(child.material);
+            // Trunks (the tree model's TreeBody meshes) get the gentler cut.
+            const mode = child.name.startsWith('TreeBody') ? 'trunk' : 'decor';
+            child.material = Array.isArray(child.material) ? child.material.map(m => decorClone(m, mode)) : decorClone(child.material, mode);
         });
         // Trees also count as occluders for the plant ray.
         if (occluder) plantObjects.push(object);
@@ -767,7 +774,7 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
             overlayMaterial.dispose();
             terrain.material.dispose();
             water.material.dispose();
-            decorClones.forEach(material => material.dispose());
+            decorClones.forEach(byMode => byMode.forEach(material => material.dispose()));
         }
     };
 }

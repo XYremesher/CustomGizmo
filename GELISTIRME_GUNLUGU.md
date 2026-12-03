@@ -1,5 +1,14 @@
 # Geliştirme Günlüğü
 
+## 3 Aralık 2026 (gece) — Stage ızgarası, stage sisi, gece-gündüz butonu
+
+- Stage'ler 2B ızgarada: (sx, sz) aşaması (2r+1)² tile'lık bir kare. Bulunduğun aşama hep yüklü. 8 komşudan 5 tile'dan yakın olduğun her biri yükleniyor (kenarda o yön, köşede iki yön ve çapraz). Komşu 7 tile'dan uzaklaşınca boşaltılıyor. Aşama ancak sınırdan 1 tile içeri girince değişiyor, sınırda gidip gelmek yükleme yaptırmıyor. Headless: 2 sütun ötede aşama değişmedi, geri dönüşte yükleme olmadı, 6 sütunda değişti. Aynı anda en fazla 4 aşama yüklü (676 tile; eski düzende 3, 507).
+- Dere 4 yönde de devam ediyor. Mağara, patika ve kapı yalnızca ana satırda (z=0).
+- Stage sisi: arazi, çim, taş, ağaç, deniz ve deniz tabanı, bulunduğun aşamanın karesi dışında sahne sis rengine karışıyor (18 m yumuşak kenar, en fazla 0.8). Girince eski ve yeni kare arasında 3 saniyelik geçiş var: yeni aşamanın sisi yavaşça kalkıyor.
+- Gece-gündüz butonu: voxel seviyelerinde sağ üstte. Paneldeki döngü butonunu tetikliyor; döngü çalışırken buton sarı yanıyor.
+- Island'da ağaç gövdeleri (TreeBody) daha küçük ve zayıf kesiliyor, yapraklar eskisi gibi.
+- Not: `node --check game_js.js` Node 24'te `.js` dosyasında string içindeki gerçek yeni satırı kaçırıyor. Kontrol artık `.mjs` kopyasıyla yapılıyor.
+
 ## 3 Aralık 2026 (akşam) — Island Cave: tepe, ağaçlar, koni deliği
 
 - Spawn ana tepenin üstünde. Tepelerde ağaç öbekleri (5 öbek, öbek başına birkaç ağaç, her biri ayrı bir küpte), çiçekler ve çim var.

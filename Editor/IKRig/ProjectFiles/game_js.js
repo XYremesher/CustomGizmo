@@ -14474,17 +14474,8 @@ export function startGame(CharacterClass) {
     // What outlives a warp: how far you have been, what you dug, and where to
     // come back in. Reset when the level is picked afresh.
     let _stageMax = 0, _stageEdits = new Map(), _editStamp = 0, _warp = null;
-    const stageOfColumn = (x, r) => Math.max(0, Math.floor((x / 4 + r) / (2 * r + 1)));
-    function addStage(n) {
-        const r = _infWorld.radius, mid = n * (2 * r + 1);
-        const tiles = [];
-        for (let tx = mid - r; tx <= mid + r; tx++) {
-            for (let tz = -r; tz <= r; tz++) {
-                if (!_infWorld.loaded.has(tx + ',' + tz)) tiles.push({ tx, tz });
-            }
-        }
-        if (tiles.length) _infWorld.stream(tiles, []);
-    }
+    // No clamp at 0: stages run west of the first one too now.
+    const stageOfColumn = (x, r) => Math.floor((x / 4 + r) / (2 * r + 1));
     // The trail paint for the loaded stages. (Streams need nothing: their beds
     // are below sea level.)
     function syncStageFeatures() {
@@ -14525,54 +14516,237 @@ export function startGame(CharacterClass) {
         });
         voxelMeshBuilder.setTrail(cells, INF_CUBE, lift);
     }
-    // Keep the stage before, yours and the one after; the rest is rebuilt
-    // from the generator if you ever go back.
-    function keepStagesAround(n) {
+    // ---- Stages on a grid ----
+    // A stage is a square of (2r+1) x (2r+1) tiles; stage (sx, sz) is centred
+    // on tile (sx * w, sz * w). You can walk off any side, so what is loaded
+    // follows you in all four directions:
+    // - your stage, plus every one of its 8 neighbours you are within
+    //   STAGE_NEAR tiles of (an edge: that side; a corner: both sides and the
+    //   diagonal), loaded before you can reach it;
+    // - a neighbour stays loaded until you are STAGE_KEEP tiles from it, so
+    //   walking back and forth along a border never reloads it;
+    // - "your stage" changes only once you are STAGE_ENTER tiles past its
+    //   edge. At a crossing of four stages, or turning back just after a
+    //   border, you are walking on a stage that is already loaded and the
+    //   current one does not flip from side to side.
+    const STAGE_NEAR = 5, STAGE_KEEP = 7, STAGE_ENTER = 1;
+    let _stageZ = 0;
+    const _stagesLoaded = new Set();   // "sx,sz"
+    const stageSpanOf = () => 2 * _infWorld.radius + 1;
+    const stageOfTile = t => Math.floor((t + _infWorld.radius) / stageSpanOf());
+    function stageTileRect(sx, sz) {
         const r = _infWorld.radius, w = 2 * r + 1;
-        const tiles = [..._infWorld.loaded.values()];
-        const behind = tiles.filter(t => t.tx < (n - 1) * w - r), ahead = tiles.filter(t => t.tx > (n + 1) * w + r);
-        // Separate calls: each patch has to be compact (see updateVoxels).
-        if (behind.length) _infWorld.stream([], behind);
-        if (ahead.length) _infWorld.stream([], ahead);
-        if (n > 0) addStage(n - 1);
-        addStage(n);
-        addStage(n + 1);
+        return [sx * w - r, sx * w + r, sz * w - r, sz * w + r];
     }
-    // The gate marks where your current stage ends; the compass points at it.
+    // Tiles from (ptx, ptz) to the stage's square, 0 inside it.
+    function tilesToStage(ptx, ptz, sx, sz) {
+        const [x0, x1, z0, z1] = stageTileRect(sx, sz);
+        return Math.max(x0 - ptx, 0, ptx - x1, z0 - ptz, ptz - z1);
+    }
+    function addStage(sx, sz = 0) {
+        const [x0, x1, z0, z1] = stageTileRect(sx, sz);
+        const tiles = [];
+        for (let tx = x0; tx <= x1; tx++) {
+            for (let tz = z0; tz <= z1; tz++) {
+                if (!_infWorld.loaded.has(tx + ',' + tz)) tiles.push({ tx, tz });
+            }
+        }
+        // Separate calls per stage: each patch has to be compact (see updateVoxels).
+        if (tiles.length) _infWorld.stream(tiles, []);
+        _stagesLoaded.add(sx + ',' + sz);
+    }
+    function dropStage(sx, sz) {
+        const [x0, x1, z0, z1] = stageTileRect(sx, sz);
+        const tiles = [..._infWorld.loaded.values()].filter(t => t.tx >= x0 && t.tx <= x1 && t.tz >= z0 && t.tz <= z1);
+        if (tiles.length) _infWorld.stream([], tiles);
+        _stagesLoaded.delete(sx + ',' + sz);
+    }
+    function playerTile() {
+        return [Math.floor(Math.round(char.group.position.x / INF_CUBE) / 4), Math.floor(Math.round(char.group.position.z / INF_CUBE) / 4)];
+    }
+    // Which stages should be loaded now, and which can go.
+    function stagePlan() {
+        const [ptx, ptz] = playerTile();
+        const add = [], drop = [];
+        for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+            const sx = _stage + dx, sz = _stageZ + dz;
+            if (!_stagesLoaded.has(sx + ',' + sz) && ((!dx && !dz) || tilesToStage(ptx, ptz, sx, sz) <= STAGE_NEAR)) add.push([sx, sz]);
+        }
+        _stagesLoaded.forEach(key => {
+            const [sx, sz] = key.split(',').map(Number);
+            if ((sx !== _stage || sz !== _stageZ) && tilesToStage(ptx, ptz, sx, sz) > STAGE_KEEP) drop.push([sx, sz]);
+        });
+        return { add, drop };
+    }
+    // The gate marks the east end of your stage, mid-row; the compass points at it.
     function placeStageGate() {
-        const r = _infWorld.radius, col = _stage * (2 * r + 1) * 4 + (r + 1) * 4;
-        const y = (Math.max(_infWorld.height(col, 0), voxelMeshBuilder.WATER_LEVEL) + 0.5) * INF_CUBE
+        const r = _infWorld.radius, w = 2 * r + 1;
+        const col = _stage * w * 4 + (r + 1) * 4, row = _stageZ * w * 4;
+        const y = (Math.max(_infWorld.height(col, row), voxelMeshBuilder.WATER_LEVEL) + 0.5) * INF_CUBE
             + VOXEL_LEVEL_BASE + 0.5 * INF_CUBE;
-        _stageGate.position.set((col - 0.5) * INF_CUBE, y + 1.8, 0);
+        _stageGate.position.set((col - 0.5) * INF_CUBE, y + 1.8, row * INF_CUBE);
         window.compassTarget = _stageGate.position;
     }
+    // Debug read-out (headless checks).
+    window._stageDebug = () => _infWorld && ({ stage: _stage, stageZ: _stageZ, loaded: [..._stagesLoaded].sort(), tiles: _infWorld.loaded.size,
+        busy: _stageBusy, fogMix: stageFogUniforms.uStageFogMix.value, radius: _infWorld.radius,
+        top: (x, z) => _infWorld.topOf(x, z) });
+    function stageLabel(sx, sz) {
+        return 'STAGE ' + (sx + 1) + (sz ? ' / ' + (sz > 0 ? '+' : '') + sz : '');
+    }
     function tickStages(dt) {
-        const w = 2 * _infWorld.radius + 1;
-        const here = Math.max(0, Math.floor((Math.round(char.group.position.x / INF_CUBE) / 4 + _infWorld.radius) / w));
         _stageGate.rotation.z += dt * 1.5;
-        if (here === _stage || _stageBusy) return;
-        _stage = here;
-        _stageMax = Math.max(_stageMax, here + 1);
+        tickStageFog(dt);
+        if (_stageBusy) return;
+        const [ptx, ptz] = playerTile();
+        let switched = false;
+        if (tilesToStage(ptx, ptz, _stage, _stageZ) > STAGE_ENTER) {
+            _stage = stageOfTile(ptx);
+            _stageZ = stageOfTile(ptz);
+            _stageMax = Math.max(_stageMax, _stage + 1);
+            placeStageGate();
+            setStageFogTarget(_stage, _stageZ);
+            switched = true;
+        }
+        const plan = stagePlan();
+        if (!switched && !plan.add.length && !plan.drop.length) return;
         _stageBusy = true;
-        placeStageGate();
         const msg = document.getElementById('msg-overlay');
-        if (msg) {
-            msg.textContent = 'STAGE ' + (_stage + 1);
+        if (switched && msg) {
+            msg.textContent = stageLabel(_stage, _stageZ);
             msg.style.display = 'block';
         }
         const world = _infWorld;
         // Two frames, so the message is on screen before the work blocks.
         requestAnimationFrame(() => requestAnimationFrame(() => {
             if (_infWorld === world) {
-                keepStagesAround(_stage);
-                syncStageFeatures();
-                syncInfiniteTrees();
-                voxelMeshBuilder.getMesh().geometry.computeBoundsTree();
-                _grassDirty = true;
+                const now = stagePlan();
+                now.drop.forEach(([sx, sz]) => dropStage(sx, sz));
+                now.add.forEach(([sx, sz]) => addStage(sx, sz));
+                if (now.add.length || now.drop.length) {
+                    syncStageFeatures();
+                    syncInfiniteTrees();
+                    voxelMeshBuilder.getMesh().geometry.computeBoundsTree();
+                    _grassDirty = true;
+                }
                 _stageBusy = false;
             }
-            if (msg) setTimeout(() => { msg.style.display = 'none'; }, 1200);
+            if (switched && msg) setTimeout(() => { msg.style.display = 'none'; }, 1200);
         }));
+    }
+
+    // ---- Stage fog ----
+    // Every stage but yours is fogged: terrain, grass, stones, trees, sea and
+    // seabed blend toward the scene's fog colour by how far outside your
+    // stage's square they are (a soft STAGE_FOG_EDGE wide), up to
+    // STAGE_FOG_MAX. Arriving in a stage cross-fades the clear square from
+    // the old stage to the new one over STAGE_FOG_SECONDS, so the new one's
+    // fog lifts slowly while the old one fogs over. The materials are shared
+    // with other levels, so it is all gated on uStageFogOn.
+    const STAGE_FOG_MAX = 0.8, STAGE_FOG_EDGE = 18, STAGE_FOG_SECONDS = 3;
+    const stageFogUniforms = {
+        uStageFogOn: { value: 0 },
+        uStageFogRectA: { value: new THREE.Vector4() },  // xMin, xMax, zMin, zMax (world)
+        uStageFogRectB: { value: new THREE.Vector4() },
+        uStageFogMix: { value: 1 },                       // 0 = A clear, 1 = B clear
+        uStageFogMax: { value: STAGE_FOG_MAX },
+        uStageFogEdge: { value: STAGE_FOG_EDGE },
+        uStageFogColor: { value: scene.fog.color },
+    };
+    function stageWorldRect(sx, sz, out) {
+        const [x0, x1, z0, z1] = stageTileRect(sx, sz);
+        return out.set((x0 * 4 - 0.5) * INF_CUBE, ((x1 + 1) * 4 - 0.5) * INF_CUBE,
+            (z0 * 4 - 0.5) * INF_CUBE, ((z1 + 1) * 4 - 0.5) * INF_CUBE);
+    }
+    function setStageFogTarget(sx, sz, instant = false) {
+        const u = stageFogUniforms;
+        if (instant) {
+            stageWorldRect(sx, sz, u.uStageFogRectA.value);
+            u.uStageFogRectB.value.copy(u.uStageFogRectA.value);
+            u.uStageFogMix.value = 1;
+            return;
+        }
+        // Whatever is clear right now becomes A, the new stage B.
+        if (u.uStageFogMix.value >= 0.5) u.uStageFogRectA.value.copy(u.uStageFogRectB.value);
+        stageWorldRect(sx, sz, u.uStageFogRectB.value);
+        u.uStageFogMix.value = 0;
+    }
+    let _stageFogApplyTimer = 0;
+    function tickStageFog(dt) {
+        if ((_stageFogApplyTimer -= dt) <= 0) { _stageFogApplyTimer = 2; applyStageFogMaterials(); }
+        const u = stageFogUniforms;
+        u.uStageFogOn.value = window.stageFogOff ? 0 : 1;
+        u.uStageFogMix.value = Math.min(1, u.uStageFogMix.value + dt / STAGE_FOG_SECONDS);
+    }
+    const STAGE_FOG_GLSL = `
+        float stageFogInside(vec4 r, vec2 p) {
+            vec2 d = max(vec2(r.x - p.x, r.z - p.y), vec2(p.x - r.y, p.y - r.w));
+            float outside = max(max(d.x, d.y), 0.0);
+            return 1.0 - smoothstep(0.0, uStageFogEdge, outside);
+        }
+        float stageFogAmount(vec2 p) {
+            if (uStageFogOn < 0.5) return 0.0;
+            float t = smoothstep(0.0, 1.0, uStageFogMix);
+            float clearness = max(stageFogInside(uStageFogRectA, p) * (1.0 - t), stageFogInside(uStageFogRectB, p) * t);
+            return (1.0 - clearness) * uStageFogMax;
+        }`;
+    const STAGE_FOG_DECL = `
+        uniform float uStageFogOn, uStageFogMix, uStageFogMax, uStageFogEdge;
+        uniform vec4 uStageFogRectA, uStageFogRectB;
+        uniform vec3 uStageFogColor;
+        varying vec2 vStageFogXZ;
+        ${STAGE_FOG_GLSL}`;
+    const _stageFogged = new WeakSet();
+    function addStageFog(material) {
+        if (!material || _stageFogged.has(material)) return;
+        _stageFogged.add(material);
+        const prev = material.onBeforeCompile;
+        const prevKey = material.customProgramCacheKey;
+        const defaultKey = prevKey === THREE.Material.prototype.customProgramCacheKey;
+        const prevKeyText = defaultKey ? prev.toString() : null;
+        material.onBeforeCompile = function (shader, renderer) {
+            prev.call(this, shader, renderer);
+            Object.assign(shader.uniforms, stageFogUniforms);
+            if (!shader.vertexShader.includes('#include <worldpos_vertex>') || !shader.fragmentShader.includes('#include <fog_fragment>')) return;
+            shader.vertexShader = shader.vertexShader
+                .replace('#include <common>', '#include <common>\nvarying vec2 vStageFogXZ;')
+                .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+                    vec4 stageFogPos = vec4(transformed, 1.0);
+                    #ifdef USE_INSTANCING
+                    stageFogPos = instanceMatrix * stageFogPos;
+                    #endif
+                    vStageFogXZ = (modelMatrix * stageFogPos).xz;`);
+            shader.fragmentShader = shader.fragmentShader
+                .replace('#include <common>', '#include <common>\n' + STAGE_FOG_DECL)
+                .replace('#include <fog_fragment>', `#include <fog_fragment>
+                    gl_FragColor.rgb = mix(gl_FragColor.rgb, uStageFogColor, stageFogAmount(vStageFogXZ));`);
+        };
+        material.customProgramCacheKey = () => (defaultKey ? prevKeyText : prevKey.call(material)) + '|stageFog';
+        material.needsUpdate = true;
+    }
+    // The sea is a ShaderMaterial of its own: patched by string, once.
+    function addStageFogToWater(material) {
+        if (!material || _stageFogged.has(material)) return;
+        const line = 'gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);';
+        const fs = material.fragmentShader, lastBrace = fs.lastIndexOf('}');
+        if (!material.vertexShader.includes(line) || lastBrace < 0) { console.warn('[Stage fog] water shader layout not recognised; sea left unfogged'); return; }
+        _stageFogged.add(material);
+        Object.assign(material.uniforms, stageFogUniforms);
+        material.vertexShader = 'varying vec2 vStageFogXZ;\n' + material.vertexShader.replace(line,
+            'vStageFogXZ = (modelMatrix * vec4(pos, 1.0)).xz;\n' + line);
+        material.fragmentShader = STAGE_FOG_DECL + '\n' + fs.slice(0, lastBrace)
+            + '\n    gl_FragColor.rgb = mix(gl_FragColor.rgb, uStageFogColor, stageFogAmount(vStageFogXZ));\n' + fs.slice(lastBrace);
+        material.needsUpdate = true;
+    }
+    function applyStageFogMaterials() {
+        const mesh = voxelMeshBuilder.getMesh();
+        if (mesh) addStageFog(mesh.material);
+        grassMats.forEach(addStageFog);
+        _infStones.forEach(m => addStageFog(m.material));
+        _infRings.forEach(m => addStageFog(m.material));
+        if (voxelSeabedMat) addStageFog(voxelSeabedMat);
+        if (treeModel) treeModel.traverse(o => { if (o.isMesh) (Array.isArray(o.material) ? o.material : [o.material]).forEach(addStageFog); });
+        addStageFogToWater(defaultWaterBody.waterMaterial);
     }
 
     // ---- Trees on the grid levels ----
@@ -16041,6 +16215,8 @@ export function startGame(CharacterClass) {
             _infTrees.clear(); // levelGroup and collidables are wiped by buildLevel
             _stageGate = null;
             _stageBusy = false;
+            _stagesLoaded.clear();
+            stageFogUniforms.uStageFogOn.value = 0;
             voxelMeshBuilder.setTrail(null);
             voxelMeshBuilder.setGroundWaterY(-9999);
             voxelMeshBuilder.disposeMesh();
@@ -16172,18 +16348,25 @@ export function startGame(CharacterClass) {
         _infSeabed.updateMatrixWorld(true);
 
         _stage = stage;
+        _stageZ = warp ? stageOfTile(Math.floor(warp.z / 4)) : 0;
         _stageBusy = false;
         _grassTile = '';
+        _stagesLoaded.clear();
+        stageFogUniforms.uStageFogOn.value = 0;
         if (level === 'local_voxel_stages') {
             _stageGate = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.25, 8, 32), new THREE.MeshBasicMaterial({ color: 0xffd24a }));
             _stageGate.rotation.y = Math.PI / 2;
             _stageGate.raycast = () => {};
             levelGroup.add(_stageGate);
             placeStageGate();
-            // Behind the loading screen.
-            addStage(stage + 1);
-            if (stage > 0) addStage(stage - 1);
+            // Behind the loading screen: your stage (fill() above may only
+            // have covered part of it) and the neighbours you are near.
+            addStage(_stage, _stageZ);
+            stagePlan().add.forEach(([sx, sz]) => addStage(sx, sz));
             _stageMax = Math.max(_stageMax, stage + 1);
+            applyStageFogMaterials();
+            setStageFogTarget(_stage, _stageZ, true);
+            stageFogUniforms.uStageFogOn.value = 1;
         }
         syncInfiniteTrees();
         syncStageFeatures();
@@ -22975,6 +23158,12 @@ export function startGame(CharacterClass) {
         cloudSettings.style = Number(e.target.value);
     });
     const voxelDayButton = document.getElementById('voxel-day-cycle-btn');
+    // The on-screen sun/moon button just presses the panel's one.
+    const dayNightBtn = document.getElementById('daynight-btn');
+    if (dayNightBtn) {
+        ['pointerdown', 'touchstart', 'mousedown'].forEach(n => dayNightBtn.addEventListener(n, e => e.stopPropagation()));
+        dayNightBtn.addEventListener('click', e => { e.stopPropagation(); if (!voxelDayButton.disabled) voxelDayButton.click(); });
+    }
     const voxelDayTime = document.getElementById('cloud-time');
     const voxelDayTimeValue = document.getElementById('cloud-time-val');
     const voxelSunDirection = skyMat.uniforms.sunDirection.value;
@@ -23048,6 +23237,11 @@ export function startGame(CharacterClass) {
     function updateVoxelDayCycle(delta) {
         const voxelLevel = onVoxelLevel();
         voxelDayButton.disabled = !voxelLevel;
+        if (dayNightBtn) {
+            const show = voxelLevel ? 'flex' : 'none';
+            if (dayNightBtn.style.display !== show) dayNightBtn.style.display = show;
+            dayNightBtn.style.background = voxelDaySaved ? 'rgba(245,200,75,0.55)' : 'rgba(0,0,0,0.5)';
+        }
         voxelDayTime.disabled = !voxelLevel;
         skyMat.uniforms.skyBodiesEnabled.value = voxelLevel ? 1 : 0;
         skyMat.uniforms.skyTime.value += delta;
