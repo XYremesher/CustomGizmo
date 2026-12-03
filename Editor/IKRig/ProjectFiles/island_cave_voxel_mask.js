@@ -19,12 +19,11 @@ export function buildVoxelOccupancyVolume(voxels) {
     return { data, min: [minX, minY, minZ], size: [sizeX, sizeY, sizeZ] };
 }
 
-// How far INSIDE a voxel, measured from each of its exposed faces, the mask
-// still lets a surface through. The mask exists to hide water/seabed that lies
+// Which points count as inside solid terrain. The mask exists to hide water/seabed that lies
 // inside solid terrain (visible when the cave effects make terrain see-through),
 // and it must never remove anything in AIR, or the player sees a hole.
 //
-// History, because both earlier versions failed in opposite directions:
+// History, because each earlier version failed differently:
 // - Nearest + whole cube: the mesh is BEVELLED, so its surface sits inside the
 //   cube at every convex edge/corner, and the mask cut water away in the sliver
 //   of air between cube and bevel.
@@ -34,41 +33,58 @@ export function buildVoxelOccupancyVolume(voxels) {
 //   (1.5 world units) along each wall - the arch-shaped holes where a dug notch
 //   meets the water. Measured on the water plane: 0 m^2 of holes on the
 //   undug island, 3.5 m^2 (seabed 7.2 m^2) after digging one notch.
+// - Nearest + a flat 0.3 inset behind every exposed face (f07632b): no holes,
+//   but the inset band is water INSIDE the wall, and wherever the cave effects
+//   make a wall see-through (the player cut, a dug trench seen from behind)
+//   that band showed as water inside the voxel.
 //
-// Now: a point is masked only if its NEAREST cell is solid AND it is deeper than
-// the inset behind every exposed face of that cell. Holes in air are impossible
-// by construction. The inset must cover the bevel: a chamfer of radius r cuts
-// a convex edge at |x|+|y| = h + (h - r) (h = half cube) and a corner at
-// |x|+|y|+|z| = 3h - 2r, so a face inset m keeps the eroded box inside the mesh
-// when m >= r/2 (edge) and m >= 2r/3 (corner). The island's radius range tops
-// out at 0.18 -> 0.12; 0.3 leaves margin for vertex welding/jitter. The price
-// is a 0.3-unit band of water behind a wall face, seen only while that wall is
-// see-through.
-export const ISLAND_MASK_INSET = 0.3;
+// Now: a point is masked when its NEAREST cell is solid, unless it lies where
+// the bevel has cut the mesh away - so holes in air are impossible by
+// construction and nothing is shown inside a wall except those slivers. With
+// d = distance in from an EXPOSED face (empty neighbour) and r the bevel:
+// - a flat face is the cube face itself, so only d < FACE_EPSILON is let
+//   through (vertex rounding, the water's own waves);
+// - a convex edge is chamfered on the line d1 + d2 = r (the chamfer meets each
+//   face r from the edge);
+// - a convex corner on the plane d1 + d2 + d3 = 2r.
+// BEVEL_MARGIN is added to both, for vertex welding and the mesh's radius tear
+// correction. Measured band left inside walls: none on faces, a wedge of
+// r + margin ~ 0.28 along convex edges only.
+export const ISLAND_MASK_FACE_EPSILON = 0.05;
+export const ISLAND_MASK_BEVEL_MARGIN = 0.1;
 
 // JS mirror of the shader's islandInsideVoxel(), for tests. p is in terrain-
-// local world units.
-export function insideInsetVoxel(has, p, cubeSize, inset = ISLAND_MASK_INSET) {
+// local world units, bevel the largest bevel radius on the mesh.
+export function insideInsetVoxel(has, p, cubeSize, bevel) {
     const q = p.map(v => v / cubeSize);
     const cell = q.map(v => Math.floor(v + 0.5));
     if (!has(cell[0], cell[1], cell[2])) return false;
-    const limit = 0.5 - inset / cubeSize;
+    const d = [], exposed = [];
     for (let axis = 0; axis < 3; axis++) {
         const local = q[axis] - cell[axis];
-        if (Math.abs(local) <= limit) continue;
         const n = cell.slice();
-        n[axis] += Math.sign(local);
-        if (!has(n[0], n[1], n[2])) return false;
+        n[axis] += local < 0 ? -1 : 1;
+        exposed[axis] = !has(n[0], n[1], n[2]);
+        d[axis] = (0.5 - Math.abs(local)) * cubeSize;
     }
+    const reach = bevel + ISLAND_MASK_BEVEL_MARGIN;
+    for (let a = 0; a < 3; a++) {
+        if (!exposed[a]) continue;
+        if (d[a] < ISLAND_MASK_FACE_EPSILON) return false;
+        for (let b = a + 1; b < 3; b++) if (exposed[b] && d[a] + d[b] < reach) return false;
+    }
+    if (exposed[0] && exposed[1] && exposed[2] && d[0] + d[1] + d[2] < 2 * bevel + ISLAND_MASK_BEVEL_MARGIN) return false;
     return true;
 }
 
-export function createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMesh, playerGroup, voxels, cubeSize) {
+// bevelRadius: () => the mesh's largest bevel radius, re-read on every edit.
+export function createIslandCaveVoxelMask(
+    THREE, terrain, overlay, water, skyMesh, playerGroup, voxels, cubeSize, bevelRadius = () => 0.18) {
     function createOccupancyTexture(volume) {
         const texture = new THREE.Data3DTexture(volume.data, volume.size[0], volume.size[1], volume.size[2]);
         texture.format = THREE.RedFormat;
         texture.type = THREE.UnsignedByteType;
-        // Read with texelFetch, one exact cell at a time - see ISLAND_MASK_INSET.
+        // Read with texelFetch, one exact cell at a time - see insideInsetVoxel.
         texture.minFilter = texture.magFilter = THREE.NearestFilter;
         texture.wrapS = texture.wrapT = texture.wrapR = THREE.ClampToEdgeWrapping;
         texture.unpackAlignment = 1;
@@ -83,7 +99,7 @@ export function createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMes
         uIslandMaskGridMin: { value: new THREE.Vector3(...volume.min) },
         uIslandMaskGridSize: { value: new THREE.Vector3(...volume.size) },
         uIslandMaskVoxelSize: { value: cubeSize },
-        uIslandMaskInset: { value: ISLAND_MASK_INSET },
+        uIslandMaskBevel: { value: bevelRadius() },
         uIslandMaskEnabled: { value: terrain.geometry.drawRange.count > 0 ? 1 : 0 }
     };
     const declarations = `
@@ -92,7 +108,7 @@ export function createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMes
         uniform mat4 uIslandMaskInverse;
         uniform sampler3D uIslandMaskVoxels;
         uniform vec3 uIslandMaskGridMin, uIslandMaskGridSize;
-        uniform float uIslandMaskVoxelSize, uIslandMaskInset;
+        uniform float uIslandMaskVoxelSize, uIslandMaskBevel;
         uniform float uIslandMaskEnabled;
         bool islandSolid(ivec3 c) {
             if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, ivec3(uIslandMaskGridSize)))) return false;
@@ -106,10 +122,17 @@ export function createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMes
             ivec3 c = ivec3(nearest - uIslandMaskGridMin);
             if (!islandSolid(c)) return false;
             vec3 local = q - nearest;
-            float limit = 0.5 - uIslandMaskInset / uIslandMaskVoxelSize;
-            if (abs(local.x) > limit && !islandSolid(c + ivec3(int(sign(local.x)), 0, 0))) return false;
-            if (abs(local.y) > limit && !islandSolid(c + ivec3(0, int(sign(local.y)), 0))) return false;
-            if (abs(local.z) > limit && !islandSolid(c + ivec3(0, 0, int(sign(local.z))))) return false;
+            ivec3 s = ivec3(local.x < 0.0 ? -1 : 1, local.y < 0.0 ? -1 : 1, local.z < 0.0 ? -1 : 1);
+            bvec3 open = bvec3(!islandSolid(c + ivec3(s.x, 0, 0)),
+                               !islandSolid(c + ivec3(0, s.y, 0)),
+                               !islandSolid(c + ivec3(0, 0, s.z)));
+            vec3 d = (0.5 - abs(local)) * uIslandMaskVoxelSize;
+            // Unexposed axes never qualify: push their distance out of reach.
+            vec3 e = mix(vec3(1e4), d, vec3(open));
+            if (min(e.x, min(e.y, e.z)) < ${ISLAND_MASK_FACE_EPSILON.toFixed(3)}) return false;
+            float reach = uIslandMaskBevel + ${ISLAND_MASK_BEVEL_MARGIN.toFixed(3)};
+            if (e.x + e.y < reach || e.y + e.z < reach || e.x + e.z < reach) return false;
+            if (e.x + e.y + e.z < 2.0 * uIslandMaskBevel + ${ISLAND_MASK_BEVEL_MARGIN.toFixed(3)}) return false;
             return true;
         }`;
     const vertexPosition = `
@@ -207,6 +230,7 @@ export function createIslandCaveVoxelMask(THREE, terrain, overlay, water, skyMes
         geometryChanged() {
             const geometry = terrain.geometry;
             updateOccupancyTexture();
+            uniforms.uIslandMaskBevel.value = bevelRadius();
             uniforms.uIslandMaskEnabled.value = maskEnabled && geometry.drawRange.count > 0 ? 1 : 0;
         },
         update(scene) {

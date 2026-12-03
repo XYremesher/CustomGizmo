@@ -176,6 +176,12 @@ function vertKey(x, y, z) {
     return `${_vk32[0].toFixed(4)},${_vk32[1].toFixed(4)},${_vk32[2].toFixed(4)}`;
 }
 
+// The largest bevel any edge can currently get, for code that must stay inside
+// the mesh (the Island Cave water mask). holeRadii are not included: they are
+// per-cell overrides for ambush holes, not a property of the terrain.
+export function maxBevelRadius() {
+    return radiusRange ? radiusRange.max : getRadiusFeatureRange().max;
+}
 function getRadiusFeatureRange() {
     return { min: Math.max(0.02, bevelRadius * 0.4), max: Math.min(cubeSize * 0.45, bevelRadius * 1.6) };
 }
