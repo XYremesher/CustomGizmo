@@ -315,7 +315,26 @@ export function startGame(CharacterClass) {
             const o = list[i];
             const g = o && o.geometry;
             if (!g || !g.attributes || !g.attributes.position) continue;
-            if (islandCaveEffects && o === voxelMeshBuilder.getMesh()) continue;
+            // The Island Cave terrain needs an INDIRECT tree: a plain one
+            // reorders the index buffer, which the incremental dig and the cave
+            // overlay's triangle selection both depend on. It used to be skipped
+            // here outright, and the level built its tree once at load - but
+            // every dig/place disposes it (voxel_mesh_builder's re-mesh), so after
+            // the FIRST edit every ray fell back to three's brute force over all
+            // ~16k triangles. Profiled in a dug notch: 87% of the frame in
+            // checkGeometryIntersection, 18ms of script per frame, FPS halved -
+            // the "deeper dig / inside the cave drops to 20" on the phone.
+            if (islandCaveEffects && o === voxelMeshBuilder.getMesh()) {
+                if (!g.boundsTree && !g.userData._bvhFailed) {
+                    try { g.computeBoundsTree({ indirect: true }); }
+                    catch (e) {
+                        g.userData._bvhFailed = true;
+                        console.warn('Island Cave BVH build failed, falling back to stock raycast:', e);
+                    }
+                    built++;
+                }
+                continue;
+            }
             const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
             if (tris < minTris) {
                 // Also drops a tree built under a lower threshold, so the
@@ -23003,6 +23022,10 @@ export function startGame(CharacterClass) {
             * (1 - skyMat.uniforms.nightFactor.value * 0.65);
     }
     let islandCaveEffects = null;
+    // Debug handle for headless checks (same idea as window.localChar): lets a
+    // test dig a voxel and call geometryChanged() the way the dig button does,
+    // so the water mask can be screenshotted after a carve without touch input.
+    window._islandCaveEffects = () => islandCaveEffects;
     let islandCaveVoxelData = null;
     async function buildLevel() {
         applyRenderResolution();

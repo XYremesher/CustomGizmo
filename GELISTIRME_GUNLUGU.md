@@ -1,5 +1,12 @@
 # Geliştirme Günlüğü
 
+## 3 Aralık 2026 — Su boşlukları ve kazma sonrası FPS düşüşü
+
+- Sorunlar headless Chrome'da yeniden üretildi: kıyıya su seviyesinde bir çentik kazılıp oyuncu içine yerleştirildi, ekran görüntüleri ve CPU profili alındı.
+- Su boşlukları: `c38d223`'teki doğrusal (linear) doluluk örneklemesi, iç köşelerde maskeyi boş hücreye taşırıyordu; kazılmamış adada 0 m², tek çentikten sonra suda 3.5 m², deniz tabanında 7.2 m² delik. Maske artık en yakın hücreyi okuyor ve açık yüzeylerden 0.3 birim içeride başlıyor (bevel payı); boş hücrede kesme yapısal olarak imkânsız. Ekran görüntüsünde kemer şeklindeki delik kayboldu.
+- FPS düşüşü: overlay ya da shader değil. Her kazma arazinin BVH'sini siliyordu ve Island Cave arazisi yeniden kurulumdan muaf tutulmuştu; ilk kazmadan sonra tüm raycast'ler 16 bin üçgene kaba kuvvetle gidiyordu (karenin %87'si, kare başına 18 ms). BVH artık her düzenlemeden sonra `indirect` olarak yeniden kuruluyor: çentik içinde 54 → 144 FPS (masaüstü headless). Yeniden kurma düzenleme başına ~8 ms.
+- Telefonda doğrulanmalı: dönemeçlerde su, mağara içi ve derin kazıda FPS.
+
 ## 2 Aralık 2026 — Island Cave mobil testi
 
 - Başlangıçta telefonda 28–45 FPS ölçüldü. Mobil çözünürlük sınırından sonra performans yaklaşık 40 FPS civarında kaldı.
