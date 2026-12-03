@@ -83,7 +83,12 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
         uCaveOverlayDrawSize: { value: new THREE.Vector2(1, 1) },
         uCaveOverlayEdgeWidth: { value: 1 }
     };
-    const settings = { overlay: true, player: true, near: false, plants: true, radius: 0.34, backface: 0.5 };
+    // overlay is OFF for now (2026-12-03, Kaan's call): with the camera in the rock
+    // behind a cave room, the overlay drew the room but the openings read as
+    // closed - the main pass behind them is the rock, not the outdoors. Kept,
+    // not deleted; the panel's "Cave overlay" box turns it back on. While it is
+    // off, the round player cut (uCaveOcclusion) runs inside caves too.
+    const settings = { overlay: false, player: true, near: false, plants: true, radius: 0.34, backface: 0.5 };
     const bayer = `
         float caveBayer(vec2 p) {
             float x = mod(p.x, 4.0), y = mod(p.y, 4.0);
@@ -476,7 +481,7 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
                 raycaster.far = distance - 0.05;
                 const blocked = raycaster.intersectObject(terrain, false).length > 0;
                 blockedView = blocked;
-                if (!inCave) occluded = blocked;
+                if (!inCave || !settings.overlay) occluded = blocked;
                 portalNeeded = blocked;
                 if (settings.player && settings.plants) {
                     plantOccluded = raycaster.intersectObjects(plantObjects, true).length > 0;
