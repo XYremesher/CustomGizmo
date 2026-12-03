@@ -88,7 +88,8 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
     // closed - the main pass behind them is the rock, not the outdoors. Kept,
     // not deleted; the panel's "Cave overlay" box turns it back on. While it is
     // off, the round player cut (uCaveOcclusion) runs inside caves too.
-    const settings = { overlay: false, player: true, near: false, plants: true, radius: 0.34, backface: 0.5 };
+    const settings = { overlay: false, player: true, near: false, plants: true, radius: 0.34, backface: 0.5,
+        insideScale: 1.35, climbMargin: 1.0 };
     const bayer = `
         float caveBayer(vec2 p) {
             float x = mod(p.x, 4.0), y = mod(p.y, 4.0);
@@ -97,6 +98,15 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
             return (4.0 * hi + lo) / 16.0;
         }`;
     uniforms.uCaveRadius = { value: settings.radius };
+    // How much nearer the camera than the player a surface must be before the
+    // player cut may remove it. 0.05 normally; settings.climbMargin while
+    // holding/climbing terrain, which used to switch the cut off outright -
+    // the wall being climbed sits within a unit of the player and must stay,
+    // but a big wall between it and the camera should still open.
+    uniforms.uCaveDepthMargin = { value: 0.05 };
+    // Smoothed scale on the cut radius - see the radius block in update().
+    let lastExitGap = 0;
+    let cutRadius = settings.radius;
     uniforms.uCaveBackface = { value: settings.backface };
     const declarations = `
         varying vec3 vCaveWorld;
@@ -104,7 +114,7 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
         uniform vec3 uCavePlayer;
         uniform float uCavePlayerDistance, uCaveOcclusion, uCaveOverlay;
         uniform float uCaveNearEnabled, uCavePlayerEnabled, uCavePlantsEnabled, uCaveRadius;
-        uniform float uCavePlantOcclusion, uCaveHeldTerrain, uCaveBackface, uCavePortalOpen;
+        uniform float uCavePlantOcclusion, uCaveHeldTerrain, uCaveBackface, uCavePortalOpen, uCaveDepthMargin;
         uniform mat4 uCaveWorldToLocal;
         uniform sampler2D uCavePortals;
         uniform int uCavePortalCount;
@@ -115,10 +125,10 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
         float caveNear = 1.0 - smoothstep(1.0, 2.3, caveDistance);
         if (uCaveNearEnabled > 0.5 && caveNear > 0.01 && caveNear >= caveBayer(gl_FragCoord.xy)) discard;`;
     const playerCut = isPlant => `
-        if (uCavePlayerEnabled > 0.5 && ${isPlant ? 'uCavePlantsEnabled > 0.5 && uCavePlantOcclusion' : 'uCaveHeldTerrain < 0.5 && uCaveOcclusion'} > 0.01 && caveDistance < uCavePlayerDistance - 0.05) {
+        if (uCavePlayerEnabled > 0.5 && ${isPlant ? 'uCavePlantsEnabled > 0.5 && uCavePlantOcclusion' : 'uCaveOcclusion'} > 0.01 && caveDistance < uCavePlayerDistance - uCaveDepthMargin) {
             vec2 diff = (gl_FragCoord.xy - uCavePlayerScreen) / max(uCaveResolution.y, 1.0);
             float d = length(diff);
-            float depth = 1.0 - smoothstep(uCavePlayerDistance - 0.5, uCavePlayerDistance - 0.05, caveDistance);
+            float depth = 1.0 - smoothstep(uCavePlayerDistance - uCaveDepthMargin - 0.45, uCavePlayerDistance - uCaveDepthMargin, caveDistance);
             float height = smoothstep(uCavePlayer.y - 0.25, uCavePlayer.y + 0.15, vCaveWorld.y);
             float cut = (1.0 - smoothstep(uCaveRadius * ${isPlant ? '0.85, uCaveRadius * 1.35' : '0.35, uCaveRadius * 0.95'}, d))
                 * ${isPlant ? '1.0 * uCavePlantOcclusion' : '0.85 * uCaveOcclusion'} * height * depth;
@@ -455,6 +465,10 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
         isOverlayVisible() {
             return uniforms.uCaveOverlay.value > 0.01;
         },
+        // Debug read-out for the player cut (headless checks).
+        cutState() {
+            return { radius: uniforms.uCaveRadius.value, occlusion: uniforms.uCaveOcclusion.value, margin: uniforms.uCaveDepthMargin.value, exitGap: lastExitGap };
+        },
         update(camera, renderer, delta, renderSize, heldObject) {
             player.copy(char.group.position);
             uniforms.uCaveWorldToLocal.value.copy(root.matrixWorld).invert();
@@ -475,12 +489,16 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
             direction.subVectors(player, camera.position);
             const distance = direction.length();
             uniforms.uCavePlayerDistance.value = distance;
-            let occluded = false, plantOccluded = false, portalNeeded = false, blockedView = false;
+            let occluded = false, plantOccluded = false, portalNeeded = false, blockedView = false, exitGap = 0;
             if (distance > 0.05) {
                 raycaster.set(camera.position, direction.multiplyScalar(1 / distance));
                 raycaster.far = distance - 0.05;
-                const blocked = raycaster.intersectObject(terrain, false).length > 0;
+                // Terrain is DoubleSide, so the hits include the occluder's far
+                // faces: the last one is where the view comes back out of rock.
+                const hits = raycaster.intersectObject(terrain, false);
+                const blocked = hits.length > 0;
                 blockedView = blocked;
+                exitGap = blocked ? distance - hits[hits.length - 1].distance : 0;
                 if (!inCave || !settings.overlay) occluded = blocked;
                 portalNeeded = blocked;
                 if (settings.player && settings.plants) {
@@ -499,10 +517,31 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
             uniforms.uCaveOcclusion.value += ((occluded ? 1 : 0) - uniforms.uCaveOcclusion.value) * fade;
             uniforms.uCavePlantOcclusion.value += ((plantOccluded ? 1 : 0) - uniforms.uCavePlantOcclusion.value) * fade;
             uniforms.uCaveHeldTerrain.value = heldObject === terrain ? 1 : 0;
+            uniforms.uCaveDepthMargin.value = heldObject === terrain ? settings.climbMargin : 0.05;
             uniforms.uCaveNearEnabled.value = settings.near ? 1 : 0;
             uniforms.uCavePlayerEnabled.value = settings.player ? 1 : 0;
             uniforms.uCavePlantsEnabled.value = settings.plants ? 1 : 0;
-            uniforms.uCaveRadius.value = settings.radius;
+            // Cut radius, in screen-height units, by how much rock is in the way:
+            // - floor: just the player's silhouette. Its half-extent from the
+            //   cut centre (y + 0.55) is ~0.7 units, which on screen is
+            //   0.7 / (D * 2tan(fov/2)); the cut is full out to 0.35 r, so
+            //   r >= that / 0.35. D=7 -> 0.19, D=13 -> 0.10 (fov 75).
+            // - settings.radius once the rock ends far in front of the player
+            //   (exitGap, from where the view leaves the rock to the player:
+            //   smoothstep 1 -> 8 units) - there is room around the player
+            //   worth seeing.
+            // - settings.radius * insideScale with the camera inside a voxel,
+            //   where everything on screen is rock.
+            const halfFov = THREE.MathUtils.degToRad(camera.fov || 75) * 0.5;
+            const silhouette = Math.min(settings.radius,
+                0.7 / (Math.max(distance, 0.5) * 2 * Math.tan(halfFov) * 0.35));
+            const cameraInside = voxelBuilder.voxels.has(cameraCell);
+            const room = THREE.MathUtils.smoothstep(exitGap, 1, 8);
+            const radiusTarget = cameraInside ? settings.radius * settings.insideScale
+                : silhouette + (settings.radius - silhouette) * room;
+            lastExitGap = exitGap;
+            cutRadius += (radiusTarget - cutRadius) * fade;
+            uniforms.uCaveRadius.value = cutRadius;
             uniforms.uCaveBackface.value = settings.backface;
         },
         prepareMask(renderer, scene, camera) {

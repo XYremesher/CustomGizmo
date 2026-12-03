@@ -2015,8 +2015,11 @@ export function startGame(CharacterClass) {
     // (the voxel mesh is one-sided) and reports some surface INSIDE the level.
     // The grid knows better: everything from just above the "ledge" up to
     // where the ray began has to be empty.
+    function voxelGridLevel() {
+        return currentLevel === 'local_voxel' || currentLevel === 'local_island_cave' || isGridVoxelLevel();
+    }
     function voxelLedgeBlocked(point, probeY) {
-        if (currentLevel !== 'local_voxel' && !isGridVoxelLevel()) return false;
+        if (!voxelGridLevel()) return false;
         const step = voxelMeshBuilder.cubeSize * 0.5;
         for (let y = point.y + step; ; y += step) {
             if (voxelSolidAt(point.x, Math.min(y, probeY), point.z)) return true;
@@ -11914,6 +11917,7 @@ export function startGame(CharacterClass) {
         if (label) console.log(`[ledge-debug] ${label} CLEAR`, 'checkBox', _hangBox.min.toArray(), _hangBox.max.toArray(), 'excluded were', excludeObj && (excludeObj.name || excludeObj.uuid), excludeObj2 && (excludeObj2.name || excludeObj2.uuid));
         return true;
     }
+    window._climbClearance = { hang: isHangPositionClear, stand: isStandPositionClear, path: climbPathBlocked, column: voxelColumnBlocked, state: () => ({ grab: isLedgeGrabbing, up: isClimbingUp, ledgeY: ledgeTarget.y }) };
     function findNearestObstacle(x, y, z, maxDist) {
         const point = new THREE.Vector3(x, y, z);
         for (let k = 0; k < collidables.length; k++) {
@@ -11924,10 +11928,40 @@ export function startGame(CharacterClass) {
         }
         return null;
     }
+    // Voxel terrain is softObstacle, so isVerticalSpaceClear never looks at
+    // it - every hang and climb on a voxel level used to pass whatever was
+    // overhead. This asks the GRID instead of the mesh: a body column at
+    // (x, z) from bottomY to topY, plus its four corners at radius r, must
+    // be in empty cells. Sampled every quarter cube, so no cell is skipped.
+    //
+    // The hang test passes r = 0 on purpose: a hanging body stands only
+    // ledgeOffset (0.06) off the wall face, so any radius reaches into the
+    // wall cell itself. Its centre is always in the air cell in front.
+    function voxelColumnBlocked(x, z, bottomY, topY, r) {
+        if (!voxelGridLevel() || !voxelMeshBuilder.getMesh()) return false;
+        const step = voxelMeshBuilder.cubeSize * 0.25;
+        for (let y = bottomY; ; y += step) {
+            const yy = Math.min(y, topY);
+            if (voxelSolidAt(x, yy, z)) return true;
+            if (r > 0 && (voxelSolidAt(x - r, yy, z - r) || voxelSolidAt(x + r, yy, z - r)
+                || voxelSolidAt(x - r, yy, z + r) || voxelSolidAt(x + r, yy, z + r))) return true;
+            if (yy >= topY) return false;
+        }
+    }
+    // Climbing up lifts the body straight up over the edge before it steps
+    // forward, so the column above the HANG spot has to be open too, not
+    // just the stand spot. Under an overhang the stand spot can be clear
+    // while the way to it runs through the rock above you - that is the
+    // "narrow hole" the player was pulled through and fell inside.
+    function climbPathBlocked(hangX, hangZ, ledgeY) {
+        return voxelColumnBlocked(hangX, hangZ, ledgeY + 0.1, ledgeY + 1.8, 0);
+    }
     function isHangPositionClear(x, groupY, z, excludeObj, excludeObj2) {
+        if (voxelColumnBlocked(x, z, groupY + 0.1, groupY + 1.85 + 0.15, 0)) return false;
         return isVerticalSpaceClear(x, groupY, groupY + 1.85 + 0.15, z, excludeObj, excludeObj2, 'HANG');
     }
     function isStandPositionClear(x, feetY, z, excludeObj, excludeObj2, debug = true) {
+        if (voxelColumnBlocked(x, z, feetY + 0.05, feetY + 1.8, 0.3)) return false;
         return isVerticalSpaceClear(x, feetY, feetY + 1.8, z, excludeObj, excludeObj2, debug ? 'STAND' : null);
     }
 
@@ -31819,7 +31853,8 @@ export function startGame(CharacterClass) {
             const climbStandX = ledgeTarget.x + charFwd.x * 0.25;
             const climbStandZ = ledgeTarget.z + charFwd.z * 0.25;
             const climbStandFeetY = ledgeTarget.y + 0.05;
-            const canClimbHere = isStandPositionClear(climbStandX, climbStandFeetY, climbStandZ, null);
+            const canClimbHere = isStandPositionClear(climbStandX, climbStandFeetY, climbStandZ, null)
+                && !climbPathBlocked(char.group.position.x, char.group.position.z, ledgeTarget.y);
             const climbHintEl = document.getElementById('ledge-hint-climb');
             const dropHintEl = document.getElementById('ledge-hint-drop');
             if (climbHintEl) climbHintEl.classList.toggle('blocked', !canClimbHere || ledgeSidewaysGesture);
@@ -31899,7 +31934,8 @@ export function startGame(CharacterClass) {
                         const standX = ledgeTarget.x + charFwd.x * 0.25;
                         const standZ = ledgeTarget.z + charFwd.z * 0.25;
                         const standFeetY = ledgeTarget.y + 0.05;
-                        if (isStandPositionClear(standX, standFeetY, standZ, null)) {
+                        if (isStandPositionClear(standX, standFeetY, standZ, null)
+                            && !climbPathBlocked(char.group.position.x, char.group.position.z, ledgeTarget.y)) {
                             isLedgeGrabbing = false; isClimbingUp = true; lockedHintAngle = null; char.climbFinished = false;
                         }
                     }

@@ -8,7 +8,9 @@
 - Telefonda doğrulanmalı: dönemeçlerde su, mağara içi ve derin kazıda FPS.
 - Telefon testi: FPS genelde 60. Su maskesi duvar içinde yalnızca bevel pahlarında pay bırakacak şekilde daraltıldı; ambush çukurları da maskeyi güncelliyor. Mağara overlay'i varsayılan olarak kapatıldı (paneldeki kutuyla açılır), mağarada da yuvarlak delik kullanılıyor.
 - İniş animasyonu: düz zeminde IK iniş sırasında hiç çalışmıyordu. Asıl neden, 0.125 s'lik Landing klibinin 0.2 s'lik geçişin içinde kalmasıydı; ayaklar temasta 23–30 cm havadaydı. İnişe 0.04 s'lik ayrı bir geçiş eklendi, leg IK de yalnızca iniş penceresinde açılıyor. Bilekler temastan 2 kare sonra yerde, idle'a geçişte gömülme yok.
-- Açık: asılıp tırmanınca voxel'in içine düşme (yer ya da video gerekiyor).
+- Voxel'in içine düşme: asılma/tırmanma boşluk testi voxel araziyi hiç görmüyordu (softObstacle). Artık ızgaraya soruluyor: asılma noktasının sütunu, ayakta durma noktası ve asılma noktasının üstündeki tırmanma yolu boş hücrede olmalı; Island Cave'de ledge-top kontrolü de açıldı. Headless: açık ledge'de tırmanma çalışıyor, asılma noktasının üstü kapalıyken tırmanma reddediliyor ve CLIMB ipucu griye dönüyor.
+- Oyuncu deliği yarıçapı: taban, oyuncu silüetinden hesaplanıyor; kaya oyuncudan uzakta bittikçe (1–8 birim) ayardaki yarıçapa çıkıyor, kamera voxel içindeyse ×1.35. Tırmanırken delik kapanmıyor, derinlik payı 1.0'a çıkıyor. Ölçüm: dar kuyu 0.127, tünel 0.204.
+- Su maskesi voxelSubdiv=2'de (küp 1.5) test edildi: kıyı çentiğinde ve dönemeçlerde delik yok.
 
 ## 2 Aralık 2026 — Island Cave mobil testi
 
