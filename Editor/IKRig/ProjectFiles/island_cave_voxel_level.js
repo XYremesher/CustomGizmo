@@ -58,7 +58,48 @@ function createVoxelData(voxelBuilder) {
             }
         }
     }
+    addStairExit(data, voxelBuilder);
     return data;
+}
+
+// A staircase from the cave floor up through the roof to the top of the hill,
+// along the cave's +x wall (cells x 2..3), rising toward the back (-z).
+// Cave interior here is z -4..5, y 0..4; the roof is y 5..7 and the floor
+// stands in y 0. Each step is one cube higher than the last - a 3 m ledge,
+// inside the from-the-ground grab reach (3.5) - so every step is a hang and
+// climb. Step column z holds y 0..top; the roof is cut away above each step
+// and also over the step before it, because a climb lifts the body straight
+// up at the hang spot before stepping on: without that cut the body rises
+// into the roof (the too-narrow gap that dropped the player into the rock).
+const STAIR_XS = [2, 3];
+const STAIR_STEPS = [
+    // [z, top cell of the step, roof cells to remove at this z]
+    [3, 0, []],
+    [2, 1, []],
+    [1, 2, []],
+    [0, 3, [5]],
+    [-1, 4, [5, 6, 7]],
+    [-2, 5, [6, 7]],
+    [-3, 6, [7]],
+    [-4, 7, []],
+];
+function addStairExit(data, voxelBuilder) {
+    for (const x of STAIR_XS) {
+        for (const [z, top, open] of STAIR_STEPS) {
+            for (let y = 0; y <= top; y++) {
+                const key = `${x},${y},${z}`;
+                data.voxels.set(key, true);
+                data.voxelBlockType.delete(key);
+                data.voxelTexSlot.set(key, voxelBuilder.STONE_SLOT);
+            }
+            for (const y of open) {
+                const key = `${x},${y},${z}`;
+                data.voxels.delete(key);
+                data.voxelBlockType.delete(key);
+                data.voxelTexSlot.delete(key);
+            }
+        }
+    }
 }
 
 function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, plantObjects, lift, skyMesh, voxelBuilder, renderer) {

@@ -11,6 +11,10 @@
 - Voxel'in içine düşme: asılma/tırmanma boşluk testi voxel araziyi hiç görmüyordu (softObstacle). Artık ızgaraya soruluyor: asılma noktasının sütunu, ayakta durma noktası ve asılma noktasının üstündeki tırmanma yolu boş hücrede olmalı; Island Cave'de ledge-top kontrolü de açıldı. Headless: açık ledge'de tırmanma çalışıyor, asılma noktasının üstü kapalıyken tırmanma reddediliyor ve CLIMB ipucu griye dönüyor.
 - Düzeltme: ilk sürüm her tırmanmayı reddediyordu. Ledge noktası kenardaki pahta, küp tepesinin 0.17–0.25 m altında; ayakta durma örneği ledge'in kendi küpüne düşüyordu. Örnekler artık ledge'in 0.4 m üstünden başlıyor. Island'daki gerçek ledge'lerde tutunulan her yerde tırmanma çalışıyor, üstü kapalı olanlarda reddediliyor.
 - Oyuncu deliği yarıçapı: taban, oyuncu silüetinden hesaplanıyor; kaya oyuncudan uzakta bittikçe (1–8 birim) ayardaki yarıçapa çıkıyor, kamera voxel içindeyse ×1.35. Tırmanırken delik kapanmıyor, derinlik payı 1.0'a çıkıyor. Ölçüm: dar kuyu 0.127, tünel 0.204.
+- Tepede voxel varken tırmanamama kontrolü artık seçenek: paneldeki "Voxel climb headroom check" kutusu, varsayılan kapalı. Kapalıyken alçak boşluğa tırmanmaya yine izin veriliyor.
+- Dar bevel radius'lu voksellere tutunma: headless'ta yeniden üretilemedi. Bevel 0.12 ve 0.18'e sabitlenip 9 ledge'e düz ve ±0.5 rad açıyla zıplandı; 54 denemenin hepsinde tutunma ve tırmanma başarılı.
+- Island Cave'e çim eklendi (sütun tepelerine, authored voxel çimiyle aynı yoldan).
+- Mağaradan tepeye merdiven: sağ duvar boyunca 8 basamak, her biri bir küp yükseklikte; tavanda basamak boyunca şaft açıldı. Headless'ta 8 basamak tutunup tırmanılarak tepeye çıkıldı.
 - Su maskesi voxelSubdiv=2'de (küp 1.5) test edildi: kıyı çentiğinde ve dönemeçlerde delik yok.
 
 ## 2 Aralık 2026 — Island Cave mobil testi

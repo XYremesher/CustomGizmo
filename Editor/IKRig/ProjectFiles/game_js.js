@@ -2232,7 +2232,9 @@ export function startGame(CharacterClass) {
             grassMeshes.push(m);
             return m;
         });
-        _voxelDecor.forEach(tree => placeTreeRings(rings, tree));
+        // Trees exist only on the authored level; Island Cave has none, and
+        // _voxelDecor can still hold the last authored build's.
+        if (currentLevel === 'local_voxel') _voxelDecor.forEach(tree => placeTreeRings(rings, tree));
         [...meshes, ...rings].forEach(m => { m.instanceMatrix.needsUpdate = true; });
     }
     function buildGrass() {
@@ -2251,7 +2253,7 @@ export function startGame(CharacterClass) {
         const toggle = document.getElementById('toggle-grass');
         if (toggle && !toggle.checked) return;
         if (isGridVoxelLevel()) { rebuildInfiniteGrass(); return; }
-        if (currentLevel === 'local_voxel') { buildAuthoredVoxelGrass(); return; }
+        if (currentLevel === 'local_voxel' || currentLevel === 'local_island_cave') { buildAuthoredVoxelGrass(); return; }
         const total = Math.max(0, Math.round(window.grassCount));
         if (!total) return;
         // Square by default. On a forest level it also has to REACH the wood:
@@ -11943,8 +11945,14 @@ export function startGame(CharacterClass) {
     // The hang test passes r = 0 on purpose: a hanging body stands only
     // ledgeOffset (0.06) off the wall face, so any radius reaches into the
     // wall cell itself. Its centre is always in the air cell in front.
+    //
+    // OFF by default (panel: "Voxel climb headroom check"): refusing every
+    // ledge with rock overhead made working up a cliff of stacked cubes too
+    // hard. Without it, a climb into a gap too low to stand in is allowed
+    // again, and can end inside the rock.
+    window.voxelClimbHeadroom = false;
     function voxelColumnBlocked(x, z, bottomY, topY, r) {
-        if (!voxelGridLevel() || !voxelMeshBuilder.getMesh()) return false;
+        if (!window.voxelClimbHeadroom || !voxelGridLevel() || !voxelMeshBuilder.getMesh()) return false;
         const step = voxelMeshBuilder.cubeSize * 0.25;
         for (let y = bottomY; ; y += step) {
             const yy = Math.min(y, topY);
@@ -23238,7 +23246,9 @@ export function startGame(CharacterClass) {
         // spots where something blocks the ray too close to y=0), so
         // tufts were landing right on/through the water plane. Skip it
         // for this level rather than special-casing that assumption.
-        if (currentLevel === "local_water" || currentLevel === "local_island_cave") { clearGrass(); clearFlowers(); } else { buildGrass(); buildFlowers(); }
+        if (currentLevel === "local_water") { clearGrass(); clearFlowers(); }
+        else if (currentLevel === "local_island_cave") { buildGrass(); clearFlowers(); }
+        else { buildGrass(); buildFlowers(); }
     }
 
     async function populateLevelsAndLoad() {
@@ -23292,6 +23302,7 @@ export function startGame(CharacterClass) {
         islandCaveEffects.settings.radius = radius;
         islandCaveEffects.settings.backface = backface;
     }
+    document.getElementById('voxel-climb-headroom').addEventListener('change', e => { window.voxelClimbHeadroom = e.target.checked; });
     ['island-cave-overlay', 'island-cave-player-dither', 'island-cave-near-dither',
         'island-cave-plant-dither', 'island-cave-radius', 'island-cave-backface'].forEach(id => {
         document.getElementById(id).addEventListener('input', syncIslandCaveSettings);
