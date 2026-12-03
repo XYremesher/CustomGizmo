@@ -15126,6 +15126,10 @@ export function startGame(CharacterClass) {
             voxelMeshBuilder.sandFresh.set(c.key, 0);
         });
         voxelMeshBuilder.updateVoxels(removes, []);
+        // Same as the dig button: the Island Cave water mask and cave regions
+        // read the voxel map, and without this the cells just opened stayed
+        // "solid" to the mask - water was cut out of the fresh hole.
+        if (islandCaveEffects) islandCaveEffects.geometryChanged();
         removes.forEach(c => {
             const below = `${c.x},${c.y - 1},${c.z}`;
             if (voxelMeshBuilder.voxelBlockType.get(below) === 'soil') voxelMeshBuilder.grassGrowth.set(below, 0);
