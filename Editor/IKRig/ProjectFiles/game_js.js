@@ -26607,6 +26607,19 @@ export function startGame(CharacterClass) {
     // Ground-planting leg IK strength, faded to 0 while sliding so the slide
     // clip's own foot pose isn't overwritten - see its use in animate().
     let legIKBlend = 1;
+    // Leg IK for the landing, on ANY ground - the slope/bump gate below keeps
+    // it off flat ground, and a landing on flat ground needed it. Measured
+    // (forest path, 60fps steps, ankle height above the floor; idle = 0.000):
+    // Land.fbx's own crouch holds the ankles 0.03/0.05 off the ground, and the
+    // land -> idle crossfade, blending a crouch into a stand by rotation,
+    // drove them 0.034 INTO it. Both are exactly what planting fixes, and both
+    // live only between touchdown and the end of that crossfade - so that is
+    // the only window it runs in. Not every frame: IK on flat ground was
+    // tried before and erased the walk cycle's stepping (see the gate).
+    // landIKTimer: seconds of window left. landIKBlend: its weight, set to 1
+    // AT touchdown (feet must be down on contact, not eased toward it) and
+    // faded out over LEG_IK_FADE when the window ends.
+    let landIKTimer = 0, landIKBlend = 0;
     const SLIDE_ENTER_ANGLE = Math.PI * 0.22; // ~39.6deg
     const SLIDE_EXIT_ANGLE = Math.PI * 0.17; // ~30.6deg
     // Walking along a ramp's base line (nearly parallel to where it meets
@@ -34054,6 +34067,11 @@ export function startGame(CharacterClass) {
                         landingTimer = baseLandingAnimDuration * (1.0 + (Math.abs(yVelocity) - 5) * 0.2);
                         initialLandingTimer = landingTimer;
                     } else { landingTimer = 0; initialLandingTimer = 0; }
+                    // The landing clip, then the crossfade out of it (airFade).
+                    if (!char.isRagdoll && !landedInWater()) {
+                        landIKTimer = landingTimer + (window.airFade !== undefined ? window.airFade : 0.2);
+                        landIKBlend = 1;
+                    }
                 }
                 // Inside the landing branch, not after it: this is what stops
                 // a grounded character accumulating fall speed, and running it
@@ -34298,7 +34316,12 @@ export function startGame(CharacterClass) {
             // that hides the transition; a slide starts mid-stride.
             const LEG_IK_FADE = 0.12;
             legIKBlend += ((isSliding ? 0 : 1) - legIKBlend) * Math.min(1, delta / LEG_IK_FADE);
-            if ((isOnSlopeSurface || isOnBumpTerrain) && !isClimbingSlope && !isLedgeGrabbing && !isClimbingUp && legIKBlend > 0.01 && char.fbxModel) {
+            landIKTimer = Math.max(0, landIKTimer - delta);
+            if (!isGrounded) landIKTimer = 0;
+            landIKBlend += ((landIKTimer > 0 ? 1 : 0) - landIKBlend) * Math.min(1, delta / LEG_IK_FADE);
+            if (landIKBlend < 0.01) landIKBlend = 0;
+            const slopeOrBumpIK = isOnSlopeSurface || isOnBumpTerrain;
+            if ((slopeOrBumpIK || landIKBlend > 0) && !isClimbingSlope && !isLedgeGrabbing && !isClimbingUp && legIKBlend > 0.01 && char.fbxModel) {
                 // leftFootHit/rightFootHit and _leftFootIKTarget/
                 // _rightFootIKTarget were already computed once this same
                 // frame by the foot-boost block above (near wasGrounded) -
@@ -34314,7 +34337,24 @@ export function startGame(CharacterClass) {
                 // formula already gave) were tried and rejected in favor
                 // of just this - the first version that actually read
                 // well while climbing.
-                const legIKWeight = THREE.MathUtils.clamp(1.0 - effectiveMoveMag, 0.35, 1.0) * legIKBlend;
+                // Landing-only IK has no 0.35 floor: walking straight out of a
+                // landing hands the feet back to the walk cycle at once instead
+                // of holding a third of each step to the ground.
+                const legIKWeight = slopeOrBumpIK
+                    ? THREE.MathUtils.clamp(1.0 - effectiveMoveMag, 0.35, 1.0) * legIKBlend
+                    : THREE.MathUtils.clamp(1.0 - effectiveMoveMag, 0.0, 1.0) * legIKBlend * landIKBlend;
+                // Landing-only: plant straight DOWN from where this frame's
+                // animation put each foot. The targets were found under last
+                // frame's foot - already moved by last frame's IK - and while
+                // the land -> idle crossfade raises the hips, the animated foot
+                // swings in under them and that stale point is left behind.
+                // Measured: target 0.000, weight 1, ankle still 0.049 up - the
+                // hip-to-target distance had passed upperLen + lowerLen
+                // (0.586), so the solve straightened the leg and fell short.
+                if (!slopeOrBumpIK) {
+                    if (leftValid) { char.lFootBone.getWorldPosition(_footWorldPosScratch); _leftFootIKTarget.x = _footWorldPosScratch.x; _leftFootIKTarget.z = _footWorldPosScratch.z; }
+                    if (rightValid) { char.rFootBone.getWorldPosition(_footWorldPosScratch); _rightFootIKTarget.x = _footWorldPosScratch.x; _rightFootIKTarget.z = _footWorldPosScratch.z; }
+                }
                 char.applyLegIK(leftValid ? _leftFootIKTarget : null, rightValid ? _rightFootIKTarget : null, legIKWeight);
             }
 

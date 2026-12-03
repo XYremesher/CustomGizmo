@@ -5956,8 +5956,22 @@ updateClimbing(delta) {
                 // Consumed by the first fadeToAction call after this, and by
                 // that call only - see the ease block at the end of it.
                 this._wantApexEase = _atApex;
+                // Touchdown gets its own, much shorter fade. Land.fbx is 0.3s
+                // played at landSpeed 2.4 = 0.125s of real time, so under the
+                // chain's 0.2s airFade the clip clamped at its end while the
+                // blend had reached only 0.125/0.2 = 62% - the whole crouch was
+                // played with at least 38% of fall's TUCKED legs mixed in.
+                // Measured on flat ground: ankles 0.23/0.30m above the floor at
+                // contact, still 0.03-0.05 when the crouch ended - the feet
+                // never reached the ground (leg IK is off on flat ground, so
+                // nothing else planted them). Land's first frame is the contact
+                // pose itself (hips 97 vs idle 94, legs straight), so a short
+                // fade puts the feet down at once; it must stay well under the
+                // clip's 0.125s or the same thing happens again.
+                const _enteringLand = state === 'landing' && _prevClip !== 'land';
                 const dur = forceSnap ? 0
                     : _atApex ? (window.apexFade !== undefined ? window.apexFade : 0.15)
+                    : _enteringLand ? (window.landFade !== undefined ? window.landFade : 0.04)
                     : (_inJumpChain && window.airFade !== undefined ? window.airFade : 0.2);
                 let isPunching = window.combat && window.combat.punchState > 0;
 
