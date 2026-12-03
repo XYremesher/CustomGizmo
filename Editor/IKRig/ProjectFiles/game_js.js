@@ -11917,7 +11917,13 @@ export function startGame(CharacterClass) {
         if (label) console.log(`[ledge-debug] ${label} CLEAR`, 'checkBox', _hangBox.min.toArray(), _hangBox.max.toArray(), 'excluded were', excludeObj && (excludeObj.name || excludeObj.uuid), excludeObj2 && (excludeObj2.name || excludeObj2.uuid));
         return true;
     }
-    window._climbClearance = { hang: isHangPositionClear, stand: isStandPositionClear, path: climbPathBlocked, column: voxelColumnBlocked, state: () => ({ grab: isLedgeGrabbing, up: isClimbingUp, ledgeY: ledgeTarget.y }) };
+    window._climbClearance = { hang: isHangPositionClear, stand: isStandPositionClear, path: climbPathBlocked, column: voxelColumnBlocked, state: () => {
+        const f = new THREE.Vector3(0, 0, 1).applyQuaternion(char.group.quaternion);
+        const sx = ledgeTarget.x + f.x * 0.25, sz = ledgeTarget.z + f.z * 0.25, fy = ledgeTarget.y + 0.05;
+        return { grab: isLedgeGrabbing, up: isClimbingUp, ledge: ledgeTarget.toArray(), pos: char.group.position.toArray(), fwd: [f.x, f.z],
+            standBox: isVerticalSpaceClear(sx, fy, fy + 1.8, sz, null, null, null), standVoxel: !voxelColumnBlocked(sx, sz, fy + LEDGE_CELL_CLEAR, fy + 1.8, 0.3),
+            pathVoxel: !climbPathBlocked(char.group.position.x, char.group.position.z, ledgeTarget.y) };
+    }, setTheta: t => { cameraTheta = t; } };
     function findNearestObstacle(x, y, z, maxDist) {
         const point = new THREE.Vector3(x, y, z);
         for (let k = 0; k < collidables.length; k++) {
@@ -11953,15 +11959,24 @@ export function startGame(CharacterClass) {
     // just the stand spot. Under an overhang the stand spot can be clear
     // while the way to it runs through the rock above you - that is the
     // "narrow hole" the player was pulled through and fell inside.
+    //
+    // Both tests above the ledge start LEDGE_CELL_CLEAR over it, not at the
+    // feet. The ledge point is where the top ray hit, and near the edge that
+    // is on the bevel - measured 0.17 below the cell top on every Island
+    // Cave ledge - so a sample at ledge + 0.1 was still inside the ledge's
+    // own cube and every climb was refused. 0.4 clears a bevel of up to
+    // 0.3; nothing can hide in the skipped strip, since the cell above the
+    // ledge is at least 1.5 tall and is sampled further up anyway.
+    const LEDGE_CELL_CLEAR = 0.4;
     function climbPathBlocked(hangX, hangZ, ledgeY) {
-        return voxelColumnBlocked(hangX, hangZ, ledgeY + 0.1, ledgeY + 1.8, 0);
+        return voxelColumnBlocked(hangX, hangZ, ledgeY + LEDGE_CELL_CLEAR, ledgeY + 1.8, 0);
     }
     function isHangPositionClear(x, groupY, z, excludeObj, excludeObj2) {
         if (voxelColumnBlocked(x, z, groupY + 0.1, groupY + 1.85 + 0.15, 0)) return false;
         return isVerticalSpaceClear(x, groupY, groupY + 1.85 + 0.15, z, excludeObj, excludeObj2, 'HANG');
     }
     function isStandPositionClear(x, feetY, z, excludeObj, excludeObj2, debug = true) {
-        if (voxelColumnBlocked(x, z, feetY + 0.05, feetY + 1.8, 0.3)) return false;
+        if (voxelColumnBlocked(x, z, feetY + LEDGE_CELL_CLEAR, feetY + 1.8, 0.3)) return false;
         return isVerticalSpaceClear(x, feetY, feetY + 1.8, z, excludeObj, excludeObj2, debug ? 'STAND' : null);
     }
 
