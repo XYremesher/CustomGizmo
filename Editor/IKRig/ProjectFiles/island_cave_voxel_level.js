@@ -130,7 +130,11 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
     // not deleted; the panel's "Cave overlay" box turns it back on. While it is
     // off, the round player cut (uCaveOcclusion) runs inside caves too.
     const settings = { overlay: false, player: true, near: false, plants: true, radius: 0.34, backface: 0.5,
-        insideScale: 1.35, climbMargin: 1.0, heldGap: 0.8, heldDepthPad: 0.5 };
+        insideScale: 1.35, climbMargin: 1.0, heldGap: 0.8, heldDepthPad: 0.5,
+        // Cone cut: a world-space radius coneBase at the player, growing by
+        // coneSlope per unit toward the camera, so rock just above a player
+        // deep in a pit opens wide while the rock beside them stays.
+        coneBase: 0.6, coneSlope: 0.7, coneMax: 0.8 };
     const bayer = `
         float caveBayer(vec2 p) {
             float x = mod(p.x, 4.0), y = mod(p.y, 4.0);
@@ -139,6 +143,10 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
             return (4.0 * hi + lo) / 16.0;
         }`;
     uniforms.uCaveRadius = { value: settings.radius };
+    uniforms.uCaveConeBase = { value: settings.coneBase };
+    uniforms.uCaveConeSlope = { value: settings.coneSlope };
+    uniforms.uCaveConeMax = { value: settings.coneMax };
+    uniforms.uCaveScreenScale = { value: 1.5 };   // 2 tan(fov / 2), set per frame
     // How much nearer the camera than the player a surface must be before the
     // player cut may remove it. 0.05 normally; settings.climbMargin while
     // holding/climbing terrain, which used to switch the cut off outright -
@@ -156,6 +164,14 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
         uniform float uCavePlayerDistance, uCaveOcclusion, uCaveOverlay;
         uniform float uCaveNearEnabled, uCavePlayerEnabled, uCavePlantsEnabled, uCaveRadius;
         uniform float uCavePlantOcclusion, uCaveHeldTerrain, uCaveBackface, uCavePortalOpen, uCaveDepthMargin;
+        uniform float uCaveConeBase, uCaveConeSlope, uCaveConeMax, uCaveScreenScale;
+        // Screen radius (screen-height units) of the cut at a fragment this
+        // far from the camera: the cone's world radius there, projected, and
+        // never under the per-frame uCaveRadius.
+        float caveConeRadius(float dist) {
+            float worldR = uCaveConeBase + max(uCavePlayerDistance - dist, 0.0) * uCaveConeSlope;
+            return min(max(uCaveRadius, worldR / max(dist * uCaveScreenScale, 0.001)), max(uCaveConeMax, uCaveRadius));
+        }
         uniform mat4 uCaveWorldToLocal;
         uniform sampler2D uCavePortals;
         uniform int uCavePortalCount;
@@ -165,16 +181,25 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
         float caveDistance = distance(cameraPosition, vCaveWorld);
         float caveNear = 1.0 - smoothstep(1.0, 2.3, caveDistance);
         if (uCaveNearEnabled > 0.5 && caveNear > 0.01 && caveNear >= caveBayer(gl_FragCoord.xy)) discard;`;
-    const playerCut = isPlant => `
-        if (uCavePlayerEnabled > 0.5 && ${isPlant ? 'uCavePlantsEnabled > 0.5 && uCavePlantOcclusion' : 'uCaveOcclusion'} > 0.01 && caveDistance < uCavePlayerDistance - uCaveDepthMargin) {
+    // kind: 'terrain' (cut while rock hides the player), 'plant' (while a
+    // plant does), 'decor' (grass, flowers, trees: while either does).
+    const playerCut = kind => {
+        const occlusion = kind === 'terrain' ? 'uCaveOcclusion'
+            : kind === 'plant' ? '(uCavePlantsEnabled > 0.5 ? uCavePlantOcclusion : 0.0)'
+            : 'max(uCaveOcclusion, uCavePlantsEnabled > 0.5 ? uCavePlantOcclusion : 0.0)';
+        const soft = kind === 'terrain' ? ['0.35', '0.95'] : ['0.85', '1.35'];
+        return `
+        if (uCavePlayerEnabled > 0.5 && ${occlusion} > 0.01 && caveDistance < uCavePlayerDistance - uCaveDepthMargin) {
             vec2 diff = (gl_FragCoord.xy - uCavePlayerScreen) / max(uCaveResolution.y, 1.0);
             float d = length(diff);
+            float r = caveConeRadius(caveDistance);
             float depth = 1.0 - smoothstep(uCavePlayerDistance - uCaveDepthMargin - 0.45, uCavePlayerDistance - uCaveDepthMargin, caveDistance);
             float height = smoothstep(uCavePlayer.y - 0.25, uCavePlayer.y + 0.15, vCaveWorld.y);
-            float cut = (1.0 - smoothstep(uCaveRadius * ${isPlant ? '0.85, uCaveRadius * 1.35' : '0.35, uCaveRadius * 0.95'}, d))
-                * ${isPlant ? '1.0 * uCavePlantOcclusion' : '0.85 * uCaveOcclusion'} * height * depth;
+            float cut = (1.0 - smoothstep(r * ${soft[0]}, r * ${soft[1]}, d))
+                * ${kind === 'terrain' ? '0.85' : '1.0'} * ${occlusion} * height * depth;
             if (cut > 0.01 && cut >= caveBayer(gl_FragCoord.xy)) discard;
         }`;
+    };
     const portalCut = `
         if (uCaveOverlay * uCavePortalOpen > 0.01) {
             vec3 origin = (uCaveWorldToLocal * vec4(cameraPosition, 1.0)).xyz;
@@ -251,12 +276,16 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
                 .replace('#include <common>', `#include <common>
                     varying vec3 vCaveWorld;`)
                 .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
-                    vCaveWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+                    vec4 cavePosition = vec4(transformed, 1.0);
+                    #ifdef USE_INSTANCING
+                    cavePosition = instanceMatrix * cavePosition;
+                    #endif
+                    vCaveWorld = (modelMatrix * cavePosition).xyz;`);
             shader.fragmentShader = shader.fragmentShader
                 .replace('#include <common>', `#include <common>\n${declarations}\n${mode === 'overlay' ? overlayDeclarations : ''}`)
                 .replace('#include <dithering_fragment>', `#include <dithering_fragment>
                     ${nearCut}
-                    ${mode === 'terrain' ? portalCut + playerCut(false) : mode === 'plant' ? portalCut + playerCut(true) : ''}
+                    ${mode === 'terrain' ? portalCut + playerCut('terrain') : mode === 'plant' ? portalCut + playerCut('plant') : mode === 'decor' ? playerCut('decor') : ''}
                     ${mode === 'terrain' ? 'if (!gl_FrontFacing) gl_FragColor.rgb *= uCaveBackface;' : ''}
                     ${mode === 'overlay' ? `
                     float caveAlpha = uCaveOverlay * caveEdgeFade();
@@ -302,12 +331,44 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
         .replace('void main() {', `void main() {\n${nearCut}`);
     water.material.needsUpdate = true;
 
+    // Grass, flowers and trees come from the game's shared materials, which
+    // other levels use too: each source material gets ONE decorated clone
+    // here (onBeforeCompile and userData carried over by reference, since
+    // clone() drops the one and deep-copies the other), and only this
+    // level's meshes are pointed at it.
+    const decorClones = new Map();
+    const decorDone = new WeakSet();
+    function decorClone(material) {
+        let clone = decorClones.get(material);
+        if (!clone) {
+            clone = material.clone();
+            clone.onBeforeCompile = material.onBeforeCompile;
+            clone.customProgramCacheKey = material.customProgramCacheKey;
+            clone.userData = material.userData;
+            decorate(clone, 'decor');
+            decorClones.set(material, clone);
+        }
+        return clone;
+    }
+    function decorateDecor(object, occluder) {
+        if (decorDone.has(object)) return;
+        decorDone.add(object);
+        object.traverse(child => {
+            if (!child.isMesh || !child.material) return;
+            child.material = Array.isArray(child.material) ? child.material.map(decorClone) : decorClone(child.material);
+        });
+        // Trees also count as occluders for the plant ray.
+        if (occluder) plantObjects.push(object);
+    }
+
     let caveRegions = findCaveRegions(voxelBuilder.voxels);
     let activeRegion = null;
     let portalTexture = null;
     let portalData = null;
     let visiblePortalIndices = [];
     const localPlayer = new THREE.Vector3();
+    const heldFacing = new THREE.Vector3();
+    const heldOffset = new THREE.Vector3();
     const localCamera = new THREE.Vector3();
     const portalFrustum = new THREE.Frustum();
     const portalProjection = new THREE.Matrix4();
@@ -506,6 +567,7 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
         isOverlayVisible() {
             return uniforms.uCaveOverlay.value > 0.01;
         },
+        decorateDecor,
         // Debug read-out for the player cut (headless checks).
         cutState() {
             return { radius: uniforms.uCaveRadius.value, occlusion: uniforms.uCaveOcclusion.value, margin: uniforms.uCaveDepthMargin.value, exitGap: lastExitGap };
@@ -548,7 +610,21 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
                 // exit) ends at the player when it is that rock, so it is
                 // dropped, and the cut's depth stops in front of its entry.
                 // Any other rock further out still gets the cut.
-                if (holding && hits.length >= 2 && distance - hits[hits.length - 1].distance < settings.heldGap) {
+                // "Ends at the player" is tested two ways. Close to it
+                // (heldGap) covers views from the wall side; from the side
+                // the ray grazes the wall and leaves it metres away, but
+                // still ON the wall face the player hangs on - the plane
+                // through the hang spot facing back along the character.
+                let heldExit = false;
+                if (holding && hits.length >= 2) {
+                    const exit = hits[hits.length - 1];
+                    heldFacing.set(0, 0, 1).applyQuaternion(char.group.quaternion).setY(0).normalize();
+                    heldOffset.subVectors(exit.point, char.group.position);
+                    const plane = heldOffset.dot(heldFacing);   // + = into the wall
+                    heldExit = distance - exit.distance < settings.heldGap
+                        || (plane > -0.3 && plane < 0.6 && heldOffset.y > -2.5 && heldOffset.y < 2.0);
+                }
+                if (heldExit) {
                     heldEntry = hits[hits.length - 2].distance;
                     hits.length -= 2;
                 }
@@ -594,6 +670,10 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
             // - settings.radius * insideScale with the camera inside a voxel,
             //   where everything on screen is rock.
             const halfFov = THREE.MathUtils.degToRad(camera.fov || 75) * 0.5;
+            uniforms.uCaveScreenScale.value = 2 * Math.tan(halfFov);
+            uniforms.uCaveConeBase.value = settings.coneBase;
+            uniforms.uCaveConeSlope.value = settings.coneSlope;
+            uniforms.uCaveConeMax.value = settings.coneMax;
             const silhouette = Math.min(settings.radius,
                 0.7 / (Math.max(distance, 0.5) * 2 * Math.tan(halfFov) * 0.35));
             const cameraInside = voxelBuilder.voxels.has(cameraCell);
@@ -687,6 +767,7 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
             overlayMaterial.dispose();
             terrain.material.dispose();
             water.material.dispose();
+            decorClones.forEach(material => material.dispose());
         }
     };
 }
@@ -786,9 +867,12 @@ export function buildIslandCaveVoxelLevel({ THREE, voxelBuilder, levelGroup, col
     const down = new THREE.Vector3(0, -1, 0);
     const normal = new THREE.Vector3();
     const worldScale = cubeSize * ISLAND_SCALE;
-    raycaster.set(new THREE.Vector3(0, bounds.max.y + 5, 3.2 * worldScale), down);
+    // Spawn on the top of the main hill (island units: its centre is at
+    // z -0.35), left of the stair shaft at cells x 2..3.
+    const spawnX = -1.0 * worldScale, spawnZ = -0.35 * worldScale;
+    raycaster.set(new THREE.Vector3(spawnX, bounds.max.y + 5, spawnZ), down);
     const spawnHit = raycaster.intersectObject(terrain, false)[0];
-    char.group.position.set(0, spawnHit ? spawnHit.point.y + 0.52 : lift + 0.52, 3.2 * worldScale);
+    char.group.position.set(spawnX, spawnHit ? spawnHit.point.y + 0.52 : lift + 0.52, spawnZ);
     char.group.rotation.y = Math.PI;
     if (windowObject.resetPlayerMomentum) windowObject.resetPlayerMomentum();
 

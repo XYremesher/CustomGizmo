@@ -1,0 +1,15 @@
+// What's new, shown by the small "i" button (see #info-btn in ClimbGame.html).
+// Newest FIRST: add each new entry at the top of the list. Time is local
+// (Europe/Istanbul), "YYYY-MM-DD HH:MM".
+window.PP_CHANGELOG = [
+    { time: '2026-12-03 16:40', text: 'Island Cave: oyun adanın tepesinde başlıyor. Tepelerde ağaç öbekleri ve çiçekler var. Delik koni şeklinde: karaktere yakın kaya dar, kameraya doğru genişliyor. Çim, çiçek ve ağaçlar da delikte dither oluyor. ENEMY butonu ve authored voxel B\'si geldi. Tutunduğun kaya her açıdan delinmiyor. Bu "i" butonu eklendi.' },
+    { time: '2026-12-03 16:27', text: 'Island Cave: çim; mağaradan tepeye 8 basamaklı merdiven ve tavanda şaft. Tepede kaya varken tırmanmayı engelleme artık panelde seçenek (varsayılan kapalı).' },
+    { time: '2026-12-03 16:06', text: 'Asılırken tutunduğun kaya artık delinmiyor; delik o kayanın önünde bitiyor.' },
+    { time: '2026-12-03 16:00', text: 'Ledge\'de climb yapamama düzeltildi (kontrol pahın içinden örnekliyordu).' },
+    { time: '2026-12-03 15:54', text: 'Voxel\'e asılıp tırmanınca kayanın içine düşme engellendi. Delik yarıçapı, araya giren kayanın oyuncuya uzaklığına göre ayarlanıyor.' },
+    { time: '2026-12-03 15:17', text: 'Zıplamadan inişte ayaklar: kısa iniş geçişi ve iniş anında bacak IK.' },
+    { time: '2026-12-03 15:04', text: 'Ambush zemini kırınca su maskesi güncelleniyor.' },
+    { time: '2026-12-03 14:45', text: 'Mağara overlay\'i varsayılan kapalı; mağarada da yuvarlak delik.' },
+    { time: '2026-12-03 14:14', text: 'Su maskesi duvar içinde yalnızca bevel pahlarında pay bırakıyor.' },
+    { time: '2026-12-03 12:35', text: 'Dönemeçlerdeki su delikleri ve kazmadan sonra FPS düşüşü (BVH kaybı) düzeltildi.' },
+];

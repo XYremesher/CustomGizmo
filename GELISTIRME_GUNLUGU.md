@@ -1,5 +1,14 @@
 # Geliştirme Günlüğü
 
+## 3 Aralık 2026 (akşam) — Island Cave: tepe, ağaçlar, koni deliği
+
+- Spawn ana tepenin üstünde. Tepelerde ağaç öbekleri (5 öbek, öbek başına birkaç ağaç, her biri ayrı bir küpte), çiçekler ve çim var.
+- Oyuncu deliği koni şeklinde: karakterde dünya yarıçapı 0.6, kameraya doğru birim başına 0.7 büyüyor, ekranda en fazla 0.8. Kuyu dibindeki karakterde ağız geniş açılıyor.
+- Çim, çiçek ve ağaçlar delikte kesiliyor. Ağaçlar kendileri de engel sayılıyor. Paylaşılan malzemeler bozulmasın diye her kaynak malzemeden tek bir kopya süsleniyor.
+- Island artık voxel seviyesi sayılıyor: authored seviyedeki B, ENEMY butonu ve buton yığını geliyor, JUMP butonu authored'daki gibi gizli.
+- Tutunulan kaya artık her açıdan tanınıyor: ışın kayadan duvar düzleminde çıkıyorsa o kaya tutunulan kaya sayılıyor.
+- Oyunda "i" butonu: yenilikler listesi, en yeni üstte, saatli (changelog.js).
+
 ## 3 Aralık 2026 — Su boşlukları ve kazma sonrası FPS düşüşü
 
 - Sorunlar headless Chrome'da yeniden üretildi: kıyıya su seviyesinde bir çentik kazılıp oyuncu içine yerleştirildi, ekran görüntüleri ve CPU profili alındı.

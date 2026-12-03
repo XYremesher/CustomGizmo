@@ -15018,7 +15018,10 @@ export function startGame(CharacterClass) {
             _rubble.splice(i, 1);
         }
     }
-    const onVoxelLevel = () => (currentLevel === 'local_voxel' || isGridVoxelLevel()) && !!voxelMeshBuilder.getMesh();
+    // Island Cave counts: it takes the authored level's controls (voxel B,
+    // ENEMY, the Map/B/Pickaxe stack) rather than the old build button.
+    const onVoxelLevel = () => (currentLevel === 'local_voxel' || currentLevel === 'local_island_cave' || isGridVoxelLevel())
+        && !!voxelMeshBuilder.getMesh();
 
     // Inside the middle of the screen and not behind terrain.
     const _seeP = new THREE.Vector3(), _seeD = new THREE.Vector3(), _seeRay = new THREE.Raycaster();
@@ -16315,6 +16318,56 @@ export function startGame(CharacterClass) {
             }
         }
         return true;
+    }
+    // Island Cave: trees in clumps on the hill tops. Clump centres are flat
+    // soil column tops at least ISLAND_CLUMP_GAP cells apart; each takes a
+    // tree on a few flat tops within a cell of it, one per cell (a cube is
+    // 3 m, about a canopy). Not on stone, not over the stair shaft (x 2..3),
+    // not within 3 cells of the spawn. Waits for the tree model if needed.
+    const ISLAND_CLUMPS = 5, ISLAND_CLUMP_GAP = 4;
+    let _islandDecorTick = 0;
+    function scatterIslandTreeClumps(tries = 0) {
+        if (currentLevel !== 'local_island_cave') return;
+        if (!treeModel) { if (tries < 40) setTimeout(() => scatterIslandTreeClumps(tries + 1), 500); return; }
+        const vb = voxelMeshBuilder, mesh = vb.getMesh();
+        if (!mesh) return;
+        const cs = vb.cubeSize, off = mesh.parent.position;
+        const tops = new Map();
+        for (const key of vb.voxels.keys()) {
+            const [x, y, z] = key.split(',').map(Number);
+            const c = x + ',' + z;
+            if (!tops.has(c) || y > tops.get(c)[1]) tops.set(c, [x, y, z]);
+        }
+        const sp = char.group.position;
+        const spawnCell = [Math.round((sp.x - off.x) / cs), Math.round((sp.z - off.z) / cs)];
+        const ok = ([x, y, z]) => vb.surfaceKind(`${x},${y},${z}`) !== 'stone'
+            && (y + 0.5) * cs + off.y > window._voxelWaterY + 1
+            && !(x >= 1 && x <= 4 && z >= -5 && z <= 1)
+            && Math.hypot(x - spawnCell[0], z - spawnCell[1]) > 3
+            && voxelFlatAt(x, y, z);
+        const cands = [...tops.values()].filter(ok);
+        // Highest first, shuffled within a height, so clumps sit on the tops.
+        cands.sort((a, b) => (b[1] - a[1]) || (Math.random() - 0.5));
+        const centres = [];
+        for (const c of cands) {
+            if (centres.length >= ISLAND_CLUMPS) break;
+            if (centres.every(o => Math.hypot(o[0] - c[0], o[2] - c[2]) >= ISLAND_CLUMP_GAP)) centres.push(c);
+        }
+        for (const [cx, , cz] of centres) {
+            for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+                if ((dx || dz) && Math.random() > 0.45) continue;
+                const t = tops.get((cx + dx) + ',' + (cz + dz));
+                if (!t || !ok(t)) continue;
+                const [x, y, z] = t;
+                const jitter = cs * 0.2;
+                const px = x * cs + off.x + (Math.random() - 0.5) * jitter, pz = z * cs + off.z + (Math.random() - 0.5) * jitter;
+                const scale = THREE.MathUtils.lerp(window.forestMinScale, window.forestMaxScale, Math.random());
+                const tree = spawnStandaloneTree(px, pz, Math.random() * Math.PI * 2, scale, (y + 0.5) * cs + off.y);
+                if (!tree) continue;
+                _voxelDecor.push(tree);
+                if (vb.surfaceKind(`${x},${y},${z}`) === 'sand') { markSandTree(tree); vb.soilUnder(x, y, z); }
+            }
+        }
     }
     function scatterVoxelTrees(root, budget, avoid) {
         if (!treeModel) return;
@@ -23204,6 +23257,7 @@ export function startGame(CharacterClass) {
                 };
             }
             ground.visible = false;
+            _voxelDecor = [];
             islandCaveEffects = buildIslandCaveVoxelLevel({
                 THREE, voxelBuilder: voxelMeshBuilder, levelGroup, collidables, char, star, threeTone,
                 waterBody: defaultWaterBody, linkWaterMeshToBody, applyShorelineFoam,
@@ -23247,7 +23301,7 @@ export function startGame(CharacterClass) {
         // tufts were landing right on/through the water plane. Skip it
         // for this level rather than special-casing that assumption.
         if (currentLevel === "local_water") { clearGrass(); clearFlowers(); }
-        else if (currentLevel === "local_island_cave") { buildGrass(); clearFlowers(); }
+        else if (currentLevel === "local_island_cave") { buildGrass(); buildFlowers(); scatterIslandTreeClumps(); }
         else { buildGrass(); buildFlowers(); }
     }
 
@@ -35053,6 +35107,14 @@ export function startGame(CharacterClass) {
         if (!isLedgeGrabbing && !isClimbingUp) ledgeWallObject = null;
         if (islandCaveEffects) {
             const target = window.pixelEffectEnabled ? renderPixelatedPass.beautyRenderTarget : null;
+            // Scattered decor joins the cut as it appears (flowers and trees
+            // load asynchronously); decorateDecor skips what it has seen.
+            if ((_islandDecorTick -= delta) <= 0) {
+                _islandDecorTick = 0.5;
+                grassMeshes.forEach(m => islandCaveEffects.decorateDecor(m, false));
+                flowerMeshes.forEach(m => islandCaveEffects.decorateDecor(m, false));
+                _voxelDecor.forEach(t => islandCaveEffects.decorateDecor(t, true));
+            }
             islandCaveEffects.update(activeCamera, renderer, delta, target, ledgeWallObject);
             islandCaveEffects.updateVoxelMask(scene);
         }
