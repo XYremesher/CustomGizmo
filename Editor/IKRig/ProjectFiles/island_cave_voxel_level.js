@@ -89,7 +89,7 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
     // not deleted; the panel's "Cave overlay" box turns it back on. While it is
     // off, the round player cut (uCaveOcclusion) runs inside caves too.
     const settings = { overlay: false, player: true, near: false, plants: true, radius: 0.34, backface: 0.5,
-        insideScale: 1.35, climbMargin: 1.0 };
+        insideScale: 1.35, climbMargin: 1.0, heldGap: 0.8, heldDepthPad: 0.5 };
     const bayer = `
         float caveBayer(vec2 p) {
             float x = mod(p.x, 4.0), y = mod(p.y, 4.0);
@@ -490,17 +490,30 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
             const distance = direction.length();
             uniforms.uCavePlayerDistance.value = distance;
             let occluded = false, plantOccluded = false, portalNeeded = false, blockedView = false, exitGap = 0;
+            const holding = heldObject === terrain;
+            let heldEntry = -1;
             if (distance > 0.05) {
                 raycaster.set(camera.position, direction.multiplyScalar(1 / distance));
                 raycaster.far = distance - 0.05;
                 // Terrain is DoubleSide, so the hits include the occluder's far
                 // faces: the last one is where the view comes back out of rock.
                 const hits = raycaster.intersectObject(terrain, false);
+                blockedView = hits.length > 0;
+                portalNeeded = blockedView;
+                // Hanging on terrain, the rock you hold is right in front of
+                // the camera whenever it looks at you from the wall side, and
+                // it is not an occluder to cut through: cutting it dithers the
+                // very spot you are holding. The ray's last rock run (entry,
+                // exit) ends at the player when it is that rock, so it is
+                // dropped, and the cut's depth stops in front of its entry.
+                // Any other rock further out still gets the cut.
+                if (holding && hits.length >= 2 && distance - hits[hits.length - 1].distance < settings.heldGap) {
+                    heldEntry = hits[hits.length - 2].distance;
+                    hits.length -= 2;
+                }
                 const blocked = hits.length > 0;
-                blockedView = blocked;
                 exitGap = blocked ? distance - hits[hits.length - 1].distance : 0;
                 if (!inCave || !settings.overlay) occluded = blocked;
-                portalNeeded = blocked;
                 if (settings.player && settings.plants) {
                     plantOccluded = raycaster.intersectObjects(plantObjects, true).length > 0;
                 }
@@ -517,7 +530,14 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
             uniforms.uCaveOcclusion.value += ((occluded ? 1 : 0) - uniforms.uCaveOcclusion.value) * fade;
             uniforms.uCavePlantOcclusion.value += ((plantOccluded ? 1 : 0) - uniforms.uCavePlantOcclusion.value) * fade;
             uniforms.uCaveHeldTerrain.value = heldObject === terrain ? 1 : 0;
-            uniforms.uCaveDepthMargin.value = heldObject === terrain ? settings.climbMargin : 0.05;
+            // Depth margin: 0.05 normally. Holding terrain, everything from
+            // the held rock's entry on is kept (+ heldDepthPad for the face
+            // around the ray being nearer at the cut's edge, and the 0.45
+            // shader fade); climbMargin if the ray did not cross that rock.
+            const marginTarget = !holding ? 0.05
+                : heldEntry >= 0 ? Math.max(settings.climbMargin, distance - heldEntry + settings.heldDepthPad)
+                : settings.climbMargin;
+            uniforms.uCaveDepthMargin.value += (marginTarget - uniforms.uCaveDepthMargin.value) * fade;
             uniforms.uCaveNearEnabled.value = settings.near ? 1 : 0;
             uniforms.uCavePlayerEnabled.value = settings.player ? 1 : 0;
             uniforms.uCavePlantsEnabled.value = settings.plants ? 1 : 0;
