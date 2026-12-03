@@ -11980,6 +11980,39 @@ export function startGame(CharacterClass) {
     function climbPathBlocked(hangX, hangZ, ledgeY) {
         return voxelColumnBlocked(hangX, hangZ, ledgeY + LEDGE_CELL_CLEAR, ledgeY + 1.8, 0);
     }
+    // How much further out than the reference hit the held wall reaches
+    // along the hanging body. The hang is placed off ONE chest-height hit,
+    // which is right for a vertical wall. A wall that leans outward going down
+    // (the rounded Island Cave rock does, about 0.1 per metre) then reaches
+    // past that hit lower down, so the hips and legs hang inside the rock
+    // and the player cut opens on the body. Measured on one such ledge: the
+    // chest hit was 0.1 inside the grid face, the face at hip height 0.15
+    // further out than that.
+    // Four horizontal rays into the wall from 1 m out, from hip to head
+    // height (groupY + HANG_PROBE_HEIGHTS), only against the wall object
+    // itself. Returns the largest outward step past the reference plane,
+    // capped at HANG_MAX_PUSH so the hands can still reach the lip.
+    // 0 for a vertical or inward-leaning wall, so ordinary levels are
+    // unchanged.
+    const HANG_PROBE_HEIGHTS = [0.35, 0.75, 1.15, 1.55];
+    const HANG_MAX_PUSH = 0.35;
+    const _hangProbeRay = new THREE.Raycaster();
+    const _hangProbeFrom = new THREE.Vector3();
+    const _hangProbeDir = new THREE.Vector3();
+    function hangWallBulge(refPoint, n, groupY, wallObj) {
+        // window.hangBulgeOff = true restores the single chest-hit placement.
+        if (!wallObj || window.hangBulgeOff) return 0;
+        _hangProbeDir.set(-n.x, 0, -n.z);
+        _hangProbeRay.far = 2.0;
+        let bulge = 0;
+        for (const h of HANG_PROBE_HEIGHTS) {
+            _hangProbeFrom.set(refPoint.x + n.x, groupY + h, refPoint.z + n.z);
+            _hangProbeRay.set(_hangProbeFrom, _hangProbeDir);
+            const hit = _hangProbeRay.intersectObject(wallObj, true)[0];
+            if (hit) bulge = Math.max(bulge, 1.0 - hit.distance);
+        }
+        return Math.min(bulge, HANG_MAX_PUSH);
+    }
     function isHangPositionClear(x, groupY, z, excludeObj, excludeObj2) {
         if (voxelColumnBlocked(x, z, groupY + 0.1, groupY + 1.85 + 0.15, 0)) return false;
         return isVerticalSpaceClear(x, groupY, groupY + 1.85 + 0.15, z, excludeObj, excludeObj2, 'HANG');
@@ -32419,8 +32452,11 @@ export function startGame(CharacterClass) {
             if (wallHits.length > 0 && wallHits[0].distance < 1.0) {
                 ledgeWallObject = wallHits[0].object;
                 const n = wallHits[0].face.normal.clone().transformDirection(wallHits[0].object.matrixWorld).setY(0).normalize();
-                char.group.position.x = wallHits[0].point.x + n.x * ledgeOffset;
-                char.group.position.z = wallHits[0].point.z + n.z * ledgeOffset;
+                // Out past any part of the wall that leans toward the body
+                // (see hangWallBulge).
+                const out = ledgeOffset + hangWallBulge(wallHits[0].point, n, char.group.position.y, wallHits[0].object);
+                char.group.position.x = wallHits[0].point.x + n.x * out;
+                char.group.position.z = wallHits[0].point.z + n.z * out;
                 char.group.lookAt(_tempVec3.copy(char.group.position).sub(n));
             }
 
@@ -34314,9 +34350,10 @@ export function startGame(CharacterClass) {
                     const maxLedgeY = char.group.position.y
                         + (grabFromGround ? groundReach : remainingRise + 1.85);
                     if (lH.length > 0 && lH[0].point.y > char.group.position.y && lH[0].point.y < maxLedgeY && !voxelLedgeBlocked(lH[0].point, top.y)) {
-                        const hangX = wall.point.x + n.x*ledgeOffset;
-                        const hangZ = wall.point.z + n.z*ledgeOffset;
                         const hangGroupY = lH[0].point.y - 1.85;
+                        const hangOut = ledgeOffset + hangWallBulge(wall.point, n, hangGroupY, wall.object);
+                        const hangX = wall.point.x + n.x*hangOut;
+                        const hangZ = wall.point.z + n.z*hangOut;
                         // A hang has to actually lift you off the ground.
                         //
                         // Standing, remainingRise is 0, so maxLedgeY is only

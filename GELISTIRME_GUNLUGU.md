@@ -1,5 +1,12 @@
 # Geliştirme Günlüğü
 
+## 3 Aralık 2026 (gece, 3) — Asılırken gövdenin kayaya girmesi
+
+- Island duvarları düz değil, ±0.2 m dalgalı. Asılma konumu tek bir göğüs hizası ışınından hesaplanıyordu; duvar göğsün altında ya da üstünde dışarı taşınca kalça ve gövde kayanın içinde kalıyordu. Delik ışınının hedefi (karakter + 0.55) kayanın içine düşünce de gövdeye delik açılıyordu.
+- Ölçüm: 7 ledge'den birinde ([3,0,6]) gövde ızgara yüzeyinin 17 cm içindeydi ve delik açılıyordu. Başka birinde göğüs çıkıntının 13 cm içindeydi, hedef nokta dışarıda kaldığı için delik açılmıyordu.
+- Düzeltme (`hangWallBulge`): duvar kalçadan başa dört yükseklikte (grup + 0.35/0.75/1.15/1.55) yalnızca tutunulan nesneye karşı yatay ışınlarla yoklanıyor. Karakter en dışarı taşan noktanın 0.06 önüne alınıyor; ek itme en fazla 0.35. Hem tutunma anında hem asılıyken her karede uygulanıyor. Düz ve içe eğik duvarlarda değişiklik yok. `window.hangBulgeOff = true` eski davranışa döndürüyor.
+- Headless: 7 ledge'in hepsinde delik kapalı (occ 0), asılma yüksekliği değişmedi, hepsinde tutunma ve tırmanma çalışıyor.
+
 ## 3 Aralık 2026 (gece, 2) — Kamp ateşi, kütük kesiti, ay gölgesi, bulut preset'i
 
 - Island Cave açılış seviyesi oldu (`?level` verilmezse).
