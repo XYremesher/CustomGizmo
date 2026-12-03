@@ -1,5 +1,11 @@
 # Geliştirme Günlüğü
 
+## 3 Aralık 2026 (gece, 4) — Ufka kadar deniz, ateşte takılma
+
+- Island Cave denizi ve deniz tabanı ada boyutundaki karelerden 900 yarıçaplı disklere çevrildi (kamera uzak düzlemi 1000, sis kenarı ondan önce kapatıyor). Köpük testi CircleGeometry'yi daire olarak okuduğu için başka değişiklik gerekmedi. Voxel maskesi ızgara dışını maskelemiyor. `window.islandSeaRadius` ile değiştirilebilir.
+- Kamp ateşi takılması: ateş başına bir PointLight sahnedeki ışık sayısını değiştiriyor, three.js de bütün aydınlatılan shader'ları yeniden derliyordu. Artık tek ateş ışığı baştan sahnede duruyor (ateş yokken şiddeti 0) ve her karede oyuncuya en yakın ateşe taşınıyor. Öteki ateşler alev shader'ıyla parlıyor.
+- Ateşin kendi malzemeleri de ilk yerleştirmede derleniyordu. `renderer.compile()` eşleşmedi: oyun kendi hedefi ve ışıklarıyla çiziyor, compile'ın ürettiği programlar ilk yerleştirmede yeniden derlendi (2 program, 35 ms'lik kare). Sahneyi bütünüyle derlemek ise gizli objeleri de derleyip 1.1 s sürdü. Çözüm: FIRE seçilince bir ateş iki kare boyunca oyuncunun 4 m altında, zeminin içinde çiziliyor. Ölçüm (`linkProgram` sayacı): yerleştirmede 0 yeni program, en uzun kare 10.5 ms (normal kare 9–11 ms). Taşlar ve kütükler artık gölge düşürmüyor.
+
 ## 3 Aralık 2026 (gece, 3) — Asılırken gövdenin kayaya girmesi
 
 - Island duvarları düz değil, ±0.2 m dalgalı. Asılma konumu tek bir göğüs hizası ışınından hesaplanıyordu; duvar göğsün altında ya da üstünde dışarı taşınca kalça ve gövde kayanın içinde kalıyordu. Delik ışınının hedefi (karakter + 0.55) kayanın içine düşünce de gövdeye delik açılıyordu.

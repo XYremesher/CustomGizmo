@@ -17932,9 +17932,14 @@ export function startGame(CharacterClass) {
     // yellow over light grass. It writes no depth. It is marked noOutline so
     // the build highlight and ghost leave it alone. The light is tagged
     // isCampfireLight so the ghost preview can drop it.
-    // Adding or removing a light changes the light count that every lit
-    // shader is compiled for. Placing or deleting the first fire can
-    // therefore cost one recompile hitch.
+    // ONE point light serves every fire: it lives in the scene from the start
+    // (intensity 0 while there is no fire) and tickCampfireLight moves it to
+    // the fire nearest the player each frame. A light per fire meant every
+    // placement or delete changed the scene's light count, and three.js
+    // recompiles every lit shader when that changes - a visible FPS hitch
+    // even on desktop. Other fires still glow through their flame shader.
+    // warmCampfireShaders compiles the fire's own materials when FIRE is
+    // picked in the B menu, so the first placement does not compile either.
     const _campfireLogGeo = new THREE.CylinderGeometry(0.06, 0.075, 0.6, 7);
     const _campfireStoneGeo = new THREE.DodecahedronGeometry(0.11, 0);
     const _campfireFlameGeo = new THREE.PlaneGeometry(0.75, 1.15, 1, 6).translate(0, 0.575, 0);
@@ -17989,6 +17994,41 @@ export function startGame(CharacterClass) {
                 gl_FragColor = vec4(col * (1.0 + core * 0.6), clamp(body * 1.3, 0.0, 1.0));
             }`
     });
+    const _campfireLight = new THREE.PointLight(0xff8a3a, 0, 9, 1.6);
+    _campfireLight.castShadow = false;
+    scene.add(_campfireLight);
+    const _campfires = new Set();
+    const _campfireLightPos = new THREE.Vector3();
+    function tickCampfireLight() {
+        let best = null, bestD = Infinity;
+        for (const fire of _campfires) {
+            if (!fire.parent) { _campfires.delete(fire); continue; }
+            const d = fire.position.distanceToSquared(char.group.position);
+            if (d < bestD) { bestD = d; best = fire; }
+        }
+        if (!best) { _campfireLight.intensity = 0; return; }
+        const t = performance.now() * 0.001;
+        _campfireLightPos.copy(best.position);
+        _campfireLightPos.x += 0.06 * Math.sin(t * 9.1);
+        _campfireLightPos.z += 0.06 * Math.cos(t * 8.3);
+        _campfireLightPos.y += 0.55 * best.scale.y;
+        _campfireLight.position.copy(_campfireLightPos);
+        _campfireLight.intensity = 2.6 * (0.82 + 0.1 * Math.sin(t * 13) + 0.08 * Math.sin(t * 29.7) + 0.06 * Math.sin(t * 7.3));
+    }
+    let _campfireWarm = false;
+    function warmCampfireShaders() {
+        if (_campfireWarm) return;
+        _campfireWarm = true;
+        // Warmed by drawing a real fire for two frames, buried 4 m under the
+        // player where the ground hides it. renderer.compile() was tried
+        // first and does not match: the game renders through its own target
+        // and lights, so the programs compile() made were built again at the
+        // first placement anyway (measured: 2 programs, a 35 ms frame).
+        const warm = makeCampfire();
+        warm.position.copy(char.group.position).y -= 4;
+        levelGroup.add(warm);
+        requestAnimationFrame(() => requestAnimationFrame(() => levelGroup.remove(warm)));
+    }
     function makeCampfire() {
         const g = new THREE.Group();
         for (let i = 0; i < 8; i++) {
@@ -18024,19 +18064,13 @@ export function startGame(CharacterClass) {
             flame.raycast = () => {};
             g.add(flame);
         }
-        const light = new THREE.PointLight(0xff8a3a, 2.6, 9, 1.6);
-        light.position.y = 0.55;
-        light.userData.isCampfireLight = true;
-        g.add(light);
-        const base = 2.6, seed = Math.random() * 100;
         g.children.find(c => c.userData.noOutline).onBeforeRender = () => {
-            const t = performance.now() * 0.001;
-            _campfireFlameUniforms.uTime.value = t;
-            light.intensity = base * (0.82 + 0.1 * Math.sin(t * 13 + seed) + 0.08 * Math.sin(t * 29.7 + seed * 2) + 0.06 * Math.sin(t * 7.3));
-            light.position.x = 0.04 * Math.sin(t * 9.1 + seed);
-            light.position.z = 0.04 * Math.cos(t * 8.3 + seed);
+            _campfireFlameUniforms.uTime.value = performance.now() * 0.001;
         };
-        g.traverse(c => { if (c.isMesh && !c.userData.noOutline) { c.castShadow = true; c.receiveShadow = true; } });
+        // Receives shadows but casts none: the stones and logs are too small
+        // for a shadow to read, and a caster needs shadow-pass shaders that
+        // renderer.compile does not warm, so the first fire placed hitched.
+        g.traverse(c => { if (c.isMesh && !c.userData.noOutline) { c.castShadow = false; c.receiveShadow = true; } });
         // Sized against a 3 m voxel: at 1.0 it read as a pile of twigs.
         g.scale.setScalar(1.6);
         g.userData.isCampfire = true;
@@ -23401,6 +23435,7 @@ export function startGame(CharacterClass) {
     let buildRunStart = null, buildRunStartAnchor = null, buildRunStartPost = null;
     function resetBuildObjects() {
         _placedBuildObjects.length = 0;
+        _campfires.clear();
         _postRegistry.length = 0;
         _buildDeleteTarget = null;
         _buildBodyLayer = null;
@@ -24803,6 +24838,7 @@ export function startGame(CharacterClass) {
     const _buildGhosts = {};
     function getBuildGhost(kind) {
         if (_buildGhosts[kind]) return _buildGhosts[kind];
+        if (kind === 'campfire') warmCampfireShaders();
         const entry = PLACE_OBJECTS.find(e => e.kind === kind);
         const obj = entry.make();
         // A campfire ghost must not light the scene.
@@ -24979,6 +25015,7 @@ export function startGame(CharacterClass) {
         levelGroup.add(mesh);
         collidables.push(mesh);
         let carryEntry = null;
+        if (entry.kind === 'campfire') _campfires.add(mesh);
         if (entry.kind === 'jar') {
             mesh.userData.isCarryable = true;
             mesh.userData.isJar = true;
@@ -25019,6 +25056,7 @@ export function startGame(CharacterClass) {
         const pi = _postRegistry.indexOf(entry);
         if (pi !== -1) _postRegistry.splice(pi, 1);
         levelGroup.remove(entry.mesh);
+        _campfires.delete(entry.mesh);
         const ci = collidables.indexOf(entry.mesh);
         if (ci !== -1) collidables.splice(ci, 1);
         if (entry.carryEntry) {
@@ -31416,6 +31454,7 @@ export function startGame(CharacterClass) {
         const dirSnapX = Math.round(lightTrack.x / dirTexel) * dirTexel;
         const dirSnapZ = Math.round(lightTrack.z / dirTexel) * dirTexel;
         updateVoxelDayCycle(delta);
+        tickCampfireLight();
         dirLight.position.set(dirSnapX + voxelShadowLightDirection.x * 40,
             lightTrack.y + voxelShadowLightDirection.y * 40, dirSnapZ + voxelShadowLightDirection.z * 40);
         dirLight.target.position.set(dirSnapX, lightTrack.y, dirSnapZ);

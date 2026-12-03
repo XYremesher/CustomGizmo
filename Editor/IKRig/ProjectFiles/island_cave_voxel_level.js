@@ -851,9 +851,14 @@ export function buildIslandCaveVoxelLevel({ THREE, voxelBuilder, levelGroup, col
     voxelBuilder.setGroundWaterY(waterY);
     windowObject._voxelWaterY = waterY;
 
-    const waterSize = (voxelData.maxIslandDist + 6) * cubeSize * 2;
+    // Sea and seabed are discs out to the horizon: the camera's far plane is
+    // 1000 and the scene fog has swallowed everything well before that, so
+    // a 900 radius never shows an edge. The water's foam test reads a
+    // CircleGeometry as a circle (uFoamRadius), so the disc needs nothing
+    // else. windowObject.islandSeaRadius overrides it.
+    const seaRadius = windowObject.islandSeaRadius || 900;
     const water = new THREE.Mesh(
-        new THREE.PlaneGeometry(waterSize, waterSize),
+        new THREE.CircleGeometry(seaRadius, 128),
         waterBody.waterMaterial
     );
     water.rotation.x = -Math.PI / 2;
@@ -862,7 +867,7 @@ export function buildIslandCaveVoxelLevel({ THREE, voxelBuilder, levelGroup, col
     linkWaterMeshToBody(water, waterBody);
 
     const seabed = new THREE.Mesh(
-        new THREE.PlaneGeometry(waterSize, waterSize),
+        new THREE.CircleGeometry(seaRadius, 128),
         new THREE.MeshToonMaterial({ color: 0xc9b27c, gradientMap: threeTone })
     );
     seabed.rotation.x = -Math.PI / 2;
