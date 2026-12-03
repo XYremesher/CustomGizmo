@@ -6,6 +6,9 @@
 - Su boşlukları: `c38d223`'teki doğrusal (linear) doluluk örneklemesi, iç köşelerde maskeyi boş hücreye taşırıyordu; kazılmamış adada 0 m², tek çentikten sonra suda 3.5 m², deniz tabanında 7.2 m² delik. Maske artık en yakın hücreyi okuyor ve açık yüzeylerden 0.3 birim içeride başlıyor (bevel payı); boş hücrede kesme yapısal olarak imkânsız. Ekran görüntüsünde kemer şeklindeki delik kayboldu.
 - FPS düşüşü: overlay ya da shader değil. Her kazma arazinin BVH'sini siliyordu ve Island Cave arazisi yeniden kurulumdan muaf tutulmuştu; ilk kazmadan sonra tüm raycast'ler 16 bin üçgene kaba kuvvetle gidiyordu (karenin %87'si, kare başına 18 ms). BVH artık her düzenlemeden sonra `indirect` olarak yeniden kuruluyor: çentik içinde 54 → 144 FPS (masaüstü headless). Yeniden kurma düzenleme başına ~8 ms.
 - Telefonda doğrulanmalı: dönemeçlerde su, mağara içi ve derin kazıda FPS.
+- Telefon testi: FPS genelde 60. Su maskesi duvar içinde yalnızca bevel pahlarında pay bırakacak şekilde daraltıldı; ambush çukurları da maskeyi güncelliyor. Mağara overlay'i varsayılan olarak kapatıldı (paneldeki kutuyla açılır), mağarada da yuvarlak delik kullanılıyor.
+- İniş animasyonu: düz zeminde IK iniş sırasında hiç çalışmıyordu. Asıl neden, 0.125 s'lik Landing klibinin 0.2 s'lik geçişin içinde kalmasıydı; ayaklar temasta 23–30 cm havadaydı. İnişe 0.04 s'lik ayrı bir geçiş eklendi, leg IK de yalnızca iniş penceresinde açılıyor. Bilekler temastan 2 kare sonra yerde, idle'a geçişte gömülme yok.
+- Açık: asılıp tırmanınca voxel'in içine düşme (yer ya da video gerekiyor).
 
 ## 2 Aralık 2026 — Island Cave mobil testi
 
