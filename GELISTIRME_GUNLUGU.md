@@ -1,5 +1,11 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (3) — Gün batımında gölge savrulması
+
+- Ay gölgesi eklenirken gölge ışığının yönü güneşten aya `lerp` ile karıştırılıyordu. İkisi neredeyse zıt yönde olduğundan ara yön tepeden geçip ters azimuta dönüyordu, üstelik ışık hâlâ yarı şiddetteyken (simülasyon: 18:30'da tilt 0°, şiddet 0.54). Gölgeler alacakaranlıkta birkaç saniyede zemin boyunca geri savruluyordu.
+- Artık yön karıştırılmıyor, değiştiriliyor. Güneş ışığı eskisi gibi kendi yönünde sönüyor (şiddet × gündüz), yön gündüz 0'a inince aya geçiyor. Ay payı sonra güneşin -0.28 ile -0.5 yüksekliği arasında açılıyor; geçişin iki yanında ışık sıfırda. Gündüz ışığı değişmedi.
+- Tarayıcıda gerçek ışıkla doğrulandı: 19.0'da şiddet 0.02, 19.1'de yön aya geçti ve şiddet 0.00, 20.0'da ay gölgesi tam (0.12).
+
 ## 4 Aralık 2026 (2) — Sesler yüklemede üretiliyor
 
 - Sentezlenen sesler (adım, kazma, patlama, su) artık sayfa yüklenirken, AudioContext olmadan ham dizilere üretiliyor (44.1 kHz, her makro görevde bir take). İlk dokunuşta `armAudio` yalnızca bunları AudioBuffer'a kopyalıyor. İlk dokunuşta henüz bitmemiş bir take bittiğinde dönüştürülüyor.

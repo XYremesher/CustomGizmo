@@ -23527,11 +23527,19 @@ export function startGame(CharacterClass) {
     const voxelLightDirection = new THREE.Vector3(0, 1, 0);
     const voxelSunLightDirection = new THREE.Vector3(0, 1, 0);
     const voxelMoonLightDirection = new THREE.Vector3(0, 1, 0);
-    // Direction of the shadow-casting dirLight: the sun by day, swinging to
-    // the moon by night. Only dirLight casts shadows, so at night it carries
+    // Direction of the shadow-casting dirLight: the sun by day, the moon by
+    // night. Only dirLight casts shadows, so at night it carries
     // window.moonShadowShare of the moonlight (the plain moon light keeps the
     // rest). That share is what makes the faint moon shadows; at 0 there are
     // none, as before.
+    // The direction SWITCHES, it is never blended: sun and moon point almost
+    // opposite ways, and a lerp between them passed straight overhead and
+    // out the other side while the sun light was still at half strength -
+    // the shadows swung back across the ground in a few seconds at dusk.
+    // The sun light fades out on its own direction exactly as it always did
+    // (intensity * day), the switch happens when day reaches 0, and the moon
+    // share then ramps in over sun elevation -0.28 .. -0.5,
+    // so the light is at zero on both sides of the switch.
     const voxelShadowLightDirection = new THREE.Vector3(0, 1, 0);
     window.moonShadowShare = window.moonShadowShare ?? 0.08;
     const voxelMoonLight = new THREE.DirectionalLight(0x7ca2d6, 0);
@@ -23643,10 +23651,11 @@ export function startGame(CharacterClass) {
         dirLight.color.copy(nightLight).lerp(voxelDaySaved.colors[4], day).lerp(sunsetLight, sunset * 0.95);
         fillLight.color.copy(nightLight).lerp(voxelDaySaved.colors[5], day).lerp(sunsetLight, sunset * 0.5);
         ambientLight.intensity = voxelDaySaved.intensities[0] * (1 - night * 0.7);
-        const moonShare = THREE.MathUtils.clamp(window.moonShadowShare, 0, 0.2);
-        dirLight.intensity = voxelDaySaved.intensities[1] * (day + night * moonShare);
-        voxelMoonLight.intensity = voxelDaySaved.intensities[1] * night * (0.2 - moonShare);
-        voxelShadowLightDirection.copy(voxelSunLightDirection).lerp(voxelMoonLightDirection, night).normalize();
+        const moonShare = THREE.MathUtils.clamp(window.moonShadowShare, 0, 0.2)
+            * THREE.MathUtils.smoothstep(-elevation, 0.28, 0.5);
+        dirLight.intensity = voxelDaySaved.intensities[1] * (day + moonShare);
+        voxelMoonLight.intensity = voxelDaySaved.intensities[1] * (night * 0.2 - moonShare);
+        voxelShadowLightDirection.copy(day > 0 ? voxelSunLightDirection : voxelMoonLightDirection);
         fillLight.intensity = voxelDaySaved.intensities[2] * (1 - night * 0.7);
         voxelCloudBottom.set(0.25 * day + 0.015 * night, 0.34 * day + 0.025 * night, 0.45 * day + 0.06 * night);
         voxelCloudTop.set(0.73 * day + 0.07 * night, 0.82 * day + 0.10 * night, 0.92 * day + 0.18 * night);
