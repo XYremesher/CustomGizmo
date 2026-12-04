@@ -1,5 +1,10 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (7) — B gridi, ateşin ışık hacmi
+
+- B'nin snap gridi görünmüyordu. `tickBuildWarmup`, ısıtma için `buildGridLines`/`buildGridDots`'u kameranın 4 m arkasına taşıyıp orada bırakıyordu. Bu iki objenin geometrisi dünya koordinatında, yani objenin orijinde durması gerekiyor; grid hep o kadar kaymış çiziliyordu. Isıtma bitince pozisyonları sıfırlanıyor. Headless: B açılınca grid karakterin çevresinde.
+- Ateş ışık hacmi (`addFireGlow`): her ateşte bir küre. Her piksel bakış ışınının merkeze en yakın mesafesinden yoğunluk hesaplıyor, böylece her açıdan kenarsız bir ışık bulutu görünüyor. Additive, ön yüzler ve depth test açık: zeminin altında kalan yarı görünmüyor. Kamp ateşinde 1.4 (×1.6 = 2.24 m), meşalede 1.1 yarıçap. Güç `window.fireGlowStrength` (0.5): gece tam, gündüz üçte biri (güneş yüksekliğinden). Ateş başına bir draw call. Hayalet önizlemede de görünüyor.
+
 ## 4 Aralık 2026 (6) — Çanta, kazma hedefi önde, kıyı şeridi, Island'da ayak izi
 
 - Çanta (inventory) ilk sürüm: sağ üstte gece-gündüz butonunun altında `#bag-btn`, yanında `#bag-panel` açılıyor. Kazılan blok `surfaceKind` ile çantaya giriyor (stone → rock). ADD bir tane harcıyor; çanta boşsa ADD reddediyor ve soluk. ADD etiketi sayıyı gösteriyor ("SOIL 3"). B objeleri bedava, panelde "BUILD (B)" altında listeleniyor. `window.ppInventory`, `window.inventoryFree = true` maliyeti kapatıyor. Çanta oturum içinde tutuluyor, kaydedilmiyor. Headless: iki kazma ile soil 2 oldu, ADD bir blok koydu ve 1'e indi.

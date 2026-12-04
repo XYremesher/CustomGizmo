@@ -17999,6 +17999,58 @@ export function startGame(CharacterClass) {
                 gl_FragColor = vec4(col * (1.0 + core * 0.6), clamp(body * 1.3, 0.0, 1.0));
             }`
     });
+    // Glow volume around a fire: a sphere whose every pixel works out how
+    // close its view ray passes to the centre, so it reads as a soft ball of
+    // lit air from any angle (no hard rim, no billboard turning). Front faces
+    // only with the depth test on: where the ray meets the ground before the
+    // sphere there is no air to light, which is also what hides the half
+    // under the ground. Additive, stronger at night (uStrength, set in
+    // tickCampfireLight from the sun's height). One draw per fire.
+    const _fireGlowGeo = new THREE.IcosahedronGeometry(1, 3);
+    const _fireGlowUniforms = { uTime: _campfireFlameUniforms.uTime, uStrength: { value: 1 } };
+    const _fireGlowMat = new THREE.ShaderMaterial({
+        uniforms: _fireGlowUniforms,
+        transparent: true, depthWrite: false, depthTest: true, side: THREE.FrontSide,
+        blending: THREE.AdditiveBlending, fog: false,
+        vertexShader: `
+            varying vec3 vWorld;
+            varying vec3 vCentre;
+            varying float vRadius;
+            void main() {
+                vec4 w = modelMatrix * vec4(position, 1.0);
+                vWorld = w.xyz;
+                vCentre = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+                vRadius = length(modelMatrix[0].xyz);
+                gl_Position = projectionMatrix * viewMatrix * w;
+            }`,
+        fragmentShader: `
+            uniform float uTime;
+            uniform float uStrength;
+            varying vec3 vWorld;
+            varying vec3 vCentre;
+            varying float vRadius;
+            void main() {
+                vec3 rd = normalize(vWorld - cameraPosition);
+                vec3 oc = vCentre - cameraPosition;
+                float d = length(oc - rd * dot(oc, rd));
+                float k = max(0.0, 1.0 - d / vRadius);
+                float dens = k * k * (0.55 + 0.45 * k);
+                float flicker = 0.86 + 0.08 * sin(uTime * 11.0) + 0.06 * sin(uTime * 23.7);
+                vec3 col = mix(vec3(1.0, 0.38, 0.08), vec3(1.0, 0.7, 0.35), k * k) * dens * uStrength * flicker;
+                gl_FragColor = vec4(col, 1.0);
+            }`
+    });
+    window.fireGlowStrength = 0.5;   // night strength; day is a third of it
+    function addFireGlow(g, radius, y) {
+        const glow = new THREE.Mesh(_fireGlowGeo, _fireGlowMat);
+        glow.position.y = y;
+        glow.scale.setScalar(radius);
+        glow.renderOrder = 6;
+        glow.castShadow = glow.receiveShadow = false;
+        glow.userData.noOutline = true;
+        glow.raycast = () => {};
+        g.add(glow);
+    }
     const _campfireLight = new THREE.PointLight(0xff8a3a, 0, 9, 1.6);
     // Shadows are an option (panel: "Campfire shadows", off by default): a
     // point light's shadow is six extra passes of everything near it.
@@ -18032,6 +18084,10 @@ export function startGame(CharacterClass) {
         // Quieter than it was (0.45 read as far too loud up close).
         const loud = best ? (best.userData.soundScale ?? 1) : 0;
         if (window.setFireLoop) window.setFireLoop(dist < 25 ? 0.16 * loud * Math.min(1, 2 / dist) : 0);
+        // Glow volume: a third as strong by day (also the B ghost's).
+        const sunY = skyMat.uniforms.sunDirection.value.y;
+        const night = Math.min(1, Math.max(0, (0.1 - sunY) / 0.25));
+        _fireGlowUniforms.uStrength.value = window.fireGlowStrength * (0.33 + 0.67 * night);
         if (!best) { _campfireLight.intensity = 0; return; }
         const t = performance.now() * 0.001;
         _campfireLightPos.copy(best.position);
@@ -18092,6 +18148,7 @@ export function startGame(CharacterClass) {
         stick.receiveShadow = head.receiveShadow = true;
         g.add(stick, head);
         addFlameQuads(g, 2, 0.42, 1.44);
+        addFireGlow(g, 1.1, 1.6);
         g.userData.isCampfire = true;
         g.userData.lightY = 1.65;
         g.userData.soundScale = 0.5;
@@ -18119,6 +18176,7 @@ export function startGame(CharacterClass) {
             g.add(log);
         }
         addFlameQuads(g, 3, 1, 0.06);
+        addFireGlow(g, 1.4, 0.5);
         // Receives shadows but casts none: the stones and logs are too small
         // for a shadow to read, and a caster needs shadow-pass shaders that
         // renderer.compile does not warm, so the first fire placed hitched.
@@ -24955,6 +25013,11 @@ export function startGame(CharacterClass) {
             if (o !== _buildWarmFire) o.visible = !done;
         }
         if (done) {
+            // The grid's geometry is in world space at an origin-placed
+            // object: left at the warm-up spot, the whole grid was drawn
+            // shifted to behind the camera, i.e. never seen.
+            buildGridLines.position.set(0, 0, 0);
+            buildGridDots.position.set(0, 0, 0);
             levelGroup.remove(_buildWarmFire);
             _buildWarmFire = null;
             _buildWarmFrames = 0;
