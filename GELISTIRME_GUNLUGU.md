@@ -1,5 +1,15 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (17) — Resource pickup'lar artık TAKE butonuyla alınıyor
+
+- Kaan'ın isteği: pickup'lar (flint/grass/wood/stone/reed) daha da büyüsün (özellikle odunlar), üstüne basar basmaz alınmasınlar - yaklaşınca beyaz outline çıksın, carry'deki gibi ya beklenince ya da bir TAKE butonuyla alınsın, karakter objeye carry'deki gibi uzansın, sonra normal idle/koşuya dönsün, ve ne alındıysa bir bildirim çıksın.
+- Kapsam kararı: iki seçenekten (bekleyince otomatik alma vs. TAKE butonu) sadece butonu yaptım - ikisi birden gereksiz karmaşıklık olurdu, buton tek başına isteği karşılıyor.
+- `RESOURCE_PICKUP_GEO` tekrar büyütüldü (~1.4x, flint/grass/stone; wood ~1.5x - "özellikle odunları" isteğiyle diğerlerinden biraz daha fazla büyüdü).
+- `tickResourcePickups()` artık temasla almıyor: her karede 0.9 birim içindeki EN YAKIN pickup'ı buluyor (`_takeTarget`), busy durumlarda (carry/mine/build/ragdoll/havada) gizliyor. `#take-btn` (CSS/HTML'i `#carry-btn`'in her satırına eklendi - ikisi hiç aynı anda görünmüyor, yer/boyut/responsive kuralları paylaşmaları için) bu hedef varken beliriyor.
+- `updateCarryOutline()`'daki mevcut beyaz outline mekanizması (`carryTargetObj` neyi çiziyorsa) `_takeTarget` yoksa `carryTargetObj`'a, o da yoksa `_takeTarget.mesh`'e bakacak şekilde genişletildi - aynı outline/mask shader'ı, ikinci bir kaynak sadece.
+- TAKE'e basınca: `window.isCarryStarting = true` set ediliyor ama `heldCarryable` HİÇ dokunulmuyor (null kalıyor) - CLAUDE.md'deki carry-sway notlarına göre heldCarryable'a bağlı her pozisyon/yerleştirme kodu böylece hiç çalışmıyor, ama punch/hareket/kazı gibi "isCarryStarting'i kontrol eden" her sistem gesture süresince zaten kilitleniyor. `char.playCarryStart()` ile aynı uzanma animasyonu oynuyor; `tickResourcePickups` kendi zamanlayıcısıyla (carry'nin kullandığı aynı `carry_start` süre formülü) gesture bitince alımı kendi yapıyor: `inventory[kind]++`, mesh sahneden siliniyor, `_resourcePickups`'tan çıkarılıyor, `addNotificationToast('+1 ' + LABEL)` ile bildirim çıkıyor, ve `isCarryStarting = false` - `isCarryingObj` hiç true olmuyor çünkü elde kalan bir şey yok, karakter kendiliğinden idle/koşuya dönüyor.
+- Headless doğrulama: karakteri sırayla bir flint, bir grass ve mine-mode'daki bir stone'un yanına ışınlayıp TAKE butonunun belirip/kaybolduğu, basınca `ppInventory`'nin arttığı, bildirim container'ına bir toast eklendiği, ve mine moduna geçince (gerçek bir pointerdown+up tap'iyle) TAKE butonunun gizlendiği doğrulandı; hiçbir konsol hatası yakalanmadı.
+
 ## 4 Aralık 2026 (16) — Sağ elde pickaxe (kazma modunda)
 
 - Kaan'ın asıl sorduğu "torch'u sağ eline alabilir mi?" sorusuna cevaben, mevcut carry sistemiyle mi (iki el, punch kapanır) yoksa ayrı bir "sağ el ekipmanı" sistemiyle mi diye sordum; cevap konuyu değiştirdi: asıl öncelik kazı mekaniğine combo eklemek (punch gibi), animasyonlarını kendisi hazırlıyor, benden "bi pickaxe yapar mısın? ya da shovel mı yapsak" istendi.

@@ -14062,6 +14062,18 @@ export function startGame(CharacterClass) {
     // _voxelDecor - that array's readers (placeTreeRings, cullGrassUnderTrees)
     // assume every entry is a tree.
     let _resourcePickups = [];
+    // Nearest pickup in range (set by tickResourcePickups, read by
+    // updateCarryOutline for the white-outline highlight and by the
+    // take-btn handler below). _takeActive/_takePickingUp/takeStartElapsed
+    // are the take gesture's own state while it plays out - kept apart from
+    // carryStartElapsed/heldCarryable (the carry system's own) since this
+    // reuses window.isCarryStarting as an input-lock only, deliberately
+    // WITHOUT ever setting heldCarryable, so none of carry's positional/
+    // placement code (all of it gated on heldCarryable) ever sees this.
+    let _takeTarget = null;
+    let _takeActive = false;
+    let _takePickingUp = null;
+    let takeStartElapsed = 0;
     const VOXEL_GROUND_URL = 'VoxelLevels/levelGround.glb';
     // Where the terrain sits relative to the platform's LOWEST point.
     //
@@ -16831,12 +16843,14 @@ export function startGame(CharacterClass) {
     // Sized against the character's own ~2.3 unit world height (measured
     // headlessly) - the first pass (0.09-0.16 base radius) read as near-
     // invisible specks next to it on a real screenshot; these are roughly
-    // 2.4x that, closer to a jar or key prop than a grass blade.
+    // 2.4x that, closer to a jar or key prop than a grass blade. Bumped
+    // again (~1.4x) by request, wood further still (~1.5x) since a log is
+    // the one shape that still read as small next to the others.
     const RESOURCE_PICKUP_GEO = {
-        flint: new THREE.ConeGeometry(0.22, 0.5, 5),
-        grass: new THREE.IcosahedronGeometry(0.38, 0),
-        wood: new THREE.CylinderGeometry(0.17, 0.19, 0.85, 6),
-        stone: new THREE.DodecahedronGeometry(0.32, 0),
+        flint: new THREE.ConeGeometry(0.3, 0.68, 5),
+        grass: new THREE.IcosahedronGeometry(0.52, 0),
+        wood: new THREE.CylinderGeometry(0.26, 0.29, 1.3, 6),
+        stone: new THREE.DodecahedronGeometry(0.44, 0),
     };
     RESOURCE_PICKUP_GEO.grass.scale(1, 0.5, 1);   // a squat tuft, not a ball
     RESOURCE_PICKUP_GEO.wood.rotateZ(Math.PI / 2); // a log lying flat, not standing
@@ -16893,23 +16907,55 @@ export function startGame(CharacterClass) {
             }
         });
     }
-    // Picked up on contact: within RESOURCE_PICKUP_RADIUS in XZ and close
-    // enough in Y not to grab one through a floor/ceiling a level up.
+    // No longer collected on contact - walking near one now only offers it
+    // (white outline + take-btn, same as a carryable), and TAKE plays the
+    // same reach gesture carry does before it's actually added to the bag.
+    // RESOURCE_PICKUP_RADIUS is the detection range (XZ) and close enough
+    // in Y not to offer one through a floor/ceiling a level up.
     const RESOURCE_PICKUP_RADIUS = 0.9;
-    function tickResourcePickups() {
-        if (!_resourcePickups.length) return;
-        const p = char.group.position;
-        for (let i = _resourcePickups.length - 1; i >= 0; i--) {
-            const item = _resourcePickups[i];
-            const dx = item.mesh.position.x - p.x, dz = item.mesh.position.z - p.z;
-            const dy = item.mesh.position.y - p.y;
-            if (dx * dx + dz * dz < RESOURCE_PICKUP_RADIUS * RESOURCE_PICKUP_RADIUS && Math.abs(dy) < 1.4) {
-                inventory[item.kind]++;
-                bagChanged();
-                levelGroup.remove(item.mesh);
-                _resourcePickups.splice(i, 1);
+    function tickResourcePickups(delta) {
+        if (_takeActive) {
+            takeStartElapsed += delta;
+            const duration = (char.originalClips['carry_start'] ? char.originalClips['carry_start'].duration : 1.0) * (window.carryStartSpeedMult !== undefined ? window.carryStartSpeedMult : 0.4);
+            if (takeStartElapsed >= duration) {
+                const item = _takePickingUp;
+                _takeActive = false;
+                _takePickingUp = null;
+                window.isCarryStarting = false;
+                if (item && item.mesh.parent) {
+                    inventory[item.kind]++;
+                    bagChanged();
+                    levelGroup.remove(item.mesh);
+                    const idx = _resourcePickups.indexOf(item);
+                    if (idx >= 0) _resourcePickups.splice(idx, 1);
+                    const bagEntry = BAG_ITEMS.find(b => b.kind === item.kind);
+                    addNotificationToast('+1 ' + (bagEntry ? bagEntry.label : item.kind.toUpperCase()));
+                }
             }
+            return;
         }
+        if (!_resourcePickups.length) {
+            if (_takeTarget) { _takeTarget = null; takeBtn.style.display = 'none'; }
+            return;
+        }
+        const busy = isHoldingMovable || window.isCarryingObj || window.isCarryStarting || window.isCarryDropping
+            || isMakingRoom || char.isRagdoll || !isGrounded || voxelEditMode || buildPlacingMode;
+        if (busy) {
+            if (_takeTarget) { _takeTarget = null; takeBtn.style.display = 'none'; }
+            return;
+        }
+        const p = char.group.position;
+        let best = RESOURCE_PICKUP_RADIUS, found = null;
+        for (let i = 0; i < _resourcePickups.length; i++) {
+            const item = _resourcePickups[i];
+            const dy = item.mesh.position.y - p.y;
+            if (Math.abs(dy) >= 1.4) continue;
+            const dx = item.mesh.position.x - p.x, dz = item.mesh.position.z - p.z;
+            const d = Math.sqrt(dx * dx + dz * dz);
+            if (d < best) { best = d; found = item; }
+        }
+        _takeTarget = found;
+        takeBtn.style.display = found ? 'flex' : 'none';
     }
 
     function scatterVoxelTrees(root, budget, avoid) {
@@ -25950,6 +25996,8 @@ export function startGame(CharacterClass) {
     let pendingCarryAction = null;
     const _throwLaunchProbe = new THREE.Vector3();
     const carryBtn = document.getElementById('carry-btn');
+    // Resource pickups' own take button - see _takeTarget/tickResourcePickups.
+    const takeBtn = document.getElementById('take-btn');
     const dropBtn = document.getElementById('drop-btn');
     const throwBtn = document.getElementById('throw-btn');
     // Digging a soil/rock voxel out of the live 'local_voxel' level - see
@@ -26574,6 +26622,24 @@ export function startGame(CharacterClass) {
             carryBtn.style.display = 'none';
             char.playCarryStart();
         }
+    });
+
+    // Resource pickup TAKE: reuses window.isCarryStarting purely as the
+    // input-lock every other system already respects (punch/move/dig all
+    // check it), WITHOUT ever setting heldCarryable - so the reach gesture
+    // plays but none of carry's own positional/placement code (gated on
+    // heldCarryable, see the carry-sway notes in CLAUDE.md) engages. The
+    // actual inventory add happens in tickResourcePickups once the gesture
+    // finishes; this handler only starts it.
+    takeBtn.addEventListener('pointerdown', () => {
+        if (_takeActive || !_takeTarget || window.isCarryingObj || window.isCarryStarting
+            || window.isCarryDropping || isHoldingMovable || isMakingRoom) return;
+        _takeActive = true;
+        _takePickingUp = _takeTarget;
+        takeStartElapsed = 0;
+        window.isCarryStarting = true;
+        takeBtn.style.display = 'none';
+        char.playCarryStart();
     });
 
     // Dig is instantaneous - no pickup animation/state machine like carry's,
@@ -27245,8 +27311,13 @@ export function startGame(CharacterClass) {
         // the moment it landed and read as the placement leaving a yellow
         // outline behind.
         const building = onVoxelLevel() && (buildPlacingMode || voxelEditMode);
-        const target = (carryTargetObj && !building && !window.isCarryingObj &&
-            !window.isCarryStarting && !window.isCarryDropping) ? carryTargetObj : null;
+        const canOffer = !building && !window.isCarryingObj && !window.isCarryStarting && !window.isCarryDropping;
+        // Falls back to the nearest resource pickup (_takeTarget, set by
+        // tickResourcePickups) when there's no carryable target - same
+        // outline, same busy guard, just a second source for what to draw it
+        // around.
+        const target = carryTargetObj && canOffer ? carryTargetObj :
+            (_takeTarget && canOffer ? _takeTarget.mesh : null);
         if (target !== _carryOutlineFor) {
             disposeCarryOutline();
             if (target) {
@@ -31966,7 +32037,7 @@ export function startGame(CharacterClass) {
         tickCampfireLight();
         tickEnemyBuildLock();
         tickBag();
-        tickResourcePickups();
+        tickResourcePickups(delta);
         tickHeldPickaxe();
         dirLight.position.set(dirSnapX + voxelShadowLightDirection.x * 40,
             lightTrack.y + voxelShadowLightDirection.y * 40, dirSnapZ + voxelShadowLightDirection.z * 40);

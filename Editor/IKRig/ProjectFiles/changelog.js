@@ -2,6 +2,7 @@
 // Newest FIRST: add each new entry at the top of the list. Time is local
 // (Europe/Istanbul), "YYYY-MM-DD HH:MM".
 window.PP_CHANGELOG = [
+    { time: '2026-12-04 19:59', text: 'Forest linear (voxel)\'taki FLINT/GRASS/WOOD/STONE pickup\'ları tekrar büyütüldü (odunlar diğerlerinden biraz daha fazla) ve artık üstüne yürüyünce direkt alınmıyor: yaklaşınca beyaz outline ve yeşil bir TAKE butonu çıkıyor, basınca karakter tıpkı carry\'deki gibi objeye uzanıyor, sonra bag\'e giriyor ve ekranda "+1 EŞYA" bildirimi beliriyor.' },
     { time: '2026-12-04 19:38', text: 'Kazma modunda sağ elde bir pickaxe var (sap + iki uçlu metal kafa, basit geometriden). Şimdilik sadece bir duruş - gerçek vuruş animasyonu geldiğinde pozu yeniden ayarlarız.' },
     { time: '2026-12-04 19:08', text: 'Reed (bamboo.glb) büyütüldü (~3x, ~1.5-2 birim) ve çantada artık BAMBOO değil REED olarak görünüyor - doku gerçekten bambudan çok sazlığa benziyor, dosyayı değil ismi değiştirdik.' },
     { time: '2026-12-04 19:03', text: 'Bambu çok büyüktü (~11 birim), şimdi diğer dört pickup gibi küçük (~0.5 birim) ve artık o da üstüne yürüyünce çantaya giriyor (çantada yeni bir satır: BAMBOO).' },
