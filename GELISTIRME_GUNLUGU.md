@@ -1,5 +1,24 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (25) — Kazı takılması, suyun deseni
+
+- Kaan'ın geri bildirimi: dig yaparken FPS 57'ye iniyor (telefonda, yani 60 Hz'de kare kaçırma); suyun desenini sevmiyor.
+- **Ölçüm (masaüstü, headless, GL çağrıları sarmalanarak)**: vuruşlar ucuz (13-16 ms). Pahalı olan iki an var:
+  - İlk vuruşta bir shader link'i, çatlak malzemesinin ilk çizimi.
+  - Bloğun kırıldığı kare. `performDig` 76 ms tutuyordu: `remeshAround` 73, bunun içinde `walkVoxelList` 40 ve `syncGeometry` 18,5 ms. Bir sonraki karede de terrain BVH'sinin yeniden kurulması 18-23 ms ekliyordu.
+- **Bounds**: `computeBoundingBox/Sphere` attribute'un tüm KAPASİTESİNİ geziyor; Forest linear voxel'de 98k vertex var, çizilen 24k. `computeDrawnBounds()` yalnızca çizilen aralığı geziyor; aralık dışındaki eski üçgen artıkları da artık kutuya girmiyor.
+- **Gömülü köşeler**: köşe taramasında etrafındaki 8 hücrenin hepsi doluysa her üyenin `getFaceVertex`'i null döner, hiçbir şey çizilmez. Bunlar artık bağlantı aramasına girmeden atlanıyor. Bir kazının 5x5x5 bölgesindeki köşelerin çoğu böyle. Üçgen sayısı aynı (7964). Pozisyon toplamı yüklemeler arasında zaten değişiyor (rastgele köşe yarıçapları), o yüzden karşılaştırma mantıksal.
+- **BVH**: `ensureBoundsTrees` terrain'e yalnızca Island Cave'de indirect ağaç kuruyordu. Diğer voxel seviyelerinde ilk kazıdan sonra düz ağaç kuruluyordu ve düz ağaç index buffer'ı yeniden sıralıyor; artımlı kazı tam da bu sıraya dayanıyor (Island Cave'in kendi yorumu). Artık her voxel seviyesinin terrain'i için indirect.
+- **Çatlak shader'ı**: her voxel seviyesinin başında iki kare kameranın arkasında çiziliyor (`warmCrack`, B'nin `tickBuildWarmup`'ıyla aynı yol). İlk vuruştaki program link'i gitti.
+- Sonuç (aynı ölçüm, eski kod stash'lenip): kırılma kareleri eski kodda 87/43/75/47/40 ms, arkasından 25-28 ms'lik bir kare ve 13-19 ms'lik seriler geliyordu. Yeni kodda 72/48/39/35/36 ms, arkasından bir adet ~15 ms'lik kare, seri yok. `performDig` 76 → 26 ms. Kırılma karesi hâlâ en pahalı kare. Kalan maliyetin büyük kısmı `walkVoxelList`'in nesne yoğun yapısı (her köşe/kenar için Vector3 ve string anahtarlar); bir sonraki adım bunu ya da kırılmayı bir worker'a taşımak.
+- **Su deseni**: deniz 900 birimlik bir disk ve çizgi ağı UV'ye göre ölçekleniyor. Bu yüzden orada çizgiler ~110 birim arayla dev, soluk kurdeleler halinde çıkıyordu. Yeni varsayılan desen dünya uzayında bir caustic:
+  - Noktaları küçük daireler çizen bir Voronoi'nin kenarları. Arama konumu düşük frekanslı gürültüyle bükülüyor, hücreler yuvarlak ve düzensiz.
+  - Çizgi `fwidth` ile sabit ekran kalınlığında.
+  - Çok daha büyük ve yavaş bir gürültü ağı yer yer söndürüyor; karo zemin gibi değil, suyun üstünde gezen ışık gibi okunuyor.
+  - Kameradan 22-48 birim arasında sönüyor, 48'den sonra Voronoi hiç hesaplanmıyor.
+- Shader artık yalnızca seçili deseni hesaplıyor; eskisi her pikselde iki çizgi ağını da hesaplıyordu. Telefonda su ekranın çoğunu kapladığı için önemli.
+- Panel: `Water Pattern` (Caustics / Lines (old) / None) ve `Water Caustic Size` (dünya birimi, varsayılan 2.4). Opacity/Speed/Thickness ikisinde de geçerli. Shader hata yakalayıcıyla yüklendi, hata yok; üç seçenek de ekran görüntüsünde doğru.
+
 ## 4 Aralık 2026 (24) — Reed outline'ı iki kenarda, reed rüzgarı
 
 - Kaan'ın geri bildirimi: reed'in yapraklarında bir tarafta outline olmuyor; bunlar da rüzgarda hareket etsin.

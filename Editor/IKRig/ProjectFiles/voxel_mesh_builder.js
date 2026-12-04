@@ -1780,6 +1780,12 @@ function walkVoxelList(coords) {
             const sx = Math.floor(cx + dx), sy = Math.floor(cy + dy), sz = Math.floor(cz + dz);
             if (hasVoxel(sx, sy, sz)) presentVoxels.push({ x: sx, y: sy, z: sz, key: `${sx},${sy},${sz}` });
         }
+        // Buried corner: all eight cells round it are solid, so every
+        // member's getFaceVertex toward it returns null (its face is
+        // covered) and nothing is emitted - skip the connectivity search
+        // and the eight lookups straight away. Most corners of a dig's
+        // 5x5x5 region are buried ones.
+        if (presentVoxels.length === 8) return;
 
         const visited = new Set(), components = [];
         presentVoxels.forEach(node => {
@@ -2452,6 +2458,37 @@ export function disposeMesh() {
     radiusFeatureCatalog = new Map();
 }
 
+// Bounds over the DRAWN vertices only. three's computeBoundingBox/Sphere walk
+// the whole attribute, i.e. the buffer's full capacity (98k vertices on
+// Forest linear (voxel) against 24k drawn) - that was 18ms of every dig's
+// re-mesh on a desktop, several times that on a phone, and the slots past
+// the draw range hold whatever a removed triangle left there, so the box
+// could even be wrong. Same box/sphere the stock calls give for the drawn part.
+const _bbCenter = new THREE.Vector3();
+function computeDrawnBounds() {
+    const n = triCount * 3, p = position;
+    if (!geometry.boundingBox) geometry.boundingBox = new THREE.Box3();
+    if (!geometry.boundingSphere) geometry.boundingSphere = new THREE.Sphere();
+    const box = geometry.boundingBox;
+    if (n === 0) { box.makeEmpty(); geometry.boundingSphere.set(_bbCenter.set(0, 0, 0), 0); return; }
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (let i = 0; i < n * 3; i += 3) {
+        const x = p[i], y = p[i + 1], z = p[i + 2];
+        if (x < x0) x0 = x; if (x > x1) x1 = x;
+        if (y < y0) y0 = y; if (y > y1) y1 = y;
+        if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+    box.min.set(x0, y0, z0); box.max.set(x1, y1, z1);
+    box.getCenter(_bbCenter);
+    let r2 = 0;
+    for (let i = 0; i < n * 3; i += 3) {
+        const dx = p[i] - _bbCenter.x, dy = p[i + 1] - _bbCenter.y, dz = p[i + 2] - _bbCenter.z;
+        const d = dx * dx + dy * dy + dz * dz;
+        if (d > r2) r2 = d;
+    }
+    geometry.boundingSphere.set(_bbCenter, Math.sqrt(r2));
+}
+
 function syncGeometry(isFirstBuild) {
     if (isFirstBuild || !geometry) {
         geometry = new THREE.BufferGeometry();
@@ -2482,8 +2519,7 @@ function syncGeometry(isFirstBuild) {
         if (indexGrew) geometry.setIndex(new THREE.BufferAttribute(indexArr, 1));
     }
     geometry.setDrawRange(0, triCount * 3);
-    geometry.computeBoundingSphere();
-    geometry.computeBoundingBox();
+    computeDrawnBounds();
     // The BVH (three-mesh-bvh, see game_js.js) is lazily rebuilt by
     // ensureBoundsTrees() whenever geometry.boundsTree is falsy - disposing
     // it here is what makes that happen again after this edit, instead of

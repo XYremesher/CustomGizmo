@@ -349,7 +349,11 @@ export function startGame(CharacterClass) {
             // ~16k triangles. Profiled in a dug notch: 87% of the frame in
             // checkGeometryIntersection, 18ms of script per frame, FPS halved -
             // the "deeper dig / inside the cave drops to 20" on the phone.
-            if (islandCaveEffects && o === voxelMeshBuilder.getMesh()) {
+            // Every voxel level's terrain, not only Island Cave's: the
+            // others got the plain tree here after their first edit, and
+            // that reorders the index buffer the incremental dig relies on
+            // (the levels' own load-time builds were already indirect).
+            if (o === voxelMeshBuilder.getMesh()) {
                 if (!g.boundsTree && !g.userData._bvhFailed) {
                     try { g.computeBoundsTree({ indirect: true }); }
                     catch (e) {
@@ -12427,6 +12431,11 @@ export function startGame(CharacterClass) {
     // the uniforms of the same name for what they do.
     window.waterLinesSpeed = 0.25;
     window.waterLinesThickness = 0.10;
+    // 0 caustics (default since the old lines read as huge pale ribbons on
+    // the sea disc - their size came from the disc's UV), 1 the old line
+    // network, 2 no pattern. Size/opacity/speed/thickness apply to both.
+    window.waterPattern = 0;
+    window.waterCausticSize = 2.4;   // world units per caustic cell
     // Generic version of the terrain/rocks foam trick (see the two
     // hand-written ShaderMaterials below) for ANY existing material -
     // boxes, props, whatever the level editor adds - via onBeforeCompile,
@@ -12684,9 +12693,14 @@ export function startGame(CharacterClass) {
                 // just getting fatter, since a real foam line breaks up
                 // when it gets too thick instead of staying solid.
                 uLinesThickness: { value: 1.0 },
+                // Which surface pattern (window.waterPattern): 0 caustics,
+                // 1 the old line network, 2 none. See main() below.
+                uWaterPattern: { value: 0 },
+                uCausticSize: { value: 2.4 },
             },
             vertexShader: `
                 varying vec2 vUv;
+                varying vec3 vWaterWorld;
                 uniform float uTime;
                 uniform float uWaveSpeed;
                 uniform float uWaveAmplitude;
@@ -12694,6 +12708,7 @@ export function startGame(CharacterClass) {
                     vUv = uv;
                     vec3 pos = position;
                     pos.z += sin(uTime * uWaveSpeed) * uWaveAmplitude;
+                    vWaterWorld = (modelMatrix * vec4(pos, 1.0)).xyz;
                     gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
                 }
             `,
@@ -12708,8 +12723,43 @@ export function startGame(CharacterClass) {
                 uniform float uLinesOpacity;
                 uniform float uLinesSpeed;
                 uniform float uLinesThickness;
+                uniform float uWaterPattern;
+                uniform float uCausticSize;
+                varying vec3 vWaterWorld;
 
                 ${SNOISE_GLSL}
+
+                // Caustics: the bright net light makes on shallow water, as a
+                // toon line. Edges of a Voronoi diagram whose points drift in
+                // small circles, the lookup position warped by low-frequency
+                // noise so the cells come out rounded and uneven instead of
+                // as straight-sided polygons. Returns the distance to the
+                // nearest cell border (in cells).
+                vec2 causticHash(vec2 p) {
+                    p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+                    return fract(sin(p) * 43758.5453);
+                }
+                vec2 causticPoint(vec2 cell, float t) {
+                    vec2 h = causticHash(cell);
+                    return 0.5 + 0.38 * sin(t + 6.2831 * h);
+                }
+                float causticEdge(vec2 x, float t) {
+                    vec2 n = floor(x), f = fract(x), mg = vec2(0.0), mr = vec2(0.0);
+                    float md = 8.0;
+                    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+                        vec2 g = vec2(float(i), float(j));
+                        vec2 r = g + causticPoint(n + g, t) - f;
+                        float d = dot(r, r);
+                        if (d < md) { md = d; mr = r; mg = g; }
+                    }
+                    md = 8.0;
+                    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+                        vec2 g = mg + vec2(float(i), float(j));
+                        vec2 r = g + causticPoint(n + g, t) - f;
+                        if (dot(mr - r, mr - r) > 1e-5) md = min(md, dot(0.5 * (mr + r), normalize(r - mr)));
+                    }
+                    return md;
+                }
 
                 // One "squiggly line network" sample, from the ported
                 // tutorial shader. Called TWICE in main() with a different
@@ -12761,32 +12811,65 @@ export function startGame(CharacterClass) {
                     // not raw uTime directly - see uLinesSpeed above.
                     float noiseTime = uTime * uLinesSpeed;
                     float linesFreq = baseFreq * uLinesScale;
-                    // Shared gentle "breathing" of the kept threshold band,
-                    // same for both passes.
-                    float linesThreshold = 0.6 + 0.01 * sin(noiseTime * 2.0);
+                    // Only the selected pattern is computed: the water covers
+                    // most of a phone screen, and the old version worked out
+                    // both line networks for every pixel before any choice.
+                    float linesPattern = 0.0;
+                    if (uWaterPattern > 0.5 && uWaterPattern < 1.5) {
+                        // Shared gentle "breathing" of the kept threshold band,
+                        // same for both passes.
+                        float linesThreshold = 0.6 + 0.01 * sin(noiseTime * 2.0);
 
-                    // Pass A: the original network, unrotated.
-                    float linesPatternA = lineNetwork(
-                        vUv, linesFreq, uLinesThickness, linesThreshold,
-                        sin(noiseTime * 0.3), sin(noiseTime * -0.1), -noiseTime * 0.15);
+                        // Pass A: the original network, unrotated.
+                        float linesPatternA = lineNetwork(
+                            vUv, linesFreq, uLinesThickness, linesThreshold,
+                            sin(noiseTime * 0.3), sin(noiseTime * -0.1), -noiseTime * 0.15);
 
-                    // Pass B: a second, independent network - rotated (an
-                    // arbitrary fixed angle, not a multiple of 90 degrees,
-                    // so its lines aren't just parallel to pass A's) and at
-                    // a different frequency/phase, so it actually crosses
-                    // pass A instead of retracing it.
-                    float rotAngle = 1.1;
-                    mat2 rotB = mat2(cos(rotAngle), -sin(rotAngle), sin(rotAngle), cos(rotAngle));
-                    vec2 uvB = rotB * vUv;
-                    float linesPatternB = lineNetwork(
-                        uvB, linesFreq * 1.4, uLinesThickness, linesThreshold,
-                        sin(noiseTime * -0.22) + 4.2, sin(noiseTime * 0.17) + 7.7, noiseTime * 0.12 + 2.3);
+                        // Pass B: a second, independent network - rotated (an
+                        // arbitrary fixed angle, not a multiple of 90 degrees,
+                        // so its lines aren't just parallel to pass A's) and at
+                        // a different frequency/phase, so it actually crosses
+                        // pass A instead of retracing it.
+                        float rotAngle = 1.1;
+                        mat2 rotB = mat2(cos(rotAngle), -sin(rotAngle), sin(rotAngle), cos(rotAngle));
+                        vec2 uvB = rotB * vUv;
+                        float linesPatternB = lineNetwork(
+                            uvB, linesFreq * 1.4, uLinesThickness, linesThreshold,
+                            sin(noiseTime * -0.22) + 4.2, sin(noiseTime * 0.17) + 7.7, noiseTime * 0.12 + 2.3);
 
-                    // Screen-blend (not max/add-clamp) so wherever the two
-                    // networks cross reads as brighter/more solid instead
-                    // of just clipping - this is the actual "iç içe girme"
-                    // (interweaving) look, not achievable from one pass.
-                    float linesPattern = linesPatternA + linesPatternB - linesPatternA * linesPatternB;
+                        // Screen-blend (not max/add-clamp) so wherever the two
+                        // networks cross reads as brighter/more solid instead
+                        // of just clipping - this is the actual "iç içe girme"
+                        // (interweaving) look, not achievable from one pass.
+                        linesPattern = linesPatternA + linesPatternB - linesPatternA * linesPatternB;
+                    } else if (uWaterPattern < 0.5) {
+                        // World space, so a cell is the same size on the
+                        // 900-unit sea disc as on a small pond: in UV the
+                        // old lines came out ~110 units apart out there.
+                        vec2 cp = vWaterWorld.xz / max(uCausticSize, 0.1);
+                        // Derivatives taken here, in uniform control flow,
+                        // before the distance test below may skip the rest.
+                        float px = max(length(fwidth(cp)), 1e-4);
+                        float camDist = length(vWaterWorld - cameraPosition);
+                        // Gone well before it would shimmer: past ~40 units
+                        // a cell is a few pixels wide. Past 48 the whole
+                        // Voronoi lookup is skipped.
+                        if (camDist < 48.0) {
+                            float ct = uTime * uLinesSpeed * 2.0;
+                            cp += 0.55 * vec2(snoise(cp * 0.21 + vec2(ct * 0.05, 0.0)), snoise(cp * 0.21 + vec2(7.3, -ct * 0.05)));
+                            float e = causticEdge(cp, ct);
+                            // A line of fixed SCREEN width (px: cells per pixel).
+                            float w = 0.018 + 0.05 * uLinesThickness;
+                            float line = 1.0 - smoothstep(w, w + px * 1.5, e);
+                            // In patches, not an even net over the whole sea:
+                            // a slow, much larger noise thins it out and lets
+                            // it vanish in between, so it reads as light
+                            // moving over the water rather than a tiled floor.
+                            float patchN = snoise(vWaterWorld.xz * 0.045 + vec2(ct * 0.03, -ct * 0.02));
+                            line *= smoothstep(-0.35, 0.45, patchN);
+                            linesPattern = line * (1.0 - smoothstep(22.0, 48.0, camDist));
+                        }
+                    }
 
                     float distFromCenter = length(vUv - 0.5);
                     vec3 baseColor = mix(uColorNear, uColorFar, smoothstep(0.0, 0.7, distFromCenter));
@@ -27283,8 +27366,30 @@ export function startGame(CharacterClass) {
     }
     const _fwdZ = new THREE.Vector3(0, 0, 1);
     function clearCrack() { _crackMesh.visible = false; }
+    // The crack's shader used to be built at the first hit of a level: a
+    // program link right on the impact frame (16ms on a desktop, far more
+    // on a phone). Drawn for two frames behind the camera as each voxel
+    // level starts instead, the same warm-up tickBuildWarmup does for B -
+    // the GPU clips it, the program gets built through the real render path.
+    let _crackWarmLevel = null, _crackWarmFrames = 0;
+    function warmCrack() {
+        if (_crackWarmLevel === currentLevel || _digSession || !onVoxelLevel()) return;
+        if (_crackMesh.parent !== levelGroup) levelGroup.add(_crackMesh);
+        if (++_crackWarmFrames > 2) {
+            _crackMesh.visible = false;
+            _crackMesh.frustumCulled = true;
+            _crackWarmFrames = 0;
+            _crackWarmLevel = currentLevel;
+            return;
+        }
+        camera.getWorldDirection(_crackHead);
+        _crackMesh.position.copy(camera.position).addScaledVector(_crackHead, -4);
+        _crackMesh.frustumCulled = false;
+        _crackMesh.visible = true;
+    }
     function endDigSession() { _digSession = null; clearCrack(); }
     function tickDigSession(delta) {
+        warmCrack();
         if (_digIndicatorPulse > 0 && _digIndicator) {
             _digIndicatorPulse = Math.max(0, _digIndicatorPulse - delta * 6);
             _digIndicator.scale.setScalar(voxelMeshBuilder.cubeSize * (1 + 0.12 * _digIndicatorPulse));
@@ -30056,6 +30161,7 @@ export function startGame(CharacterClass) {
         ['water-lines-opacity-slider', 'water-lines-opacity-val', 'waterLinesOpacity'],
         ['water-lines-speed-slider', 'water-lines-speed-val', 'waterLinesSpeed'],
         ['water-lines-thickness-slider', 'water-lines-thickness-val', 'waterLinesThickness'],
+        ['water-caustic-size-slider', 'water-caustic-size-val', 'waterCausticSize'],
     ].forEach(([sliderId, valId, key]) => {
         const el = document.getElementById(sliderId);
         if (!el) return;
@@ -30065,6 +30171,9 @@ export function startGame(CharacterClass) {
             if (d) d.innerText = window[key].toFixed(2);
         });
     });
+
+    const waterPatternEl = document.getElementById('water-pattern-select');
+    if (waterPatternEl) waterPatternEl.addEventListener('change', e => { window.waterPattern = parseInt(e.target.value, 10) || 0; });
 
     document.getElementById('toggle-step-labels').addEventListener('change', e => {
         stairNumberLabels.forEach(l => { l.visible = e.target.checked; });
@@ -31445,6 +31554,8 @@ export function startGame(CharacterClass) {
             wu.uLinesOpacity.value = window.waterLinesOpacity;
             wu.uLinesSpeed.value = window.waterLinesSpeed;
             wu.uLinesThickness.value = window.waterLinesThickness;
+            wu.uWaterPattern.value = window.waterPattern;
+            wu.uCausticSize.value = window.waterCausticSize;
         });
         // Live position -> uWaterLevel sync (see linkWaterMeshToBody) - runs
         // before the editor-mode early return below, so dragging a water
