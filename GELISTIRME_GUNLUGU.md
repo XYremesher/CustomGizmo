@@ -1,5 +1,14 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (18) — TAKE joystick'ten uzaklaştı, uzak pickup'lar için otomatik yürüyüş
+
+- Kaan'ın isteği: TAKE butonu move joystick'e çok yakındı, biraz uzaklaştırılsın; ayrıca pickup'ı alabileceğin mesafe genişletilebilir, ama eğer "kontrolcü çalışmıyorsa" (ör. joystick isabetli basılamıyorsa) TAKE'e basmak karakteri objeye kendiliğinden götürsün.
+- `#take-btn` artık `#carry-btn`'in yerini paylaşmıyor (ui-alt portrait/landscape'te kendi konumu var) - ikisi `right:155/bottom:150` (portrait) ve `right:115/bottom:175` (landscape) gibi `#base-left`'e (move joystick, ui-alt'ta sağa, `right:90`'a taşınmış durumda) yakın bir noktayı paylaşıyordu; şimdi portrait'te `right:195/bottom:160`, landscape'te `right:175/bottom:190` - joystick'ten hem yatayda hem dikeyde daha uzak.
+- `RESOURCE_PICKUP_RADIUS` (TAKE butonunun/outline'ın belirme mesafesi) 0.9'dan 2.2'ye çıkarıldı. Ama uzanma animasyonu hâlâ çok daha yakından (`TAKE_REACH_RADIUS = 0.95`) oynanıyor gerçekçi durması için - TAKE'e o aradaki bir mesafeden basılırsa (0.95-2.2 arası) karakter önce objeye otomatik yürüyor, sonra (0.95'in içine girince) kendiliğinden uzanma+alma akışı başlıyor.
+- Otomatik yürüyüş, `char.group.position`'ı elle taşımak yerine oyunun kendi joystick girdisini (`input.left.x/y`) her karede hedefe doğru hesaplayıp yazıyor - böylece eğim hızı, çarpışma, koşu/yürüme animasyonu gibi her şey bedava geliyor, sanki gerçek bir joystick o yöne tutulmuş gibi. `cameraTheta`'ya göre ters çevriliyor (`mAng = cameraTheta + atan2(curX,curY)` formülünün tersi) çünkü hareket girdisi kameraya göreceli.
+- Joystick'e (move stick'in kendi tabanına, `#base-left`) her ne zaman gerçekten dokunulursa otomatik yürüyüş anında iptal oluyor - kontrol anında geri geliyor, tıpkı istenen "kontrolcü çalışıyorsa onu kullan" davranışı gibi.
+- Headless doğrulama: karakteri bir flint'ten 1.8 birim uzağa (eski 0.9 menzilin dışında, yeni 2.2'nin içinde) ışınlayıp TAKE'in belirdiği, basınca karakterin objeye doğru hareket ettiği ve sonunda `ppInventory.flint`'in arttığı doğrulandı; ayrı bir denemede TAKE'e basıp hemen joystick tabanına sahte bir pointerdown göndererek otomatik yürüyüşün o anda durduğu ve envanterin artmadığı doğrulandı; ekran görüntüsünde yeni TAKE konumunun joystick'ten belirgin şekilde ayrıldığı görüldü.
+
 ## 4 Aralık 2026 (17) — Resource pickup'lar artık TAKE butonuyla alınıyor
 
 - Kaan'ın isteği: pickup'lar (flint/grass/wood/stone/reed) daha da büyüsün (özellikle odunlar), üstüne basar basmaz alınmasınlar - yaklaşınca beyaz outline çıksın, carry'deki gibi ya beklenince ya da bir TAKE butonuyla alınsın, karakter objeye carry'deki gibi uzansın, sonra normal idle/koşuya dönsün, ve ne alındıysa bir bildirim çıksın.

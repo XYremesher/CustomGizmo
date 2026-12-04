@@ -672,7 +672,10 @@
            an earlier request. */
         body.ui-alt #hold-btn  { bottom: 150px; right: 155px; }
         body.ui-alt #carry-btn { bottom: 150px; right: 155px; width: 42px; height: 42px; }
-        body.ui-alt #take-btn  { bottom: 150px; right: 155px; width: 42px; height: 42px; }
+        /* No longer sharing carry's spot (by request - it sat right next to
+           #base-left, which ui-alt moves to right:90px/bottom:60px here).
+           Further inward and higher, away from the stick. */
+        body.ui-alt #take-btn  { bottom: 160px; right: 195px; width: 42px; height: 42px; }
         body.ui-alt #throw-btn { bottom: 165px; right: 75px; width: 38px; height: 38px; }
         body.ui-alt #drop-btn  { bottom: 192px; right: 140px; width: 38px; height: 38px; }
         /* Voxel edit buttons. Their base right:195px is the middle of a phone
@@ -723,7 +726,9 @@
                50%/2 = 25%. */
             body.ui-alt #hold-btn  { bottom: 175px; right: 115px; }
             body.ui-alt #carry-btn { bottom: 175px; right: 115px; width: 42px; height: 42px; }
-            body.ui-alt #take-btn  { bottom: 175px; right: 115px; width: 42px; height: 42px; }
+            /* Same reasoning as the portrait rule above - moved off carry's
+               spot and further from #base-left (right:90px/bottom:50px here). */
+            body.ui-alt #take-btn  { bottom: 190px; right: 175px; width: 42px; height: 42px; }
             body.ui-alt #throw-btn { bottom: 190px; right: 75px; width: 38px; height: 38px; }
             body.ui-alt #drop-btn  { bottom: 214.5px; right: min(calc(25% - 161px), 72px); width: 38px; height: 38px; }
             /* One row under the camera-lock button and above punch - a short

@@ -14074,6 +14074,13 @@ export function startGame(CharacterClass) {
     let _takeActive = false;
     let _takePickingUp = null;
     let takeStartElapsed = 0;
+    // Set by a TAKE press on a pickup outside TAKE_REACH_RADIUS: feeds
+    // input.left itself every frame (see tickResourcePickups) to walk the
+    // character in, same as a real stick held toward it, until close enough
+    // to actually start the reach gesture. Cleared the moment a real
+    // joystick touch starts (below) so grabbing the stick always gives
+    // control back.
+    let _takeAutoDriving = null;
     const VOXEL_GROUND_URL = 'VoxelLevels/levelGround.glb';
     // Where the terrain sits relative to the platform's LOWEST point.
     //
@@ -16910,9 +16917,27 @@ export function startGame(CharacterClass) {
     // No longer collected on contact - walking near one now only offers it
     // (white outline + take-btn, same as a carryable), and TAKE plays the
     // same reach gesture carry does before it's actually added to the bag.
-    // RESOURCE_PICKUP_RADIUS is the detection range (XZ) and close enough
-    // in Y not to offer one through a floor/ceiling a level up.
-    const RESOURCE_PICKUP_RADIUS = 0.9;
+    // RESOURCE_PICKUP_RADIUS is the detection/take-btn range (XZ, widened by
+    // request - you no longer have to be standing right on top of one to be
+    // offered it) and close enough in Y not to offer one through a floor/
+    // ceiling a level up. TAKE_REACH_RADIUS is the much tighter range the
+    // reach gesture itself actually plays at - pressing TAKE from beyond it
+    // doesn't start the gesture on the spot (it would reach into thin air),
+    // it walks the character in first; see _takeAutoDriving below.
+    const RESOURCE_PICKUP_RADIUS = 2.2;
+    const TAKE_REACH_RADIUS = 0.95;
+    // Starts the reach-gesture/collection phase in place - shared by a TAKE
+    // press already in range and by the auto-drive arrival below, so the two
+    // paths end up identical from this point on.
+    function startTakeGesture(item) {
+        _takeAutoDriving = null;
+        _takeActive = true;
+        _takePickingUp = item;
+        takeStartElapsed = 0;
+        window.isCarryStarting = true;
+        takeBtn.style.display = 'none';
+        char.playCarryStart();
+    }
     function tickResourcePickups(delta) {
         if (_takeActive) {
             takeStartElapsed += delta;
@@ -16931,6 +16956,37 @@ export function startGame(CharacterClass) {
                     const bagEntry = BAG_ITEMS.find(b => b.kind === item.kind);
                     addNotificationToast('+1 ' + (bagEntry ? bagEntry.label : item.kind.toUpperCase()));
                 }
+            }
+            return;
+        }
+        if (_takeAutoDriving) {
+            const item = _takeAutoDriving;
+            const blocked = !item.mesh.parent || window.isCarryingObj || window.isCarryStarting
+                || window.isCarryDropping || isHoldingMovable || isMakingRoom || char.isRagdoll
+                || !isGrounded || voxelEditMode || buildPlacingMode;
+            if (blocked) {
+                _takeAutoDriving = null;
+                input.left.x = 0; input.left.y = 0;
+                return;
+            }
+            const p = char.group.position;
+            const dx = item.mesh.position.x - p.x, dz = item.mesh.position.z - p.z;
+            const dist = Math.sqrt(dx * dx + dz * dz);
+            if (dist <= TAKE_REACH_RADIUS) {
+                input.left.x = 0; input.left.y = 0;
+                startTakeGesture(item);
+            } else {
+                // Same world-angle -> joystick-space conversion animate()
+                // undoes every frame (mAng = cameraTheta + atan2(curX,curY)):
+                // feeding input.left directly, rather than moving
+                // char.group.position by hand, means this walk goes through
+                // every bit of ordinary movement (slope speed, collision,
+                // run/walk animation) for free, exactly as if a real stick
+                // were held at this angle.
+                const worldAng = Math.atan2(dx, dz);
+                const psi = worldAng - cameraTheta;
+                input.left.x = Math.sin(psi);
+                input.left.y = Math.cos(psi);
             }
             return;
         }
@@ -26630,16 +26686,25 @@ export function startGame(CharacterClass) {
     // plays but none of carry's own positional/placement code (gated on
     // heldCarryable, see the carry-sway notes in CLAUDE.md) engages. The
     // actual inventory add happens in tickResourcePickups once the gesture
-    // finishes; this handler only starts it.
+    // finishes; this handler only starts it (directly if already within
+    // TAKE_REACH_RADIUS, or via the auto-drive walk-in otherwise - see
+    // _takeAutoDriving/startTakeGesture there).
     takeBtn.addEventListener('pointerdown', () => {
-        if (_takeActive || !_takeTarget || window.isCarryingObj || window.isCarryStarting
+        if (_takeActive || _takeAutoDriving || !_takeTarget || window.isCarryingObj || window.isCarryStarting
             || window.isCarryDropping || isHoldingMovable || isMakingRoom) return;
-        _takeActive = true;
-        _takePickingUp = _takeTarget;
-        takeStartElapsed = 0;
-        window.isCarryStarting = true;
-        takeBtn.style.display = 'none';
-        char.playCarryStart();
+        const dx = _takeTarget.mesh.position.x - char.group.position.x;
+        const dz = _takeTarget.mesh.position.z - char.group.position.z;
+        if (Math.sqrt(dx * dx + dz * dz) <= TAKE_REACH_RADIUS) {
+            startTakeGesture(_takeTarget);
+        } else {
+            _takeAutoDriving = _takeTarget;
+            takeBtn.style.display = 'none';
+        }
+    });
+    // Grabbing the move stick while auto-driving to a pickup hands control
+    // straight back, same instant - see _takeAutoDriving's own comment.
+    document.getElementById('base-left').addEventListener('pointerdown', () => {
+        if (_takeAutoDriving) { _takeAutoDriving = null; input.left.x = 0; input.left.y = 0; }
     });
 
     // Dig is instantaneous - no pickup animation/state machine like carry's,
