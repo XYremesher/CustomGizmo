@@ -1,5 +1,11 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (13) — Pickup'lar büyütüldü; bamboo.glb hakkında bulgu
+
+- `RESOURCE_PICKUP_GEO`'daki dört şekil de ~2.4x büyütüldü (flint koni yarıçapı 0.09→0.22, grass ikosahedron 0.16→0.38, wood silindir yarıçapı 0.08→0.17, stone dodekahedron 0.15→0.32) - headless ekran görüntüsünde karakterin yanında artık net bir obje olarak okunuyor, önceki boyutta neredeyse görünmeyen bir benekti.
+- Zemin ofseti artık her şeklin kendi `geometry.boundingBox`'ından türetiliyor (`RESOURCE_PICKUP_OFFSET`), elle ayarlanmış sabit bir sayı yerine - boyut tekrar değişirse obje otomatik yere oturuyor, gömülmüyor/havada kalmıyor.
+- Bulgu (kod değişikliği değil): `bamboo.glb`'yi sahneye koyan kodun kendisi doğru çalışıyor (doğru dosyayı yüklüyor, doğru yere - kıyı kumuna - seriyor), ama dosyanın içindeki dokunun kendisi sazlık/kamış gibi görünüyor - düz yeşil bir arkaplan üzerine ince sivri şekiller ve üstte bulanık kahverengi lekeler, gerçek bir bambu kümesi değil. Arkaplan rengi (yeşil) oyunun çim rengine çok yakın olduğu için kesilmiş/şeffaf bir kart gibi okunuyor ama `material.transparent` kapalı - yani bu, Kaan'ın eklediği dosyanın kendi içeriği, serpme kodundaki bir hata değil.
+
 ## 4 Aralık 2026 (12) — Forest linear (voxel) açılış seviyesi, eşya pickup'ları, bambu
 
 - Oyun artık `local_forest_linear_voxel` ile açılıyor (`populateLevelsAndLoad`'daki fallback Island Cave'den değişti; `?level=` ve `window.startLevel` hâlâ üstüne geçiyor).

@@ -16813,18 +16813,30 @@ export function startGame(CharacterClass) {
     // the plain punch/dig-free counterpart Kaan's own blocks already are.
     // Placeholder shapes/colours, matching BAG_ITEMS' own bg swatches,
     // until there are real item models.
+    // Sized against the character's own ~2.3 unit world height (measured
+    // headlessly) - the first pass (0.09-0.16 base radius) read as near-
+    // invisible specks next to it on a real screenshot; these are roughly
+    // 2.4x that, closer to a jar or key prop than a grass blade.
     const RESOURCE_PICKUP_GEO = {
-        flint: new THREE.ConeGeometry(0.09, 0.22, 5),
-        grass: new THREE.IcosahedronGeometry(0.16, 0),
-        wood: new THREE.CylinderGeometry(0.08, 0.09, 0.42, 6),
-        stone: new THREE.DodecahedronGeometry(0.15, 0),
+        flint: new THREE.ConeGeometry(0.22, 0.5, 5),
+        grass: new THREE.IcosahedronGeometry(0.38, 0),
+        wood: new THREE.CylinderGeometry(0.17, 0.19, 0.85, 6),
+        stone: new THREE.DodecahedronGeometry(0.32, 0),
     };
     RESOURCE_PICKUP_GEO.grass.scale(1, 0.5, 1);   // a squat tuft, not a ball
     RESOURCE_PICKUP_GEO.wood.rotateZ(Math.PI / 2); // a log lying flat, not standing
     const RESOURCE_PICKUP_COLOR = { flint: 0x46484f, grass: 0x5aa03c, wood: 0x8c5a32, stone: 0x8c8c8c };
     const resourcePickupMats = {};
+    // How far above the raycast's ground point each kind's ORIGIN has to
+    // sit so its underside rests on the ground rather than half-burying it -
+    // read off each geometry's own bounding box rather than hand-tuned per
+    // kind, so a future resize of RESOURCE_PICKUP_GEO doesn't silently sink
+    // or float the mesh again.
+    const RESOURCE_PICKUP_OFFSET = {};
     Object.keys(RESOURCE_PICKUP_GEO).forEach(kind => {
         resourcePickupMats[kind] = new THREE.MeshToonMaterial({ color: RESOURCE_PICKUP_COLOR[kind], gradientMap: threeTone });
+        RESOURCE_PICKUP_GEO[kind].computeBoundingBox();
+        RESOURCE_PICKUP_OFFSET[kind] = -RESOURCE_PICKUP_GEO[kind].boundingBox.min.y;
     });
     const RESOURCE_KINDS = ['flint', 'grass', 'wood', 'stone'];
     window.forestResourceBudgetPerKind = 10;
@@ -16857,7 +16869,7 @@ export function startGame(CharacterClass) {
                 const inst = new THREE.Mesh(RESOURCE_PICKUP_GEO[kind], resourcePickupMats[kind]);
                 inst.scale.setScalar(s);
                 inst.rotation.y = Math.random() * Math.PI * 2;
-                inst.position.set(p.x, p.y + 0.13 * s, p.z);
+                inst.position.set(p.x, p.y + RESOURCE_PICKUP_OFFSET[kind] * s, p.z);
                 inst.castShadow = true;
                 levelGroup.add(inst);
                 _resourcePickups.push({ mesh: inst, kind });
