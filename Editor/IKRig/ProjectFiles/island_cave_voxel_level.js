@@ -58,8 +58,44 @@ function createVoxelData(voxelBuilder) {
             }
         }
     }
+    addShoreRing(data, voxelBuilder);
     addStairExit(data, voxelBuilder);
     return data;
+}
+
+// A ring of sand one cube lower than the island's edge, between it and the
+// sea: the edge (layer 0) stood 1.28 cubes over the water as a sheer wall,
+// the ring's top (layer -1) is 0.28 cubes over it, so the island steps down
+// to the water. Filled down to layer -2 (the island's own bottom, under the
+// seabed), so nothing changes the island's lowest point and with it `lift`.
+// Width in cubes: window.islandShoreWidth (default 1, 0 = none).
+const SHORE_TOP = -1, SHORE_BOTTOM = -2;
+function addShoreRing(data, voxelBuilder) {
+    const width = Math.max(0, Math.round(globalThis.islandShoreWidth ?? 1));
+    if (!width) return;
+    const ring = new Set();
+    for (const key of data.voxels.keys()) {
+        const [x, y, z] = key.split(',').map(Number);
+        if (y !== SHORE_TOP) continue;
+        for (let dx = -width; dx <= width; dx++) {
+            for (let dz = -width; dz <= width; dz++) {
+                // Rounded corners: Chebyshev would square them off.
+                if (Math.hypot(dx, dz) > width + 0.5) continue;
+                const cx = x + dx, cz = z + dz;
+                if (!data.voxels.has(`${cx},${SHORE_TOP},${cz}`)) ring.add(`${cx},${cz}`);
+            }
+        }
+    }
+    for (const col of ring) {
+        const [x, z] = col.split(',').map(Number);
+        for (let y = SHORE_BOTTOM; y <= SHORE_TOP; y++) {
+            const key = `${x},${y},${z}`;
+            if (data.voxels.has(key)) continue;
+            data.voxels.set(key, true);
+            data.voxelTexSlot.set(key, voxelBuilder.SAND_SLOT);
+        }
+        data.maxIslandDist = Math.max(data.maxIslandDist, Math.hypot(x, z));
+    }
 }
 
 // A staircase from the cave floor up through the roof to the top of the hill,

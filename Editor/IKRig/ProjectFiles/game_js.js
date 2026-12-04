@@ -15735,7 +15735,7 @@ export function startGame(CharacterClass) {
     const _foeFeet = new WeakMap();
     const _foeAt = new THREE.Vector3();
     function tickFoeSteps(dt) {
-        if (!(currentLevel === 'local_voxel' || isGridVoxelLevel()) || !voxelMeshBuilder.getMesh()) return;
+        if (!onVoxelLevel()) return;
         for (const { bot } of aiBots) {
             if (!bot.isLoaded || !bot.lFootBone || !bot.rFootBone) continue;
             const p = bot.group.position;
@@ -15821,7 +15821,8 @@ export function startGame(CharacterClass) {
         });
     }
     function tickFootprints(dt) {
-        const on = (currentLevel === 'local_voxel' || isGridVoxelLevel()) && !!voxelMeshBuilder.getMesh();
+        // Island Cave too: it left no prints and made no step sounds.
+        const on = onVoxelLevel();
         voxelMeshBuilder.setPrintCentre(char.group.position.x, char.group.position.z, on);
         if (!on) return;
         watchFeet(); // airborne too: the lift is seen there, the step on landing
@@ -25698,9 +25699,58 @@ export function startGame(CharacterClass) {
     const placeLabelEl = document.getElementById('place-btn-label');
     const placeArrowLeftEl = document.getElementById('place-btn-arrow-left');
     const placeArrowRightEl = document.getElementById('place-btn-arrow-right');
+    // ---- Bag (inventory) ----
+    // Every cube the pickaxe digs goes in the bag by its surface kind, and
+    // ADD takes one out: no cube, no ADD. B's objects are still free; the
+    // bag lists them as things you can build. window.inventoryFree = true
+    // turns the cost off (the old endless ADD).
+    const inventory = { soil: 0, rock: 0, sand: 0 };
+    window.ppInventory = inventory;
+    window.inventoryFree = false;
+    const bagBtn = document.getElementById('bag-btn');
+    const bagPanel = document.getElementById('bag-panel');
+    let _bagOpen = false;
+    const haveBlock = (kind) => window.inventoryFree || inventory[kind] > 0;
+    function renderBag() {
+        if (!bagPanel || !_bagOpen) return;
+        const cell = (bg, label, count) =>
+            `<div class="bag-cell"><div class="bag-swatch" style="background:${bg}"></div>` +
+            `<div class="bag-name">${label}</div><div class="bag-count">${count}</div></div>`;
+        bagPanel.innerHTML =
+            '<div class="bag-title">BAG</div>' +
+            '<div class="bag-grid">' + PLACE_MATERIALS.map(m => cell(m.bg, m.label, inventory[m.kind])).join('') + '</div>' +
+            '<div class="bag-title">BUILD (B)</div>' +
+            '<div class="bag-grid">' + PLACE_OBJECTS.map(o => cell('rgba(60,120,70,0.85)', o.label, 'free')).join('') + '</div>';
+    }
+    function setBagOpen(open) {
+        _bagOpen = open;
+        if (bagPanel) bagPanel.style.display = open ? 'block' : 'none';
+        if (bagBtn) bagBtn.classList.toggle('active', open);
+        renderBag();
+    }
+    let _bagPulse = 0;
+    function bagChanged() {
+        updatePlaceBtnLook();
+        renderBag();
+        if (bagBtn) {
+            bagBtn.classList.add('pulse');
+            clearTimeout(_bagPulse);
+            _bagPulse = setTimeout(() => bagBtn.classList.remove('pulse'), 250);
+        }
+    }
+    if (bagBtn) {
+        ['pointerdown', 'touchstart', 'mousedown'].forEach(n => bagBtn.addEventListener(n, e => e.stopPropagation()));
+        bagBtn.addEventListener('click', e => { e.stopPropagation(); setBagOpen(!_bagOpen); });
+    }
+    if (bagPanel) ['pointerdown', 'touchstart', 'mousedown', 'click'].forEach(n => bagPanel.addEventListener(n, e => e.stopPropagation()));
+    function tickBag() {
+        const show = onVoxelLevel() ? 'flex' : 'none';
+        if (bagBtn && bagBtn.style.display !== show) bagBtn.style.display = show;
+        if (show === 'none' && _bagOpen) setBagOpen(false);
+    }
     function updatePlaceBtnLook() {
         const m = PLACE_MATERIALS[placeMaterialIdx];
-        if (placeLabelEl) placeLabelEl.textContent = m.label;
+        if (placeLabelEl) placeLabelEl.textContent = window.inventoryFree ? m.label : `${m.label} ${inventory[m.kind]}`;
         placeBtn.style.background = m.bg;
     }
     updatePlaceBtnLook();
@@ -26264,6 +26314,7 @@ export function startGame(CharacterClass) {
     let _mineLookX = 0;
     mineBtn.addEventListener('pointerdown', (e) => {
         _minePointerDown = true;
+        if (!voxelEditMode) _mineAimFacingTheta = cameraTheta;
         _minePointerStartY = e.clientY;
         _mineYAtDrag = voxelEditYOffset;
         _mineLookX = e.clientX;
@@ -26344,6 +26395,10 @@ export function startGame(CharacterClass) {
         if (window._isVoxelRebuilding && window._isVoxelRebuilding()) return;
         if (digTargetVoxel && voxelMeshBuilder.voxels.has(`${digTargetVoxel.x},${digTargetVoxel.y},${digTargetVoxel.z}`)) {
             const dug = digSite(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
+            // Into the bag, by what it was (read before it goes).
+            const dugKind = voxelMeshBuilder.surfaceKind(`${digTargetVoxel.x},${digTargetVoxel.y},${digTargetVoxel.z}`);
+            inventory[dugKind === 'stone' ? 'rock' : dugKind]++;
+            bagChanged();
             window.playSound?.('dig' + cubeSoundName(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z));
             if (dug.water) window.playSound?.('splash');
             voxelMeshBuilder.removeVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
@@ -26391,6 +26446,8 @@ export function startGame(CharacterClass) {
         if (placeTargetVoxel && !voxelMeshBuilder.voxels.has(`${placeTargetVoxel.x},${placeTargetVoxel.y},${placeTargetVoxel.z}`)) {
             const pv = placeTargetVoxel;
             const kind = PLACE_MATERIALS[placeMaterialIdx].kind;
+            if (!haveBlock(kind)) return;
+            if (!window.inventoryFree) { inventory[kind]--; bagChanged(); }
             const blockType = kind === 'soil' ? 'soil' : undefined;
             const texSlot = kind === 'rock' ? voxelMeshBuilder.STONE_SLOT : kind === 'sand' ? voxelMeshBuilder.SAND_SLOT : undefined;
             voxelMeshBuilder.addVoxel(pv.x, pv.y, pv.z, blockType, texSlot);
@@ -28428,6 +28485,9 @@ export function startGame(CharacterClass) {
     let _mineLayer = null;       // grid layer the mine cube is holding, null = re-measure
     let voxelEditYOffset = 0;    // vertical offset in grid steps (up/down drag on mine btn)
     let _minePointerDown = false;
+    // Like B: the pickaxe cube starts in front of the character's FACING
+    // when the button goes down, until the camera is turned.
+    let _mineAimFacingTheta = null;
     let _minePointerStartY = 0;
     let _mineYAtDrag = 0;
     // carry-tick probe scratch - see the block that writes window.carryTickReport
@@ -31613,6 +31673,7 @@ export function startGame(CharacterClass) {
         updateVoxelDayCycle(delta);
         tickCampfireLight();
         tickEnemyBuildLock();
+        tickBag();
         dirLight.position.set(dirSnapX + voxelShadowLightDirection.x * 40,
             lightTrack.y + voxelShadowLightDirection.y * 40, dirSnapZ + voxelShadowLightDirection.z * 40);
         dirLight.target.position.set(dirSnapX, lightTrack.y, dirSnapZ);
@@ -33187,8 +33248,14 @@ export function startGame(CharacterClass) {
                         // the camera: direction = normalize(char - camera) on XZ plane.
                         // Rotating the camera live moves the cube to the opposite face.
                         // voxelEditYOffset shifts it up/down in grid steps.
-                        const dcx = char.group.position.x - camera.position.x;
-                        const dcz = char.group.position.z - camera.position.z;
+                        let dcx = char.group.position.x - camera.position.x;
+                        let dcz = char.group.position.z - camera.position.z;
+                        // Facing first (see _mineAimFacingTheta), camera once it turns.
+                        if (_mineAimFacingTheta !== null && Math.abs(cameraTheta - _mineAimFacingTheta) > 0.03) _mineAimFacingTheta = null;
+                        if (_mineAimFacingTheta !== null) {
+                            _buildFacing.set(0, 0, 1).applyQuaternion(char.group.quaternion);
+                            dcx = _buildFacing.x; dcz = _buildFacing.z;
+                        }
                         const dlen = Math.sqrt(dcx * dcx + dcz * dcz) || 1;
                         const twx = char.group.position.x + (dcx / dlen) * cs;
                         const twz = char.group.position.z + (dcz / dlen) * cs;
@@ -33212,7 +33279,7 @@ export function startGame(CharacterClass) {
                         digBtn.style.display = 'flex';
                         digBtn.style.opacity = hasVoxel ? '1' : '0.35';
                         placeBtn.style.display = 'flex';
-                        placeBtn.style.opacity = !hasVoxel ? '1' : '0.35';
+                        placeBtn.style.opacity = (!hasVoxel && haveBlock(PLACE_MATERIALS[placeMaterialIdx].kind)) ? '1' : '0.35';
                     } else {
                         _mineLayer = null;
                         digBtn.style.display = 'none';

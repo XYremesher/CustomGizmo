@@ -1274,7 +1274,19 @@
         #start-adv.open { display: block; }
         #start-server-input { width: min(320px, 80vw); box-sizing: border-box; padding: 8px; border-radius: 6px; border: 1px solid #444; background: #1a1a22; color: #fff; font-family: monospace; font-size: 12px; }
         #start-status { font-size: 12px; opacity: 0.8; margin-top: 10px; min-height: 16px; }
-    </style>
+            #bag-btn.active { background: rgba(245,200,75,0.55) !important; }
+        #bag-btn.pulse { transform: scale(1.18); }
+        #bag-btn { transition: transform 0.12s; }
+        #bag-panel { display: none; position: absolute; top: 95px; right: 52px; z-index: 101;
+            background: rgba(20,24,30,0.85); border: 1px solid rgba(255,255,255,0.25); border-radius: 8px;
+            padding: 8px 10px 10px; color: #fff; font: bold 11px sans-serif; max-width: 240px; }
+        #bag-panel .bag-title { opacity: 0.7; margin: 4px 0 6px; letter-spacing: 1px; }
+        #bag-panel .bag-grid { display: grid; grid-template-columns: repeat(4, 50px); gap: 6px; }
+        #bag-panel .bag-cell { background: rgba(255,255,255,0.08); border-radius: 6px; padding: 4px; text-align: center; }
+        #bag-panel .bag-swatch { width: 26px; height: 26px; margin: 0 auto 3px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.35); }
+        #bag-panel .bag-name { font-size: 9px; }
+        #bag-panel .bag-count { font-size: 12px; color: #f5c84b; }
+</style>
 </head>
 <body>
     <div id="loading-overlay"><div id="loading-spinner"></div><div>Loading...</div><div id="loading-error" style="display:none; margin-top:14px; max-width:80vw; font-family:monospace; font-size:12px; color:#ff8a8a; white-space:pre-wrap; text-align:left;"></div></div>
@@ -1416,7 +1428,15 @@
             </g>
         </svg>
     </button>
-    <div id="pixel-size-popup">
+    <!-- Bag (voxel levels only): opens the inventory panel beside it. -->
+    <button id="bag-btn" title="Çanta" style="position:absolute; top:175px; right:10px; width:34px; height:34px; padding:0; background:rgba(0,0,0,0.5); border:1px solid rgba(255,255,255,0.3); border-radius:4px; cursor:pointer; z-index:100; display:none; align-items:center; justify-content:center;">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="white" stroke-width="1.8" stroke-linejoin="round">
+            <path d="M9 7 V5.5 A3 3 0 0 1 15 5.5 V7"></path>
+            <path d="M5 8 H19 L18 20 H6 Z" fill="rgba(196,140,80,0.9)"></path>
+            <path d="M9 12 H15"></path>
+        </svg>
+    </button>
+    <div id="bag-panel"></div>
         <span id="pixel-size-popup-val">1</span>
         <input type="range" id="pixel-size-popup-slider" min="1" max="16" step="1" value="1">
     </div>

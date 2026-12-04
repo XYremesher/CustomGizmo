@@ -1,5 +1,12 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (6) — Çanta, kazma hedefi önde, kıyı şeridi, Island'da ayak izi
+
+- Çanta (inventory) ilk sürüm: sağ üstte gece-gündüz butonunun altında `#bag-btn`, yanında `#bag-panel` açılıyor. Kazılan blok `surfaceKind` ile çantaya giriyor (stone → rock). ADD bir tane harcıyor; çanta boşsa ADD reddediyor ve soluk. ADD etiketi sayıyı gösteriyor ("SOIL 3"). B objeleri bedava, panelde "BUILD (B)" altında listeleniyor. `window.ppInventory`, `window.inventoryFree = true` maliyeti kapatıyor. Çanta oturum içinde tutuluyor, kaydedilmiyor. Headless: iki kazma ile soil 2 oldu, ADD bir blok koydu ve 1'e indi.
+- Kazma küpü B gibi: butona basınca karakterin baktığı yönde başlıyor (`_mineAimFacingTheta`), kamera dönünce eski kamera yönüne geçiyor. Headless: karakter +x'e, kamera +z'ye bakarken ilk kazı +x'teki hücreden; kamera dönünce kameranın yönünden.
+- Island kıyı şeridi (`addShoreRing`): y=-1 katmanının dışına 1 küp genişliğinde kum, dibi y=-2'ye kadar dolu. Kenar sudan 3.84 m yüksekken şeridin üstü 0.84 m. En alt katman değişmediği için `lift` ve su seviyesi aynı. `window.islandShoreWidth` (0 = yok).
+- Island'da ayak izi ve adım sesi yoktu: `tickFootprints` ve `tickFoeSteps` yalnızca `local_voxel` ve grid seviyelerine bakıyordu. İkisi de `onVoxelLevel()` oldu. Headless: kum şeridinde yürüyünce izler görünüyor.
+
 ## 4 Aralık 2026 (5) — B başlangıcı, düşman kilidi, fence direkleri, meşale, kenardan zıplama
 
 - B açılınca hedef, karakterin baktığı yönde 0.75 küp önde başlıyor (`_buildAimFacingTheta`). Kamera 0.03 rad'dan fazla dönünce eski kamera-ileri yönüne geçiyor. Headless: kameradan bağımsız olarak 1.6–2.8 m önde; kamera dönünce 1.60 ve 2.03 m.
