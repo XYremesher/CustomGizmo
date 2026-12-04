@@ -1,5 +1,12 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (4) — Ateş sesi ve gölgesi, gövde gölgeleri, B objesi önde
+
+- Ateş sesi: yüklemede üretilen 6 saniyelik bir döngü (uğultu, hışırtı, saniyede ~14 çıtırtı, ara sıra odun patlaması). Sonu başına harmanlanıyor, ek yeri duyulmuyor. Tek bir döngü kaynağı var ve yalnızca sesi ayarlanıyor: en yakın ateşe 2 m'de tam (0.45), 2/d ile azalıyor, 25 m'de susuyor. Headless: döngü bir kez başladı; seviye yakında 0.375, ~17 m'de 0.05, menzil dışında 0.
+- Ateş gölgesi: panelde "Campfire shadows" (varsayılan kapalı). PointLight gölgesi açılıyor (256'lık harita, 8 m menzil). Harita yalnızca 25 m içinde bir ateş varken yeniden çiziliyor (`shadow.autoUpdate`). Kutuyu açıp kapamak bir kerelik shader derlemesi yapıyor. Gece ekran görüntüsünde karakterin ateşten düşen gölgesi görünüyor.
+- Island'da ağaç gövdeleri gölge düşürüyor (14/14). Başka seviyelerde performans için hâlâ kapalı.
+- B objesi önde: hedef nokta kameranın yatay ileri yönünde, karakterin en az 0.6 küp (1.8 m) önüne itiliyor (`window.buildAimMinAhead`). Kamera dönünce yön de dönüyor. Ölçüm (7 kamera açısı): eskiden bazı açılarda 0.6–0.9 m önde, yani karakterin üstünde; şimdi hepsinde 1.46–2.4 m önde.
+
 ## 4 Aralık 2026 (3) — Gün batımında gölge savrulması
 
 - Ay gölgesi eklenirken gölge ışığının yönü güneşten aya `lerp` ile karıştırılıyordu. İkisi neredeyse zıt yönde olduğundan ara yön tepeden geçip ters azimuta dönüyordu, üstelik ışık hâlâ yarı şiddetteyken (simülasyon: 18:30'da tilt 0°, şiddet 0.54). Gölgeler alacakaranlıkta birkaç saniyede zemin boyunca geri savruluyordu.

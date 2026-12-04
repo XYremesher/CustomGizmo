@@ -1768,6 +1768,7 @@
                     <label><input type="checkbox" id="island-cave-near-dither"> Camera near dither</label><br>
                     <label><input type="checkbox" id="island-cave-plant-dither" checked> Plant occlusion dither</label><br>
                     <label><input type="checkbox" id="voxel-climb-headroom"> Voxel climb headroom check (no hang/climb with rock overhead)</label><br>
+                    <label><input type="checkbox" id="toggle-campfire-shadow"> Campfire shadows (point light, costs FPS)</label><br>
                     <label>Island dither radius: <span id="island-cave-radius-val">0.34</span></label><br>
                     <input type="range" id="island-cave-radius" min="0.12" max="0.55" step="0.01" value="0.34" style="width: 100%;"><br>
                     <label>Voxel backface brightness: <span id="island-cave-backface-val">0.50</span></label><br>
@@ -2921,6 +2922,73 @@
             gain.connect(_sfxCtx.destination);
             src.connect(head);
             src.start();
+        };
+        // ---- Campfire crackle: one looping voice ----
+        //
+        // Made at load like the ground sounds (raw samples, no context
+        // needed): a low rumble, a faint hiss, about 14 small crackles a
+        // second and an occasional bigger pop, FIRE_LOOP_SECONDS long. The
+        // last FIRE_LOOP_XFADE seconds are made as well and blended into the
+        // start, so the loop has no seam.
+        // game_js.js calls window.setFireLoop(volume) every frame with the
+        // volume for the nearest fire (0 with none in earshot). One looping
+        // source is started the first time a fire is heard and is then only
+        // faded, never restarted.
+        const FIRE_LOOP_SECONDS = 6, FIRE_LOOP_XFADE = 0.4;
+        let _fireLoopData = null, _fireLoopSrc = null, _fireLoopGain = null;
+        setTimeout(() => {
+            const sr = SYNTH_SR, n = Math.floor(FIRE_LOOP_SECONDS * sr), x = Math.floor(FIRE_LOOP_XFADE * sr);
+            const raw = new Float32Array(n + x);
+            // Rumble and hiss: two one-pole filtered noises, slowly swelling.
+            const lpLow = 1 - Math.exp(-2 * Math.PI * 260 / sr), hpHiss = 1 - Math.exp(-2 * Math.PI * 2500 / sr);
+            let low = 0, hissLp = 0;
+            for (let i = 0; i < raw.length; i++) {
+                const t = i / sr, w = Math.random() * 2 - 1;
+                low += lpLow * (w - low);
+                hissLp += hpHiss * (w - hissLp);
+                const swell = 0.75 + 0.25 * Math.sin(t * 1.7) * Math.sin(t * 0.63 + 1);
+                raw[i] = low * 0.9 * swell + (w - hissLp) * 0.035 * swell;
+            }
+            // Crackles: short bright bursts; pops: longer, duller, louder.
+            const burst = (at, len, bright, amp) => {
+                const a = 1 - Math.exp(-2 * Math.PI * bright / sr);
+                let lp = 0;
+                const m = Math.floor(len * sr);
+                for (let k = 0; k < m && at + k < raw.length; k++) {
+                    lp += a * ((Math.random() * 2 - 1) - lp);
+                    raw[at + k] += lp * amp * Math.exp(-k / (m * 0.25));
+                }
+            };
+            for (let t = 0; t < (n + x) / sr; t += -Math.log(1 - Math.random()) / 14)
+                burst(Math.floor(t * sr), 0.002 + Math.random() * 0.004, 3500 + Math.random() * 4000, 0.25 + Math.random() * 0.6);
+            for (let t = 0.3; t < (n + x) / sr; t += -Math.log(1 - Math.random()) / 0.5)
+                burst(Math.floor(t * sr), 0.012 + Math.random() * 0.02, 900 + Math.random() * 900, 1.2 + Math.random() * 0.8);
+            const out = raw.slice(0, n);
+            for (let i = 0; i < x; i++) {
+                const f = i / x;
+                out[i] = out[i] * f + raw[n + i] * (1 - f);
+            }
+            let peak = 0;
+            for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(out[i]));
+            for (let i = 0; i < n; i++) out[i] *= 0.8 / (peak || 1);
+            _fireLoopData = out;
+        }, 0);
+        window.setFireLoop = function(volume) {
+            if (!_sfxCtx || !_fireLoopData) return;
+            const target = Math.max(0, volume) * window.sfxVolume;
+            if (!_fireLoopSrc) {
+                if (target < 0.005) return;
+                _fireLoopSrc = _sfxCtx.createBufferSource();
+                _fireLoopSrc.buffer = synthToBuffer(_fireLoopData);
+                _fireLoopSrc.loop = true;
+                _fireLoopGain = _sfxCtx.createGain();
+                _fireLoopGain.gain.value = 0;
+                _fireLoopSrc.connect(_fireLoopGain);
+                _fireLoopGain.connect(_sfxCtx.destination);
+                _fireLoopSrc.start();
+            }
+            if (Math.abs(_fireLoopGain.gain.value - target) > 0.002)
+                _fireLoopGain.gain.setTargetAtTime(target, _sfxCtx.currentTime, 0.15);
         };
         // Kept as its own name because multiplayer.js calls it, wherever a
         // fist actually connects. Deliberately not hung off

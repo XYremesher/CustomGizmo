@@ -2,6 +2,7 @@
 // Newest FIRST: add each new entry at the top of the list. Time is local
 // (Europe/Istanbul), "YYYY-MM-DD HH:MM".
 window.PP_CHANGELOG = [
+    { time: '2026-12-04 15:51', text: 'Kamp ateşinin çıtırtı sesi var, yaklaştıkça yükseliyor. Panelde “Campfire shadows” seçeneği (varsayılan kapalı): ateş karakterin gölgesini düşürüyor. Island’da ağaç gövdeleri gölge düşürüyor. B ile konan objeler artık karakterin önünde çıkıyor, kamerayı döndürünce yeri de dönüyor.' },
     { time: '2026-12-04 15:34', text: 'Gün batımında gölgelerin hızlıca ters yöne dönmesi düzeltildi: güneş gölgesi kendi yönünde sönüyor, ışık sıfırken aya geçiyor, ay gölgesi sonra yavaşça geliyor.' },
     { time: '2026-12-04 15:31', text: 'Adım, kazma ve su sesleri artık sayfa yüklenirken üretiliyor; ilk dokunuşta sesler hazır ve ilk saniyelerde kare atlaması yok.' },
     { time: '2026-12-04 15:18', text: 'B modu ve kamp ateşinin shader’ları artık bölüm yüklenirken hazırlanıyor: B’yi açmak, FIRE’ı seçmek ve ateşi koymak takılma yapmıyor.' },

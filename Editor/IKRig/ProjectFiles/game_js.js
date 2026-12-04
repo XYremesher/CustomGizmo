@@ -16706,6 +16706,10 @@ export function startGame(CharacterClass) {
                 const tree = spawnStandaloneTree(px, pz, Math.random() * Math.PI * 2, scale, (y + 0.5) * cs + off.y);
                 if (!tree) continue;
                 addTreeStump(tree);
+                // Trunks cast shadows on the island. They are off everywhere
+                // else for performance (noShadow on the trunk material, see
+                // treeCastsShadow), but the island only has ~16 trees.
+                tree.traverse(c => { if (c.isMesh && c.userData.isTreeTrunk) c.castShadow = true; });
                 _voxelDecor.push(tree);
                 if (vb.surfaceKind(`${x},${y},${z}`) === 'sand') { markSandTree(tree); vb.soilUnder(x, y, z); }
             }
@@ -17995,8 +17999,23 @@ export function startGame(CharacterClass) {
             }`
     });
     const _campfireLight = new THREE.PointLight(0xff8a3a, 0, 9, 1.6);
+    // Shadows are an option (panel: "Campfire shadows", off by default): a
+    // point light's shadow is six extra passes of everything near it.
+    // Small map, short range. The map is only redrawn while a fire is within
+    // CAMPFIRE_SHADOW_RANGE of the player (shadow.autoUpdate), so the
+    // option costs nothing with no fire around. Turning it on or off
+    // rebuilds lit shaders once, which is a one-off hitch on the toggle.
+    const CAMPFIRE_SHADOW_RANGE = 25;
     _campfireLight.castShadow = false;
+    _campfireLight.shadow.mapSize.set(256, 256);
+    _campfireLight.shadow.camera.near = 0.2;
+    _campfireLight.shadow.camera.far = 8;
+    _campfireLight.shadow.bias = -0.004;
     scene.add(_campfireLight);
+    const _campfireShadowToggle = document.getElementById('toggle-campfire-shadow');
+    if (_campfireShadowToggle) _campfireShadowToggle.addEventListener('change', () => {
+        _campfireLight.castShadow = _campfireShadowToggle.checked;
+    });
     const _campfires = new Set();
     const _campfireLightPos = new THREE.Vector3();
     function tickCampfireLight() {
@@ -18006,6 +18025,10 @@ export function startGame(CharacterClass) {
             const d = fire.position.distanceToSquared(char.group.position);
             if (d < bestD) { bestD = d; best = fire; }
         }
+        const dist = best ? Math.sqrt(bestD) : Infinity;
+        _campfireLight.shadow.autoUpdate = dist < CAMPFIRE_SHADOW_RANGE;
+        // Crackle: full within 2 m, falling off as 2/d, silent past 25 m.
+        if (window.setFireLoop) window.setFireLoop(dist < 25 ? 0.45 * Math.min(1, 2 / dist) : 0);
         if (!best) { _campfireLight.intensity = 0; return; }
         const t = performance.now() * 0.001;
         _campfireLightPos.copy(best.position);
@@ -33198,6 +33221,7 @@ export function startGame(CharacterClass) {
                     // (re-anchoring to the nearest actual voxel), not the
                     // aim test itself.
                     const BUILD_AIM_MAX_RANGE = cs * 2.2;
+                    const BUILD_AIM_MIN_AHEAD = window.buildAimMinAhead ?? 0.6;   // in cubes
                     camera.getWorldDirection(_buildAimDir);
                     const planeY = gy * cs + parentPos.y + cs * 0.5;
                     let hitPoint = null;
@@ -33211,6 +33235,26 @@ export function startGame(CharacterClass) {
                             const clamp = dist > BUILD_AIM_MAX_RANGE ? BUILD_AIM_MAX_RANGE / dist : 1;
                             hitPoint = _buildFallbackPoint.set(
                                 char.group.position.x + dx * clamp, planeY, char.group.position.z + dz * clamp);
+                        }
+                    }
+                    // Never at or behind the character: the camera looks down
+                    // at the character from behind, so its centre ray met the
+                    // ground at the character's feet or behind them, and the
+                    // object came out there. The aim is pushed along the
+                    // camera's horizontal forward until it is at least
+                    // BUILD_AIM_MIN_AHEAD in front of the character. Turning the
+                    // camera turns that direction, so the spot still follows
+                    // the camera.
+                    if (hitPoint) {
+                        const fl = Math.hypot(_buildAimDir.x, _buildAimDir.z);
+                        if (fl > 1e-4) {
+                            const fx = _buildAimDir.x / fl, fz = _buildAimDir.z / fl;
+                            const ahead = (hitPoint.x - char.group.position.x) * fx + (hitPoint.z - char.group.position.z) * fz;
+                            const minAhead = cs * BUILD_AIM_MIN_AHEAD;
+                            if (ahead < minAhead) {
+                                hitPoint.x += fx * (minAhead - ahead);
+                                hitPoint.z += fz * (minAhead - ahead);
+                            }
                         }
                     }
                     if (!hitPoint) {
