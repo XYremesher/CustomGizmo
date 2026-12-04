@@ -64,6 +64,15 @@ export function startGame(CharacterClass) {
     // frame, nothing else reads it.
     window.digSwingTimer = 0;
     window.digSwingSpeedMult = 1.0;
+    // Skips the clip's own slow wind-up, same mechanism as throwTrimStart.
+    // 0.45s is not a guess: sampled char.rightHandBone's world position
+    // every ~0.057s across the whole 2.267s clip (mixer scrubbed with
+    // deltaTime 0) and looked at frame-to-frame displacement as a speed
+    // curve - it ramps gently (~1.3-3.1 u/s) from t=0 to ~0.45s (raising the
+    // arm), then launches into the real strike (4-7.75 u/s, peaking ~0.85s)
+    // right after. 0.45s is the last moment before that launch, so the trim
+    // removes exactly the lazy lift and keeps the whole strike intact.
+    window.digTrimStart = 0.45;
 
     const uiPanel = document.getElementById('ui');
     const dockBtn = document.getElementById('dock-btn');
@@ -18412,6 +18421,14 @@ export function startGame(CharacterClass) {
     const _pickaxeEyeGeo = new THREE.BoxGeometry(0.1, 0.08, 0.07).translate(0, 0.62, 0);
     const _pickaxePickGeo = new THREE.ConeGeometry(0.045, 0.34, 4).translate(0, 0.17, 0);
     const _pickaxeMetalMat = new THREE.MeshStandardMaterial({ color: 0x8a8d90, roughness: 0.45, metalness: 0.5 });
+    // Ghost pass for when the head pokes INSIDE a voxel mid-swing (depth
+    // test would otherwise just cut it off there, reading as the tool
+    // vanishing into the block) - same depthTest:false/faint/flat-colour
+    // technique Character's own xrayMeshes use for the player-behind-a-wall
+    // case (see setXrayVisible), just toggled by voxel occupancy instead of
+    // a camera raycast. Amber rather than the pick's own gray so it reads as
+    // a distinct "x-ray" state rather than a dimmer version of the same tool.
+    const _pickaxeGhostMat = new THREE.MeshBasicMaterial({ color: 0xffcc66, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false });
     function makePickaxe() {
         const g = new THREE.Group();
         const handle = new THREE.Mesh(_pickaxeHandleGeo, _campfireLogMat);
@@ -18426,6 +18443,17 @@ export function startGame(CharacterClass) {
         pickR.rotation.z = -Math.PI / 2 - 0.3;
         g.add(handle, eye, pickL, pickR);
         g.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
+
+        const ghost = new THREE.Group();
+        [handle, eye, pickL, pickR].forEach(src => {
+            const clone = new THREE.Mesh(src.geometry, _pickaxeGhostMat);
+            clone.position.copy(src.position);
+            clone.rotation.copy(src.rotation);
+            ghost.add(clone);
+        });
+        ghost.visible = false;
+        g.add(ghost);
+        g.userData.ghost = ghost;
         return g;
     }
     // One shared instance, parented straight into the right-hand bone once
@@ -18436,6 +18464,12 @@ export function startGame(CharacterClass) {
     // the grip offset below is a placeholder, guessed without a pose to
     // match - expect to retune both once Kaan's dig-combo animations land.
     let _heldPickaxe = null, _pickaxeAttached = false;
+    // Local-space stand-in for "the business end of the tool" (the eye/pick
+    // mounting height - see makePickaxe) - doesn't need to be exact, only
+    // close enough that the ghost toggle in tickHeldPickaxe reads as the
+    // head itself rather than the whole handle.
+    const _pickaxeTipLocal = new THREE.Vector3(0, 0.62, 0);
+    const _pickaxeTipWorld = new THREE.Vector3();
     function tickHeldPickaxe() {
         if (!_pickaxeAttached) {
             if (!char.rightHandBone || !char.fbxModel) return;
@@ -18455,6 +18489,28 @@ export function startGame(CharacterClass) {
             _pickaxeAttached = true;
         }
         _heldPickaxe.visible = voxelEditMode;
+        // Ghost toggle: is the head currently sitting inside solid voxel
+        // geometry (mid-swing, reaching into the block being mined)? Tested
+        // against the voxel grid directly rather than a camera raycast -
+        // this is about the TOOL clipping into terrain, not the camera
+        // losing sight of it.
+        const ghost = _heldPickaxe.userData.ghost;
+        if (ghost) {
+            let inside = false;
+            if (voxelEditMode) {
+                const vmesh = voxelMeshBuilder.getMesh();
+                if (vmesh) {
+                    const cs = voxelMeshBuilder.cubeSize;
+                    const parentPos = vmesh.parent ? vmesh.parent.position : { x: 0, y: 0, z: 0 };
+                    _heldPickaxe.localToWorld(_pickaxeTipWorld.copy(_pickaxeTipLocal));
+                    const gx = Math.round((_pickaxeTipWorld.x - parentPos.x) / cs);
+                    const gy = Math.round((_pickaxeTipWorld.y - parentPos.y) / cs);
+                    const gz = Math.round((_pickaxeTipWorld.z - parentPos.z) / cs);
+                    inside = voxelMeshBuilder.voxels.has(`${gx},${gy},${gz}`);
+                }
+            }
+            ghost.visible = inside;
+        }
     }
     function makeCampfire() {
         const g = new THREE.Group();
@@ -26821,47 +26877,107 @@ export function startGame(CharacterClass) {
     });
     mineBtn.addEventListener('pointercancel', () => { _minePointerDown = false; });
 
+    // The actual dig: assumes digTargetVoxel is already a real, solid
+    // voxel - callers (the button handler and the auto-walk arrival below)
+    // both check that first. Pulled out so both paths share one copy.
+    function performDig() {
+        const dug = digSite(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
+        // Into the bag (read before it goes): stone gives STONE, a
+        // grass-topped soil cube gives GRASS, bare soil and sand nothing.
+        const dugName = cubeSoundName(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
+        const item = dugName === 'Rock' ? 'stone' : dugName === 'Grass' ? 'grass' : null;
+        if (item) { inventory[item]++; bagChanged(); }
+        window.playSound?.('dig' + cubeSoundName(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z));
+        if (dug.water) window.playSound?.('splash');
+        voxelMeshBuilder.removeVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
+        {
+            // Restarts the swing from frame 0 even if one is already mid-
+            // play (rapid-fire digging) - Character.animate()'s own
+            // fadeToAction('dig', ...) only resets on the FIRST frame a
+            // new action becomes active (see its early-return guard), so
+            // a second dig before the first swing clamps would otherwise
+            // just hold wherever the clip already was.
+            const digAction = char.actions['dig'];
+            const digClip = char.originalClips['dig'];
+            const speedMult = window.digSwingSpeedMult !== undefined ? window.digSwingSpeedMult : 1.0;
+            const trimStart = window.digTrimStart || 0;
+            if (digAction) digAction.reset();
+            window.digSwingTimer = digClip ? ((digClip.duration - trimStart) / speedMult) : 0.5;
+        }
+        if (islandCaveEffects) islandCaveEffects.geometryChanged();
+        clearDecorAroundVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
+        removeRubbleAt(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
+        digBurst(dug);
+        if (_infWorld) {
+            _infWorld.recordEdit(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z, null);
+            _editStamp++;
+            clearInfiniteTreeAt(digTargetVoxel.x, digTargetVoxel.z);
+            rebuildInfiniteGrass();
+        }
+        // In mine mode the cube stays in place and the animate loop refreshes
+        // button opacity next frame; don't hide the buttons or null the target.
+        if (!voxelEditMode) {
+            digTargetVoxel = null;
+            digBtn.style.display = 'none';
+        }
+    }
+    // Set on a DIG press that finds nothing at the current target - walks
+    // the character toward it instead of doing nothing, the same
+    // input.left-feeding technique _takeAutoDriving uses (see
+    // tickResourcePickups). digTargetVoxel recomputes every frame from the
+    // character's live position (see the per-frame mine-aim block), always
+    // exactly one cube-size away along the aim direction, so walking toward
+    // its OWN world position sweeps the target forward through the grid
+    // without needing to duplicate that aim-direction math here.
+    let _digAutoWalking = false;
+    let _digAutoWalkElapsed = 0;
+    const DIG_AUTO_WALK_TIMEOUT = 2.5;
+    function tickDigAutoWalk(delta) {
+        if (!_digAutoWalking) return;
+        const blocked = !voxelEditMode || char.isRagdoll || !isGrounded || window.isCarryingObj
+            || window.isCarryStarting || window.isCarryDropping || isHoldingMovable || isMakingRoom
+            || (window._isVoxelRebuilding && window._isVoxelRebuilding());
+        if (blocked) {
+            _digAutoWalking = false;
+            input.left.x = 0; input.left.y = 0;
+            return;
+        }
+        if (digTargetVoxel && voxelMeshBuilder.voxels.has(`${digTargetVoxel.x},${digTargetVoxel.y},${digTargetVoxel.z}`)) {
+            _digAutoWalking = false;
+            input.left.x = 0; input.left.y = 0;
+            performDig();
+            return;
+        }
+        _digAutoWalkElapsed += delta;
+        if (_digAutoWalkElapsed > DIG_AUTO_WALK_TIMEOUT || !digTargetVoxel) {
+            _digAutoWalking = false;
+            input.left.x = 0; input.left.y = 0;
+            return;
+        }
+        const cs = voxelMeshBuilder.cubeSize;
+        const vmesh = voxelMeshBuilder.getMesh();
+        const parentPos = vmesh && vmesh.parent ? vmesh.parent.position : { x: 0, y: 0, z: 0 };
+        const tx = parentPos.x + digTargetVoxel.x * cs;
+        const tz = parentPos.z + digTargetVoxel.z * cs;
+        const dx = tx - char.group.position.x, dz = tz - char.group.position.z;
+        const worldAng = Math.atan2(dx, dz);
+        const psi = worldAng - cameraTheta;
+        input.left.x = Math.sin(psi);
+        input.left.y = Math.cos(psi);
+    }
+    document.getElementById('base-left').addEventListener('pointerdown', () => {
+        if (_digAutoWalking) { _digAutoWalking = false; input.left.x = 0; input.left.y = 0; }
+    });
+
     digBtn.addEventListener('pointerdown', () => {
         if (window._isVoxelRebuilding && window._isVoxelRebuilding()) return;
         if (digTargetVoxel && voxelMeshBuilder.voxels.has(`${digTargetVoxel.x},${digTargetVoxel.y},${digTargetVoxel.z}`)) {
-            const dug = digSite(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
-            // Into the bag (read before it goes): stone gives STONE, a
-            // grass-topped soil cube gives GRASS, bare soil and sand nothing.
-            const dugName = cubeSoundName(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
-            const item = dugName === 'Rock' ? 'stone' : dugName === 'Grass' ? 'grass' : null;
-            if (item) { inventory[item]++; bagChanged(); }
-            window.playSound?.('dig' + cubeSoundName(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z));
-            if (dug.water) window.playSound?.('splash');
-            voxelMeshBuilder.removeVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
-            {
-                // Restarts the swing from frame 0 even if one is already mid-
-                // play (rapid-fire digging) - Character.animate()'s own
-                // fadeToAction('dig', ...) only resets on the FIRST frame a
-                // new action becomes active (see its early-return guard), so
-                // a second dig before the first swing clamps would otherwise
-                // just hold wherever the clip already was.
-                const digAction = char.actions['dig'];
-                const digClip = char.originalClips['dig'];
-                const speedMult = window.digSwingSpeedMult !== undefined ? window.digSwingSpeedMult : 1.0;
-                if (digAction) digAction.reset();
-                window.digSwingTimer = digClip ? (digClip.duration / speedMult) : 0.5;
-            }
-            if (islandCaveEffects) islandCaveEffects.geometryChanged();
-            clearDecorAroundVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
-            removeRubbleAt(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
-            digBurst(dug);
-            if (_infWorld) {
-                _infWorld.recordEdit(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z, null);
-                _editStamp++;
-                clearInfiniteTreeAt(digTargetVoxel.x, digTargetVoxel.z);
-                rebuildInfiniteGrass();
-            }
-            // In mine mode the cube stays in place and the animate loop refreshes
-            // button opacity next frame; don't hide the buttons or null the target.
-            if (!voxelEditMode) {
-                digTargetVoxel = null;
-                digBtn.style.display = 'none';
-            }
+            performDig();
+        } else if (voxelEditMode && !_digAutoWalking) {
+            // Nothing to hit right where we're aiming - walk toward it
+            // until there is, rather than doing nothing (by request).
+            _digAutoWalking = true;
+            _digAutoWalkElapsed = 0;
         }
     });
 
@@ -29315,6 +29431,7 @@ export function startGame(CharacterClass) {
         { id: 'drop-ontop-height-slider', vId: 'drop-ontop-height-val', func: v => window.dropOnTopMaxHeight = v, fix: 2 },
         { id: 'throw-speed-slider', vId: 'throw-speed-val', func: v => window.throwSpeedMult = v },
         { id: 'dig-speed-slider', vId: 'dig-speed-val', func: v => window.digSwingSpeedMult = v },
+        { id: 'dig-trim-slider', vId: 'dig-trim-val', func: v => window.digTrimStart = v },
         { id: 'throw-horizontal-slider', vId: 'throw-horizontal-val', func: v => window.throwHorizontalSpeed = v, fix: 1 },
         { id: 'throw-vertical-slider', vId: 'throw-vertical-val', func: v => window.throwVerticalSpeed = v, fix: 1 },
         { id: 'throw-trim-slider', vId: 'throw-trim-val', func: v => { throwTrimStart = v; window.throwTrimStart = v; } },
@@ -32123,6 +32240,7 @@ export function startGame(CharacterClass) {
         tickEnemyBuildLock();
         tickBag();
         tickResourcePickups(delta);
+        tickDigAutoWalk(delta);
         tickHeldPickaxe();
         dirLight.position.set(dirSnapX + voxelShadowLightDirection.x * 40,
             lightTrack.y + voxelShadowLightDirection.y * 40, dirSnapZ + voxelShadowLightDirection.z * 40);

@@ -2,6 +2,7 @@
 // Newest FIRST: add each new entry at the top of the list. Time is local
 // (Europe/Istanbul), "YYYY-MM-DD HH:MM".
 window.PP_CHANGELOG = [
+    { time: '2026-12-04 20:49', text: 'Dig vuruşunun yavaş başlangıcı (kol kaldırma kısmı) artık atlanıyor, direkt asıl vuruşla başlıyor (panelden "Dig Trim Start" ile ayarlanabilir). DIG\'e bastığında hedefte kazılacak blok yoksa (menzil dışındaysa) karakter artık otomatik olarak vurabileceği yere yürüyor. Elindeki kazma artık bir bloğun içine girdiğinde (vuruş sırasında) kaybolmuyor, soluk turuncu bir "hayalet" halinde görünmeye devam ediyor.' },
     { time: '2026-12-04 20:26', text: 'Kazma modunda DIG\'e basınca artık bir vuruş animasyonu oynuyor (Dig.fbx - kazı combosunun ilk klibi). Hız panelden ayarlanabilir (Voxel Terrain kategorisi, "Dig Anim Speed").' },
     { time: '2026-12-04 20:09', text: 'TAKE butonu move joystick\'ten uzaklaştırıldı. Pickup\'ları fark etme mesafesi genişledi (0.9 -> 2.2 birim); eğer o mesafede ama hemen yanında değilsen TAKE\'e basmak karakteri otomatik olarak objeye yürütüyor, yaklaşınca uzanma hareketi kendiliğinden başlıyor - joystick\'e dokunursan kontrol anında sana geri dönüyor.' },
     { time: '2026-12-04 19:59', text: 'Forest linear (voxel)\'taki FLINT/GRASS/WOOD/STONE pickup\'ları tekrar büyütüldü (odunlar diğerlerinden biraz daha fazla) ve artık üstüne yürüyünce direkt alınmıyor: yaklaşınca beyaz outline ve yeşil bir TAKE butonu çıkıyor, basınca karakter tıpkı carry\'deki gibi objeye uzanıyor, sonra bag\'e giriyor ve ekranda "+1 EŞYA" bildirimi beliriyor.' },

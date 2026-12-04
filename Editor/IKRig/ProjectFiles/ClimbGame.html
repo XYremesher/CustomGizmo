@@ -2149,6 +2149,8 @@
                         <div style="font-size:9px;opacity:0.45;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Dig Swing (more to come - first clip of a planned combo)</div>
                         <label>Dig Anim Speed: <span id="dig-speed-val">1.0</span>x</label><br>
                         <input type="range" id="dig-speed-slider" min="0.3" max="3.0" step="0.1" value="1.0" style="width: 100%;"><br>
+                        <label>Dig Trim Start: <span id="dig-trim-val">0.45</span>s</label><br>
+                        <input type="range" id="dig-trim-slider" min="0.0" max="1.5" step="0.05" value="0.45" style="width: 100%;"><br>
                     </div>
                     <div style="margin-bottom:8px;">
                         <div style="font-size:9px;opacity:0.45;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Geometry Settings</div>
@@ -6298,8 +6300,17 @@ updateClimbing(delta) {
                         // the pickaxe is static, movement isn't blocked
                         // during it either, exactly like throw).
                         this.stopUpperAction(dur);
-                        if (this.actions['dig']) this.actions['dig'].setEffectiveTimeScale(window.digSwingSpeedMult !== undefined ? window.digSwingSpeedMult : 1.0);
+                        const digAction = this.actions['dig'];
+                        const isNewDig = digAction && this.activeAction !== digAction;
+                        if (digAction) digAction.setEffectiveTimeScale(window.digSwingSpeedMult !== undefined ? window.digSwingSpeedMult : 1.0);
                         this.fadeToAction('dig', dur);
+                        // Same reasoning as throw's own trim-skip just below:
+                        // fadeToAction's reset() just set time back to 0, so
+                        // the wind-up skip has to land AFTER that, and only
+                        // on the frame this transition actually happens.
+                        if (isNewDig && window.digTrimStart) {
+                            digAction.time = window.digTrimStart;
+                        }
                     } else if (window.throwTimer > 0) {
                         this.stopUpperAction(dur);
                         const throwAction = this.actions['throw'];
