@@ -2,6 +2,7 @@
 // Newest FIRST: add each new entry at the top of the list. Time is local
 // (Europe/Istanbul), "YYYY-MM-DD HH:MM".
 window.PP_CHANGELOG = [
+    { time: '2026-12-04 16:48', text: 'Ateşin etrafındaki ışık bulutu geri alındı.' },
     { time: '2026-12-04 16:46', text: 'Kazma kapalıyken butonu basılı tutup aşağı-yukarı çekmek, açıkken olduğu gibi küpü kat kat indirip çıkarıyor; bırakınca kazma açık kalıyor. Yana çekmek hâlâ sadece kamerayı döndürüyor.' },
     { time: '2026-12-04 16:43', text: 'B’nin snap gridi yeniden görünüyor (shader hazırlığı onu kameranın arkasında bırakıyordu). Ateşin ve meşalenin etrafında yumuşak bir ışık bulutu var: gece belirgin, gündüz hafif.' },
     { time: '2026-12-04 16:36', text: 'Voxel bölümlerinde sağ üstte çanta butonu: kazmayla kazdığın her blok (toprak, taş, kum) çantaya giriyor, ADD ile koymak çantadan bir tane harcıyor. Çanta boşsa ADD soluk. B objeleri şimdilik bedava, çantada listeleniyor. Kazmanın küpü de karakterin baktığı yönde başlıyor, kamerayı çevirince kameraya geçiyor. Island’ın etrafında sudan bir adım yüksek kum şeridi var. Island’da artık ayak izi kalıyor ve adım sesleri var.' },

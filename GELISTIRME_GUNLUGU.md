@@ -1,5 +1,9 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (9) — Ateş ışık hacmi geri alındı
+
+- `addFireGlow` ve ışık kürelerinin shader'ı istek üzerine kaldırıldı (bkz. (7)). Aynı commit'teki B grid düzeltmesi yerinde kaldı.
+
 ## 4 Aralık 2026 (8) — Kazmayı sürükleyerek açmak
 
 - Kazma kapalıyken butona basınca katman 0'dan başlıyor; dikey sürükleme (55 px'te bir kat) artık kapalıyken de `voxelEditYOffset`'i değiştiriyor. Küp `_minePointerDown` sayesinde zaten görünüyordu. Bırakınca sürükleme ağırlıklı dikeyse (|dy| ≥ 8 ve |dy| ≥ |dx|) kazma açılıyor ve seçilen kat korunuyor. Yan sürükleme eskisi gibi yalnız kamerayı çeviriyor. Düşman yakınsa kapalıyken hiçbir şekilde açılmıyor.
