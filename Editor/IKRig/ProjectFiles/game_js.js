@@ -1241,7 +1241,11 @@ export function startGame(CharacterClass) {
         uEdgeOrtho: { value: 0 },
         uEdgeLo: { value: 0.055 },
         uEdgeHi: { value: 0.1375 },
+        uEdgeSide: { value: 1 },
     }; }
+    // Kill switch for the one-sided break test (sideBreak) - false draws the
+    // depth edges exactly as before it.
+    window.pixelEdgeSideBreak = true;
     const _pixelEdgeUniforms = makePixelEdgeUniforms();
     function patchPixelDepthEdge(pass, uniforms) {
         const mat = pass.pixelatedMaterial;
@@ -1251,7 +1255,7 @@ export function startGame(CharacterClass) {
         const declRe = /varying\s+vec2\s+vUv\s*;/;
         if (!declRe.test(fs)) { console.warn('RenderPixelatedPass: shader layout changed, depth-edge fix skipped'); return; }
         fs = fs.replace(declRe, `varying vec2 vUv;
-                uniform float uEdgeNear, uEdgeFar, uEdgeOrtho, uEdgeLo, uEdgeHi;
+                uniform float uEdgeNear, uEdgeFar, uEdgeOrtho, uEdgeLo, uEdgeHi, uEdgeSide;
                 float linearizeDepth(float d) {
                     // Orthographic depth is already linear in view space.
                     if (uEdgeOrtho > 0.5) return uEdgeNear + d * (uEdgeFar - uEdgeNear);
@@ -1260,6 +1264,14 @@ export function startGame(CharacterClass) {
                 }
                 float getLinearDepth(int x, int y) {
                     return linearizeDepth(texture2D(tDepth, vUv + vec2(x, y) * resolution.zw).r);
+                }
+                // One-sided break toward (x, y): this pixel steps to a
+                // FARTHER neighbour by more than that neighbour's own slope
+                // onward. See depthEdgeIndicator for why it is needed.
+                float sideBreak(float w, int x, int y) {
+                    float w1 = 1.0 / max(getLinearDepth(x, y), 1e-4);
+                    float w2 = 1.0 / max(getLinearDepth(2 * x, 2 * y), 1e-4);
+                    return max(0.0, (w - w1) - abs(w1 - w2));
                 }`);
         // 2. the depth-edge indicator itself. getDepth is deliberately left
         //    alone - neighborNormalEdgeIndicator uses it with a hardcoded
@@ -1297,7 +1309,22 @@ export function startGame(CharacterClass) {
                     // Only the NEARER side of a break draws, so a silhouette
                     // yields one line instead of one on each surface.
                     float nearer = step(0.0, w - 0.25 * (wl + wr + wd + wu));
-                    return floor(smoothstep(uEdgeLo, uEdgeHi, edge) * 2.) / 2. * nearer;
+                    // The three-tap difference above goes blind on one side
+                    // of a thin surface tilted toward the camera (the reed
+                    // leaves): at the edge whose inner neighbour is NEARER,
+                    // the blade's own rise cancels the drop to the
+                    // background (wl + wr - 2w = s - d) and the nearer test
+                    // averages to the same cancellation, so only the leaf's
+                    // other edge got a line. sideBreak looks one pixel
+                    // further out instead - past the drop, at the
+                    // background's own slope - which a plane at any angle
+                    // still passes (1/z is linear, the two steps match) but
+                    // a real silhouette does not. It only ever marks the
+                    // nearer pixel of the pair, the same one-line rule.
+                    float side = max(max(sideBreak(w, -1, 0), sideBreak(w, 1, 0)),
+                                     max(sideBreak(w, 0, -1), sideBreak(w, 0, 1))) / w;
+                    edge = max(edge * nearer, side * uEdgeSide);
+                    return floor(smoothstep(uEdgeLo, uEdgeHi, edge) * 2.) / 2.;
                 }`);
         mat.fragmentShader = fs;
         Object.assign(mat.uniforms, uniforms);
@@ -1309,6 +1336,7 @@ export function startGame(CharacterClass) {
         uniforms.uEdgeNear.value = activeCamera.near;
         uniforms.uEdgeFar.value = activeCamera.far;
         uniforms.uEdgeOrtho.value = activeCamera.isOrthographicCamera ? 1 : 0;
+        uniforms.uEdgeSide.value = window.pixelEdgeSideBreak === false ? 0 : 1;
         const sens = Math.max(0.002, window.pixelDepthEdgeSensitivity);
         uniforms.uEdgeLo.value = sens;
         uniforms.uEdgeHi.value = sens * 2.5;
@@ -16827,7 +16855,61 @@ export function startGame(CharacterClass) {
     // .position), not just decoration.
     let reedModel = null;
     const reedLoader = new GLTFLoader();
-    const onReedLoaded = (gltf) => { reedModel = gltf.scene; };
+    // Wind: the reeds sway with the same gusts the grass does - the phase
+    // comes from each clump's own world xz plus the grass clock
+    // (_grassWindUniforms), so a reed and the grass around it lean
+    // together, and the Grass Wind toggle/speed/scale drive both. The bend
+    // is weighted by height up the clump, squared (root planted, leaf tips
+    // and the cattail heads move most), with a faster small flutter on top
+    // that varies along the clump so the blades don't move as one rigid
+    // card. Pushed in WORLD space and taken back into the mesh's local
+    // frame (transpose of its rotation over scale squared), since every
+    // clump has its own random turn and scale. The height is measured off
+    // the model's own bounds once, in its root's units.
+    // window.reedWindStrength = world units of sway at the top.
+    // The shadow pass uses a depth material with the same patch, or the
+    // shadows would stand still under moving leaves.
+    window.reedWindStrength = 0.22;
+    const _reedWindUniforms = { uReedHeight: { value: 11 }, uReedWindStrength: { value: window.reedWindStrength } };
+    function patchReedWind(mat) {
+        mat.onBeforeCompile = (shader) => {
+            shader.uniforms.uGrassWindOn = _grassWindUniforms.uGrassWindOn;
+            shader.uniforms.uGrassWindScale = _grassWindUniforms.uGrassWindScale;
+            shader.uniforms.uGrassWindTime = _grassWindUniforms.uGrassWindTime;
+            shader.uniforms.uReedHeight = _reedWindUniforms.uReedHeight;
+            shader.uniforms.uReedWindStrength = _reedWindUniforms.uReedWindStrength;
+            shader.vertexShader = shader.vertexShader
+                .replace('#include <common>', `#include <common>
+                    uniform float uGrassWindOn, uGrassWindScale, uGrassWindTime, uReedHeight, uReedWindStrength;`)
+                .replace('#include <begin_vertex>', `#include <begin_vertex>
+                    if (uGrassWindOn > 0.5) {
+                        vec3 _rwO = modelMatrix[3].xyz;
+                        vec3 _rwP = (modelMatrix * vec4(transformed, 1.0)).xyz;
+                        float _rwS2 = max(dot(modelMatrix[1].xyz, modelMatrix[1].xyz), 1e-8);
+                        float _rwH = clamp((_rwP.y - _rwO.y) / (uReedHeight * sqrt(_rwS2)), 0.0, 1.2);
+                        float _rwPhase = dot(_rwO.xz, vec2(uGrassWindScale, uGrassWindScale * 0.7)) + uGrassWindTime;
+                        float _rwGust = sin(_rwPhase) * 0.6 + sin(_rwPhase * 1.7 + 1.3) * 0.4;
+                        float _rwFlut = sin(uGrassWindTime * 4.3 + dot(_rwP.xz, vec2(1.9, 1.3))) * 0.25;
+                        vec3 _rwPush = vec3(1.0, 0.0, 0.6) * (_rwGust + _rwFlut) * _rwH * _rwH * uReedWindStrength;
+                        transformed += transpose(mat3(modelMatrix)) * _rwPush / _rwS2;
+                    }`);
+        };
+        mat.customProgramCacheKey = () => 'reed-wind';
+    }
+    const _reedDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    patchReedWind(_reedDepthMat);
+    const onReedLoaded = (gltf) => {
+        reedModel = gltf.scene;
+        reedModel.updateMatrixWorld(true);
+        const bb = new THREE.Box3().setFromObject(reedModel);
+        _reedWindUniforms.uReedHeight.value = Math.max(0.01, bb.max.y - reedModel.position.y);
+        const done = new Set();
+        reedModel.traverse(c => {
+            if (!c.isMesh) return;
+            [].concat(c.material).forEach(m => { if (!done.has(m)) { done.add(m); patchReedWind(m); } });
+            c.customDepthMaterial = _reedDepthMat;
+        });
+    };
     reedLoader.load('bamboo.glb', onReedLoaded, undefined, () => {
         reedLoader.load(ASSET_BASE + 'ProjectFiles/bamboo.glb',
             onReedLoaded, undefined, (e) => console.error('bamboo.glb load failed:', e));
@@ -16871,7 +16953,9 @@ export function startGame(CharacterClass) {
             clump.scale.setScalar(REED_SCALE_MIN + Math.random() * REED_SCALE_RANGE);
             clump.rotation.y = Math.random() * Math.PI * 2;
             clump.position.copy(p);
-            clump.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; c.raycast = () => {}; } });
+            // customDepthMaterial (the swaying shadow, see patchReedWind) is
+            // not carried over by clone(), so it is handed on here.
+            clump.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; c.raycast = () => {}; c.customDepthMaterial = _reedDepthMat; } });
             levelGroup.add(clump);
             _resourcePickups.push({ mesh: clump, kind: 'reed' });
             placed.push(p.clone());
@@ -31340,6 +31424,7 @@ export function startGame(CharacterClass) {
         _grassWindUniforms.uGrassWindStrength.value = window.grassWindStrength;
         _grassWindUniforms.uGrassWindScale.value = window.grassWindScale;
         _grassWindUniforms.uGrassWindTime.value = clock.elapsedTime * window.grassWindSpeed;
+        _reedWindUniforms.uReedWindStrength.value = window.reedWindStrength;
         // Before the uniform upload below, never after: uWaterLevel and
         // uFoamLevel are both read straight off mesh.position.y, so moving the
         // surface afterwards would leave the foam a frame behind it.

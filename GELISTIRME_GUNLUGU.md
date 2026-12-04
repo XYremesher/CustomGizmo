@@ -1,5 +1,14 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (24) — Reed outline'ı iki kenarda, reed rüzgarı
+
+- Kaan'ın geri bildirimi: reed'in yapraklarında bir tarafta outline olmuyor; bunlar da rüzgarda hareket etsin.
+- **Outline neden tek tarafta**: outline'lar pixel pass'in derinlik kenarından geliyor (`patchPixelDepthEdge`). Kenar ölçüsü 1/z'nin üç noktalı ikinci farkı, artı "daha yakın olan taraf çizer" testi. Kameraya doğru eğik ince bir yaprağın bir kenarında içerdeki komşu DAHA YAKIN. Orada yaprağın kendi yükselişi (s) arka plana düşüşü (d) götürüyor: `wl + wr - 2w = s - d`, nearer testi de aynı şekilde sıfıra iniyor. Diğer kenarda ikisi toplanıyor (`d + s`), çizgi çıkıyor. Reed yaprağı zemine yakın durduğu için d küçük, bu yüzden tam o tarafta kör kalıyordu. Çimen yapraklarında da aynı şey vardı.
+- **Düzeltme**: `sideBreak` — her dört yönde bu pikselden daha uzak komşuya olan adım, o komşunun bir piksel ötesine kendi eğiminden ne kadar büyükse o kadar kenar: `max(0, (w - w1) - |w1 - w2|)`. Herhangi açıdaki düz bir yüzeyde 1/z ekranda doğrusal olduğu için iki adım eşit, sonuç 0; ufuk şeridi geri gelmiyor. Gerçek bir silüette ise arka planın kendi eğimi yaprağınkiyle uyuşmadığı için değer büyük. Yalnızca yakın pikseli işaretliyor (tek çizgi kuralı aynı). Eski ölçü ile `max` alınıyor, yani eskiden çizilen her şey yine çiziliyor. Kapatma anahtarı: `window.pixelEdgeSideBreak = false`.
+- A/B (rüzgar durdurulup aynı kare): kapalıyken çimen ve reed yaprakları yalnızca bir kenardan çizgili, açıkken iki kenardan. Geniş görüşte ağaç taçları, gövdeler ve zeminde yeni bir yanlış çizgi ya da ufukta şerit yok; kıyıda kumun suya düştüğü yerde ince bir silüet çizgisi eklendi.
+- **Reed rüzgarı**: `patchReedWind` reed malzemesine ve gölge için paylaşılan bir `MeshDepthMaterial`'a (`customDepthMaterial`; clone() bunu taşımadığı için scatter'da elle veriliyor) aynı vertex yamasını ekliyor. Faz çimenle birebir aynı (`_grassWindUniforms`: klümpün dünya xz'si + çimen saati), yani reed ile etrafındaki çimen birlikte eğiliyor; Grass Wind aç/kapa, hız ve ölçek ikisini de sürüyor. Ağırlık, klümpün kendi yüksekliğinin karesi (kök sabit). Üstünde klümp boyunca değişen hızlı küçük bir titreme var, yapraklar tek kart gibi hareket etmiyor. İtme dünya uzayında hesaplanıp mesh'in yerel uzayına geri çevriliyor (dönüşün transpozu / ölçeğin karesi), çünkü her klümpün kendi rastgele dönüşü ve ölçeği var. Yükseklik modelin kendi bounding box'ından ölçülüyor. `window.reedWindStrength = 0.22` (tepede dünya birimi).
+- Headless: 0.8s arayla üç karede kamışın başı ve yaprak uçları yer değiştiriyor, gölge de onlarla birlikte.
+
 ## 4 Aralık 2026 (23) — Kazı çatlağı, kalçanın omurgaya katlanması, kesik ağaç kütüğü
 
 - Kaan'ın isteği üç parçaydı: vurulan vokselde vurulan yerde çatlak dokusu; vururken üst vücut yan duruyor, belden yukarısı klibin kendisindeki gibi olsun (spine'da blend); delik ağacın altını gösterdiğinde ağacın bizden taraftaki yüzü görünsün.
