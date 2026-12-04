@@ -2147,10 +2147,12 @@
                 <div class="category-content">
                     <div style="margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:8px;">
                         <div style="font-size:9px;opacity:0.45;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Dig Swing (more to come - first clip of a planned combo)</div>
-                        <label>Dig Anim Speed: <span id="dig-speed-val">1.0</span>x</label><br>
-                        <input type="range" id="dig-speed-slider" min="0.3" max="3.0" step="0.1" value="1.0" style="width: 100%;"><br>
-                        <label>Dig Trim Start: <span id="dig-trim-val">0.45</span>s</label><br>
-                        <input type="range" id="dig-trim-slider" min="0.0" max="1.5" step="0.05" value="0.45" style="width: 100%;"><br>
+                        <label>Dig Anim Speed: <span id="dig-speed-val">1.5</span>x</label><br>
+                        <input type="range" id="dig-speed-slider" min="0.3" max="3.0" step="0.1" value="1.5" style="width: 100%;"><br>
+                        <label>Dig Trim Start: <span id="dig-trim-val">0.60</span>s</label><br>
+                        <input type="range" id="dig-trim-slider" min="0.0" max="0.85" step="0.05" value="0.6" style="width: 100%;"><br>
+                        <label>Dig Hits To Break: <span id="dig-hits-val">3</span></label><br>
+                        <input type="range" id="dig-hits-slider" min="1" max="6" step="1" value="3" style="width: 100%;"><br>
                     </div>
                     <div style="margin-bottom:8px;">
                         <div style="font-size:9px;opacity:0.45;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Geometry Settings</div>
@@ -4248,6 +4250,37 @@
             return new THREE.AnimationClip(originalClip.name + '_upper', originalClip.duration, tracks);
         }
 
+        // The punch clips' impact "pop" is authored INTO them as scale keys -
+        // nothing in code makes it. Read off punch_right: Arm and ForeArm
+        // stretch along their length (Y only) to 1.27, the Hand grows
+        // uniformly to 1.49, ~0.07s up and ~0.17s back down. Dig.fbx has no
+        // scale keys at all, so the same curve is written into it here, on
+        // both arms, peaking at the dig's own contact frame. The held pickaxe
+        // is a child of the right hand, so it pops with it.
+        // Rows: [seconds from contact, arm Y, hand].
+        const PUNCH_POP_KEYS = [[-0.067, 1, 1], [-0.033, 1.15, 1.27], [0, 1.27, 1.49], [0.033, 1.24, 1.44],
+            [0.067, 1.17, 1.31], [0.1, 1.08, 1.15], [0.133, 1.02, 1.03], [0.167, 1, 1]];
+        // timeStretch: the clip plays faster than 1x, so its keys are spread
+        // by the same factor to land at punch speed on screen.
+        function addImpactScalePop(clip, impactTime, timeStretch) {
+            if (clip._impactPop) return;   // buildClips runs again on every rebuild
+            clip._impactPop = true;
+            const bones = clip.tracks.map(t => t.name)
+                .filter(n => /(Left|Right)(Arm|ForeArm|Hand)\.quaternion$/.test(n))
+                .map(n => n.slice(0, -'.quaternion'.length));
+            const popNames = new Set(bones.map(b => b + '.scale'));
+            // A clip may already hold flat scale tracks for these bones; two
+            // tracks on one property in one clip would both apply.
+            clip.tracks = clip.tracks.filter(t => !popNames.has(t.name));
+            const times = PUNCH_POP_KEYS.map(k => Math.min(clip.duration, Math.max(0, impactTime + k[0] * timeStretch)));
+            bones.forEach(b => {
+                const isHand = /Hand$/.test(b);
+                const values = [];
+                PUNCH_POP_KEYS.forEach(k => isHand ? values.push(k[2], k[2], k[2]) : values.push(1, k[1], 1));
+                clip.tracks.push(new THREE.VectorKeyframeTrack(b + '.scale', times.slice(), values));
+            });
+        }
+
         // The full (unsplit) punch clips still carry their own Hips track
         // (Hips is excluded from the _upper split, see isUpperBodyTrack) -
         // this reads that original authored Hips rotation at a given time
@@ -4938,6 +4971,21 @@
                         const upperAction = this.mixer.clipAction(upperClip);
                         this.setupActionProperties(name + '_upper', upperAction);
                         this.actions[name + '_upper'] = upperAction;
+                    }
+                    // Dig is upper body only, so the legs keep walking to the
+                    // block. Two copies of the same clip: swings chain
+                    // straight into each other, and an action can't crossfade
+                    // with itself - alternating between the two lets each new
+                    // swing fade in over the last one's contact pose instead
+                    // of snapping back to the top of the arc.
+                    if (name === 'dig') {
+                        addImpactScalePop(clip, window.digImpactTime || 0.9, 1.5);
+                        const upperClip = makeUpperBodyClip(clip, spineBlend);
+                        ['dig_upper', 'dig_upper_b'].forEach((key, i) => {
+                            const a = this.mixer.clipAction(i ? upperClip.clone() : upperClip);
+                            this.setupActionProperties(key, a);
+                            this.actions[key] = a;
+                        });
                     }
                 }
             }
@@ -6293,24 +6341,25 @@ updateClimbing(delta) {
                             this.stopUpperAction(csDuration);
                         }
                         this.playCarryDrop();
-                    } else if (window.digSwingTimer > 0) {
-                        // Same shape as the throw branch just below: a
-                        // timer-driven one-shot full-body clip, no upper/
-                        // lower split (there's nothing to blend with yet -
-                        // the pickaxe is static, movement isn't blocked
-                        // during it either, exactly like throw).
-                        this.stopUpperAction(dur);
-                        const digAction = this.actions['dig'];
-                        const isNewDig = digAction && this.activeAction !== digAction;
-                        if (digAction) digAction.setEffectiveTimeScale(window.digSwingSpeedMult !== undefined ? window.digSwingSpeedMult : 1.0);
-                        this.fadeToAction('dig', dur);
-                        // Same reasoning as throw's own trim-skip just below:
-                        // fadeToAction's reset() just set time back to 0, so
-                        // the wind-up skip has to land AFTER that, and only
-                        // on the frame this transition actually happens.
-                        if (isNewDig && window.digTrimStart) {
-                            digAction.time = window.digTrimStart;
+                    } else if (window.digSwingTimer > 0 && this.actions['dig_upper']) {
+                        // Arms swing, legs carry on with whatever the stick
+                        // (or the dig auto-walk) asks for - same split the
+                        // punches use. game_js.js times the swings and bumps
+                        // digSwingSerial at the start of each; a new serial
+                        // starts the other of the two dig copies at the trim
+                        // point, so back-to-back swings crossfade.
+                        const speed = window.digSwingSpeedMult !== undefined ? window.digSwingSpeedMult : 1.0;
+                        if (window.digSwingSerial !== this._digSwingSeen) {
+                            this._digSwingSeen = window.digSwingSerial;
+                            const key = (window.digSwingSerial & 1) ? 'dig_upper_b' : 'dig_upper';
+                            this.fadeToUpperAction(key, window.digSwingFade !== undefined ? window.digSwingFade : 0.08);
+                            // After fadeToUpperAction's own reset(), which
+                            // sets time to 0 and the time scale to 1.
+                            this.activeUpperAction.time = window.digTrimStart || 0;
                         }
+                        if (this.activeUpperAction) this.activeUpperAction.setEffectiveTimeScale(speed);
+                        const lowerName = this.actions[baseMoveState + '_lower'] ? baseMoveState + '_lower' : baseMoveState;
+                        this.fadeToAction(lowerName, dur);
                     } else if (window.throwTimer > 0) {
                         this.stopUpperAction(dur);
                         const throwAction = this.actions['throw'];

@@ -58,21 +58,30 @@ export function startGame(CharacterClass) {
     window.isCarryStarting = false;
     window.isCarryDropping = false;
     window.throwTimer = 0;
-    // One-shot dig swing (first clip of a planned punch-like combo - see
-    // Character.animate's digSwingTimer branch). Same shape as throwTimer:
-    // set to the clip's own duration when a dig lands, counted down each
-    // frame, nothing else reads it.
+    // Dig swings (see the dig session block near digBtn, and
+    // Character.animate's digSwingTimer branch). One DIG press works a block
+    // with several swings in a row; each swing plays only a window of
+    // Dig.fbx on the upper body, [digTrimStart, digSwingEnd], at
+    // digSwingSpeedMult. digSwingTimer is the time left in the current
+    // swing, digSwingSerial bumps once per swing so animate() can restart
+    // the clip even when one swing follows straight on from another.
+    //
+    // The three clip times are measured, not tuned: right hand sampled every
+    // 0.05s through the 2.267s clip (mixer scrubbed at deltaTime 0). 0-0.40s
+    // the hand goes back and up behind the body, 0.40-0.60s it rises to the
+    // top of the arc (y 1.35, still slow, 1.5-3.8 u/s) - that whole stretch
+    // is the wind-up, and the old 0.45 cut kept the slow half of it.
+    // 0.60-0.90s is the strike (6-8 u/s); at 0.90 the hand bottoms out and
+    // drops from 6.8 to 2.8 u/s in one sample - contact. It holds there to
+    // ~1.15, and everything after is a second-long walk back to rest that a
+    // chained swing never needs (the fade out covers the last one).
     window.digSwingTimer = 0;
-    window.digSwingSpeedMult = 1.0;
-    // Skips the clip's own slow wind-up, same mechanism as throwTrimStart.
-    // 0.45s is not a guess: sampled char.rightHandBone's world position
-    // every ~0.057s across the whole 2.267s clip (mixer scrubbed with
-    // deltaTime 0) and looked at frame-to-frame displacement as a speed
-    // curve - it ramps gently (~1.3-3.1 u/s) from t=0 to ~0.45s (raising the
-    // arm), then launches into the real strike (4-7.75 u/s, peaking ~0.85s)
-    // right after. 0.45s is the last moment before that launch, so the trim
-    // removes exactly the lazy lift and keeps the whole strike intact.
-    window.digTrimStart = 0.45;
+    window.digSwingSerial = 0;
+    window.digSwingSpeedMult = 1.5;
+    window.digTrimStart = 0.60;
+    window.digImpactTime = 0.90;
+    window.digSwingEnd = 1.10;
+    window.digHitsToBreak = 3;
 
     const uiPanel = document.getElementById('ui');
     const dockBtn = document.getElementById('dock-btn');
@@ -26890,20 +26899,6 @@ export function startGame(CharacterClass) {
         window.playSound?.('dig' + cubeSoundName(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z));
         if (dug.water) window.playSound?.('splash');
         voxelMeshBuilder.removeVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
-        {
-            // Restarts the swing from frame 0 even if one is already mid-
-            // play (rapid-fire digging) - Character.animate()'s own
-            // fadeToAction('dig', ...) only resets on the FIRST frame a
-            // new action becomes active (see its early-return guard), so
-            // a second dig before the first swing clamps would otherwise
-            // just hold wherever the clip already was.
-            const digAction = char.actions['dig'];
-            const digClip = char.originalClips['dig'];
-            const speedMult = window.digSwingSpeedMult !== undefined ? window.digSwingSpeedMult : 1.0;
-            const trimStart = window.digTrimStart || 0;
-            if (digAction) digAction.reset();
-            window.digSwingTimer = digClip ? ((digClip.duration - trimStart) / speedMult) : 0.5;
-        }
         if (islandCaveEffects) islandCaveEffects.geometryChanged();
         clearDecorAroundVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
         removeRubbleAt(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
@@ -26945,7 +26940,7 @@ export function startGame(CharacterClass) {
         if (digTargetVoxel && voxelMeshBuilder.voxels.has(`${digTargetVoxel.x},${digTargetVoxel.y},${digTargetVoxel.z}`)) {
             _digAutoWalking = false;
             input.left.x = 0; input.left.y = 0;
-            performDig();
+            startDigSession();
             return;
         }
         _digAutoWalkElapsed += delta;
@@ -26969,10 +26964,80 @@ export function startGame(CharacterClass) {
         if (_digAutoWalking) { _digAutoWalking = false; input.left.x = 0; input.left.y = 0; }
     });
 
+    // One DIG press works one block: digHitsToBreak swings in a row, each
+    // landing at the clip's contact frame (digImpactTime), the block going on
+    // the last. The swings chain by themselves - pressing again mid-session
+    // does nothing - and the timing lives here rather than in the mixer, so
+    // a slider change applies from the next swing on. Each impact re-checks
+    // that the block is still the one being aimed at and still there:
+    // walking off or turning the camera away ends it without a hit, the
+    // swing in progress just plays out.
+    let _digSession = null;
+    let _digIndicatorPulse = 0;
+    function digSwingTimes() {
+        const speed = Math.max(0.1, window.digSwingSpeedMult || 1);
+        const start = window.digTrimStart || 0;
+        const end = Math.max(start + 0.05, window.digSwingEnd || 1.1);
+        return { len: (end - start) / speed, impactAt: Math.max(0, ((window.digImpactTime || 0.9) - start) / speed) };
+    }
+    function startDigSwing() {
+        _digSession.swingT = 0;
+        _digSession.impactDone = false;
+        window.digSwingSerial++;
+        // A little over the swing's length: the next swing is started from
+        // tickDigSession, and the timer must not touch zero in between or
+        // animate() fades the arms out for a frame between two swings.
+        window.digSwingTimer = digSwingTimes().len + 0.05;
+    }
+    function startDigSession() {
+        if (_digSession || !digTargetVoxel) return;
+        const t = digTargetVoxel;
+        _digSession = { x: t.x, y: t.y, z: t.z, hitsLeft: Math.max(1, Math.round(window.digHitsToBreak || 1)) };
+        startDigSwing();
+    }
+    // A hit that doesn't break the block yet: its sound, a few chips, and
+    // the wireframe cube kicks outward.
+    function digChip(s) {
+        window.playSound?.('dig' + cubeSoundName(s.x, s.y, s.z));
+        const site = digSite(s.x, s.y, s.z);
+        throwDebris(site, 4, voxelMeshBuilder.cubeSize * 0.2, 3, site.covered);
+        _digIndicatorPulse = 1;
+    }
+    function tickDigSession(delta) {
+        if (_digIndicatorPulse > 0 && _digIndicator) {
+            _digIndicatorPulse = Math.max(0, _digIndicatorPulse - delta * 6);
+            _digIndicator.scale.setScalar(voxelMeshBuilder.cubeSize * (1 + 0.12 * _digIndicatorPulse));
+        }
+        const s = _digSession;
+        if (!s) return;
+        const cs = voxelMeshBuilder.cubeSize;
+        const vmesh = voxelMeshBuilder.getMesh();
+        const parentPos = vmesh && vmesh.parent ? vmesh.parent.position : { x: 0, y: 0, z: 0 };
+        // Face the block. Movement only turns the body while the stick is
+        // held, so digging from a standstill used to swing at whatever the
+        // character happened to be facing.
+        const faceAng = Math.atan2(parentPos.x + s.x * cs - char.group.position.x, parentPos.z + s.z * cs - char.group.position.z);
+        char.group.quaternion.slerp(_tempQuat.setFromAxisAngle(_upVec, faceAng), Math.min(1, window.CHAR_TURN_RATE * delta));
+        s.swingT += delta;
+        const { len, impactAt } = digSwingTimes();
+        if (!s.impactDone && s.swingT >= impactAt) {
+            s.impactDone = true;
+            const t = digTargetVoxel;
+            const stillThere = voxelEditMode && t && t.x === s.x && t.y === s.y && t.z === s.z
+                && voxelMeshBuilder.voxels.has(`${s.x},${s.y},${s.z}`)
+                && !(window._isVoxelRebuilding && window._isVoxelRebuilding());
+            if (!stillThere) { _digSession = null; return; }
+            if (--s.hitsLeft <= 0) { performDig(); _digSession = null; return; }
+            digChip(s);
+        }
+        if (s.swingT >= len) startDigSwing();
+    }
+
     digBtn.addEventListener('pointerdown', () => {
         if (window._isVoxelRebuilding && window._isVoxelRebuilding()) return;
+        if (_digSession) return;
         if (digTargetVoxel && voxelMeshBuilder.voxels.has(`${digTargetVoxel.x},${digTargetVoxel.y},${digTargetVoxel.z}`)) {
-            performDig();
+            startDigSession();
         } else if (voxelEditMode && !_digAutoWalking) {
             // Nothing to hit right where we're aiming - walk toward it
             // until there is, rather than doing nothing (by request).
@@ -29432,6 +29497,7 @@ export function startGame(CharacterClass) {
         { id: 'throw-speed-slider', vId: 'throw-speed-val', func: v => window.throwSpeedMult = v },
         { id: 'dig-speed-slider', vId: 'dig-speed-val', func: v => window.digSwingSpeedMult = v },
         { id: 'dig-trim-slider', vId: 'dig-trim-val', func: v => window.digTrimStart = v },
+        { id: 'dig-hits-slider', vId: 'dig-hits-val', func: v => window.digHitsToBreak = v },
         { id: 'throw-horizontal-slider', vId: 'throw-horizontal-val', func: v => window.throwHorizontalSpeed = v, fix: 1 },
         { id: 'throw-vertical-slider', vId: 'throw-vertical-val', func: v => window.throwVerticalSpeed = v, fix: 1 },
         { id: 'throw-trim-slider', vId: 'throw-trim-val', func: v => { throwTrimStart = v; window.throwTrimStart = v; } },
@@ -32241,6 +32307,7 @@ export function startGame(CharacterClass) {
         tickBag();
         tickResourcePickups(delta);
         tickDigAutoWalk(delta);
+        tickDigSession(delta);
         tickHeldPickaxe();
         dirLight.position.set(dirSnapX + voxelShadowLightDirection.x * 40,
             lightTrack.y + voxelShadowLightDirection.y * 40, dirSnapZ + voxelShadowLightDirection.z * 40);
