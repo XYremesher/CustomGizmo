@@ -1,5 +1,16 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (5) — B başlangıcı, düşman kilidi, fence direkleri, meşale, kenardan zıplama
+
+- B açılınca hedef, karakterin baktığı yönde 0.75 küp önde başlıyor (`_buildAimFacingTheta`). Kamera 0.03 rad'dan fazla dönünce eski kamera-ileri yönüne geçiyor. Headless: kameradan bağımsız olarak 1.6–2.8 m önde; kamera dönünce 1.60 ve 2.03 m.
+- Düşman kilidi: voxel bölümünde 10 m içinde yüklü, ragdoll olmayan bir bot varsa B ve kazma kapanıyor ve soluklaşıyor (opacity 0.35). Basmak bir şey açmıyor (`tickEnemyBuildLock`). Headless: ENEMY ile bot gelince B'ye basmak modu açmadı.
+- Sil ve çevir butonları objeyi koyma butonunun hemen üstüne alındı (üç yerleşimde de).
+- Fence: çevir butonu gizli, yerine yeşil ✔ (`#build-btn-run`) çıkıyor. Fence butonuna her basış bir direk koyuyor ve bir öncekinden buna çit çekiyor. ✔ zinciri bitiriyor (`finishFenceRun`). Headless: 3 basış ve ✔ sonrasında zincir duruyor.
+- Jar'daki sarı çerçeve "taşıyabilirsin" outline'ıydı: konan jar hemen önünde kaldığı için hedef oluyordu. B/kazma modunda artık gösterilmiyor.
+- Ateş sesi: 2 m içinde 0.45 yerine 0.16, 2/d ile azalıyor. Meşalede ayrıca yarısı.
+- Meşale (TORCH): sap, kömürleşmiş baş, iki küçük alev quad'ı (`addFlameQuads` kamp ateşiyle ortak). Havuzdaki ateş ışığını 1.65 m'de kullanıyor, sesi yarım. Isıtmaya eklendi. Gece görüntüsünde çevresini aydınlatıyor.
+- Ada kenarından zıplama: oto-zıplama karşıda iniş yeri bulamazsa vazgeçiyordu. Artık kenarın 1 m ötesinde zemin su seviyesinin altındaysa suya zıplıyor. Headless: adanın 5 farklı kenarında 5/5 zıpladı (1.4–1.7 m yükselme).
+
 ## 4 Aralık 2026 (4) — Ateş sesi ve gölgesi, gövde gölgeleri, B objesi önde
 
 - Ateş sesi: yüklemede üretilen 6 saniyelik bir döngü (uğultu, hışırtı, saniyede ~14 çıtırtı, ara sıra odun patlaması). Sonu başına harmanlanıyor, ek yeri duyulmuyor. Tek bir döngü kaynağı var ve yalnızca sesi ayarlanıyor: en yakın ateşe 2 m'de tam (0.45), 2/d ile azalıyor, 25 m'de susuyor. Headless: döngü bir kez başladı; seviye yakında 0.375, ~17 m'de 0.05, menzil dışında 0.

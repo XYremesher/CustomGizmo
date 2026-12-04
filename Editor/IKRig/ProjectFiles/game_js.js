@@ -18028,13 +18028,15 @@ export function startGame(CharacterClass) {
         const dist = best ? Math.sqrt(bestD) : Infinity;
         _campfireLight.shadow.autoUpdate = dist < CAMPFIRE_SHADOW_RANGE;
         // Crackle: full within 2 m, falling off as 2/d, silent past 25 m.
-        if (window.setFireLoop) window.setFireLoop(dist < 25 ? 0.45 * Math.min(1, 2 / dist) : 0);
+        // Quieter than it was (0.45 read as far too loud up close).
+        const loud = best ? (best.userData.soundScale ?? 1) : 0;
+        if (window.setFireLoop) window.setFireLoop(dist < 25 ? 0.16 * loud * Math.min(1, 2 / dist) : 0);
         if (!best) { _campfireLight.intensity = 0; return; }
         const t = performance.now() * 0.001;
         _campfireLightPos.copy(best.position);
         _campfireLightPos.x += 0.06 * Math.sin(t * 9.1);
         _campfireLightPos.z += 0.06 * Math.cos(t * 8.3);
-        _campfireLightPos.y += 0.55 * best.scale.y;
+        _campfireLightPos.y += (best.userData.lightY ?? 0.55) * best.scale.y;
         _campfireLight.position.copy(_campfireLightPos);
         _campfireLight.intensity = 2.6 * (0.82 + 0.1 * Math.sin(t * 13) + 0.08 * Math.sin(t * 29.7) + 0.06 * Math.sin(t * 7.3));
     }
@@ -18051,6 +18053,48 @@ export function startGame(CharacterClass) {
         warm.position.copy(char.group.position).y -= 4;
         levelGroup.add(warm);
         requestAnimationFrame(() => requestAnimationFrame(() => levelGroup.remove(warm)));
+    }
+    // Flame quads shared by the campfire and the torch: `count` crossed
+    // planes on the shared flame material, at height y, scaled by `scale`.
+    function addFlameQuads(g, count, scale, y) {
+        let first = null;
+        for (let i = 0; i < count; i++) {
+            const geo = _campfireFlameGeo.clone();
+            const seed = new Float32Array(geo.attributes.position.count).fill(i / count);
+            geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+            const flame = new THREE.Mesh(geo, _campfireFlameMat);
+            flame.position.y = y;
+            flame.rotation.y = i / count * Math.PI;
+            flame.scale.setScalar(scale * (1 - i * 0.12));
+            flame.renderOrder = 5;
+            flame.castShadow = false;
+            flame.userData.noOutline = true;
+            flame.raycast = () => {};
+            g.add(flame);
+            if (!first) first = flame;
+        }
+        first.onBeforeRender = () => { _campfireFlameUniforms.uTime.value = performance.now() * 0.001; };
+    }
+    // Torch for B's object list: a stick about 1.5 m tall with a wrapped
+    // head and a small flame on top. It is a fire source like the campfire
+    // (see _campfires): the one pooled light and the crackle follow
+    // whichever source is nearest. userData.lightY is where the light sits
+    // (in the torch's own units) and soundScale makes it quieter than a
+    // campfire.
+    const _torchStickGeo = new THREE.CylinderGeometry(0.045, 0.06, 1.3, 7).translate(0, 0.65, 0);
+    const _torchHeadGeo = new THREE.CylinderGeometry(0.095, 0.075, 0.2, 8).translate(0, 1.38, 0);
+    const _torchHeadMat = new THREE.MeshStandardMaterial({ color: 0x2b1d12, roughness: 1, emissive: 0xff5a14, emissiveIntensity: 0.3 });
+    function makeTorch() {
+        const g = new THREE.Group();
+        const stick = new THREE.Mesh(_torchStickGeo, _campfireLogMat);
+        const head = new THREE.Mesh(_torchHeadGeo, _torchHeadMat);
+        stick.receiveShadow = head.receiveShadow = true;
+        g.add(stick, head);
+        addFlameQuads(g, 2, 0.42, 1.44);
+        g.userData.isCampfire = true;
+        g.userData.lightY = 1.65;
+        g.userData.soundScale = 0.5;
+        return g;
     }
     function makeCampfire() {
         const g = new THREE.Group();
@@ -18073,23 +18117,7 @@ export function startGame(CharacterClass) {
             log.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tip.sub(foot).normalize());
             g.add(log);
         }
-        for (let i = 0; i < 3; i++) {
-            const geo = _campfireFlameGeo.clone();
-            const seed = new Float32Array(geo.attributes.position.count).fill(i / 3);
-            geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
-            const flame = new THREE.Mesh(geo, _campfireFlameMat);
-            flame.position.y = 0.06;
-            flame.rotation.y = i / 3 * Math.PI;
-            flame.scale.setScalar(1 - i * 0.12);
-            flame.renderOrder = 5;
-            flame.castShadow = false;
-            flame.userData.noOutline = true;
-            flame.raycast = () => {};
-            g.add(flame);
-        }
-        g.children.find(c => c.userData.noOutline).onBeforeRender = () => {
-            _campfireFlameUniforms.uTime.value = performance.now() * 0.001;
-        };
+        addFlameQuads(g, 3, 1, 0.06);
         // Receives shadows but casts none: the stones and logs are too small
         // for a shadow to read, and a caster needs shadow-pass shaders that
         // renderer.compile does not warm, so the first fire placed hitched.
@@ -24665,6 +24693,10 @@ export function startGame(CharacterClass) {
     // actual pick-object/place action, mine-mode's "place" equivalent)
     // and build-btn-delete (an "undo", with no terrain-dig equivalent).
     let buildPlacingMode = false;
+    // cameraTheta when B was turned on; null once the camera has moved (see
+    // the aim in the per-frame build block).
+    let _buildAimFacingTheta = null;
+    const _buildFacing = new THREE.Vector3();
     let _buildPointerDown = false;
     let buildTargetPoint = null; // THREE.Vector3 world position of the snapped gizmo, or null
     let buildTargetAnchor = null; // unprojected lattice coordinate
@@ -24785,6 +24817,7 @@ export function startGame(CharacterClass) {
         { kind: 'fence', label: 'FENCE', liftY: 0,   make: () => makeFallbackFence() },
         { kind: 'jar',   label: 'JAR',   liftY: 0.5, make: () => jarTemplate ? jarTemplate.clone() : makeFallbackJar() },
         { kind: 'campfire', label: 'FIRE', liftY: 0, make: () => makeCampfire() },
+        { kind: 'torch', label: 'TORCH', liftY: 0, make: () => makeTorch() },
     ];
     // Every point worth snapping an object to on the voxel's TOP face
     // only - its own center, its 4 side-edge midpoints, its 4 corners.
@@ -24908,7 +24941,8 @@ export function startGame(CharacterClass) {
         const parts = [...ghosts, buildGridLines, buildGridDots, buildGizmoDot];
         if (_buildWarmFrames === 0) {
             _campfireWarm = true;
-            _buildWarmFire = makeCampfire();
+            _buildWarmFire = new THREE.Group();
+            _buildWarmFire.add(makeCampfire(), makeTorch());
             levelGroup.add(_buildWarmFire);
         }
         activeCamera.getWorldDirection(_buildWarmPos);
@@ -25082,7 +25116,7 @@ export function startGame(CharacterClass) {
         levelGroup.add(mesh);
         collidables.push(mesh);
         let carryEntry = null;
-        if (entry.kind === 'campfire') _campfires.add(mesh);
+        if (entry.kind === 'campfire' || entry.kind === 'torch') _campfires.add(mesh);
         if (entry.kind === 'jar') {
             mesh.userData.isCarryable = true;
             mesh.userData.isJar = true;
@@ -25427,17 +25461,30 @@ export function startGame(CharacterClass) {
             buildRunStartAnchor = buildTargetAnchor.clone();
             buildRunStartPost = _postRegistry.length > postCount ? post : null;
         } else {
+            // Each further tap fences from the last post to here and
+            // carries on from here: a run is a chain of posts, ended by the
+            // confirm button (finishFenceRun), not a single straight line.
             if (placeFenceRun(buildRunStartAnchor, buildTargetAnchor)) {
-                buildRunStart = null;
-                buildRunStartAnchor = null;
-                buildRunStartPost = null;
+                buildRunStart = buildTargetPoint.clone();
+                buildRunStartAnchor = buildTargetAnchor.clone();
+                buildRunStartPost = null;   // connected now - X no longer removes it
             }
         }
     }
+    // Confirm: the fence chain is done. A lone first post is kept.
+    function finishFenceRun() {
+        buildRunStart = null;
+        buildRunStartAnchor = null;
+        buildRunStartPost = null;
+        hideBuildRunLine();
+    }
     const buildRunEl = document.getElementById('build-btn-run');
+    // build-btn-run is the fence's confirm (✓) button now: shown in the
+    // rotate button's place while FENCE is selected (a fence's direction
+    // comes from its posts, so it has nothing to rotate).
     if (buildRunEl) buildRunEl.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
-        startOrCommitFenceRun();
+        finishFenceRun();
     });
     const buildRotateEl = document.getElementById('build-btn-rotate');
     const BUILD_ROTATE_STEP_PX = 30; // pixels of drag per 45° step
@@ -25541,8 +25588,10 @@ export function startGame(CharacterClass) {
             // there's no height-adjust equivalent for B the way mine-btn
             // has one, so an accidental drag just cancels back to nothing.
             if (Math.abs(e.clientY - buildTapStartY) < 8) {
+                if (!buildPlacingMode && enemyNearForBuild()) return;
                 buildPlacingMode = !buildPlacingMode;
                 buildBtn.classList.toggle('active', buildPlacingMode);
+                _buildAimFacingTheta = buildPlacingMode ? cameraTheta : null;
                 // Only one mode at a time, by request - turning B on turns
                 // Mine's off (see its own toggle for the reverse). Mine's
                 // own "turn off" cleanup (hide dig/place, clear the cube)
@@ -26229,10 +26278,46 @@ export function startGame(CharacterClass) {
         const dy = e.clientY - _minePointerStartY;
         voxelEditYOffset = _mineYAtDrag - Math.round(dy / 55);
     });
+    // B and the pickaxe are for quiet moments: with an enemy up and within
+    // ENEMY_BUILD_LOCK_RANGE of the player both are switched off and their
+    // buttons dimmed and ignored, until no enemy is that close.
+    const ENEMY_BUILD_LOCK_RANGE = 10;
+    function enemyNearForBuild() {
+        const p = char.group.position;
+        for (let i = 0; i < aiBots.length; i++) {
+            const b = aiBots[i].bot;
+            if (!b || !b.isLoaded || b.isRagdoll) continue;
+            if (b.group.position.distanceToSquared(p) < ENEMY_BUILD_LOCK_RANGE * ENEMY_BUILD_LOCK_RANGE) return true;
+        }
+        return false;
+    }
+    function turnMineOff() {
+        voxelEditMode = false;
+        mineBtn.classList.remove('active');
+        digBtn.style.display = 'none';
+        digBtn.style.opacity = '';
+        placeBtn.style.display = 'none';
+        placeBtn.style.opacity = '';
+        if (_digIndicator) _digIndicator.visible = false;
+        digTargetVoxel = null;
+        placeTargetVoxel = null;
+    }
+    let _enemyBuildLocked = false;
+    function tickEnemyBuildLock() {
+        const locked = onVoxelLevel() && enemyNearForBuild();
+        if (locked) {
+            if (buildPlacingMode) { buildPlacingMode = false; buildBtn.classList.remove('active'); _buildAimFacingTheta = null; }
+            if (voxelEditMode) turnMineOff();
+        }
+        if (locked === _enemyBuildLocked) return;
+        _enemyBuildLocked = locked;
+        for (const b of [buildBtn, mineBtn]) b.style.opacity = locked ? '0.35' : '';
+    }
     mineBtn.addEventListener('pointerup', (e) => {
         if (!_minePointerDown) return;
         _minePointerDown = false;
         const dy = e.clientY - _minePointerStartY;
+        if (Math.abs(dy) < 8 && !voxelEditMode && enemyNearForBuild()) return;
         if (Math.abs(dy) < 8) {
             // Tap — toggle mode
             voxelEditMode = !voxelEditMode;
@@ -26806,7 +26891,12 @@ export function startGame(CharacterClass) {
     function updateCarryOutline() {
         // Only while it is a target. Once it is IN YOUR HANDS the outline has
         // nothing left to say, and it would be drawn through the character.
-        const target = (carryTargetObj && !window.isCarryingObj &&
+        // Not in B or pickaxe mode either: a jar you have just placed is
+        // right in front of you, so its "you can carry this" outline came on
+        // the moment it landed and read as the placement leaving a yellow
+        // outline behind.
+        const building = onVoxelLevel() && (buildPlacingMode || voxelEditMode);
+        const target = (carryTargetObj && !building && !window.isCarryingObj &&
             !window.isCarryStarting && !window.isCarryDropping) ? carryTargetObj : null;
         if (target !== _carryOutlineFor) {
             disposeCarryOutline();
@@ -31522,6 +31612,7 @@ export function startGame(CharacterClass) {
         const dirSnapZ = Math.round(lightTrack.z / dirTexel) * dirTexel;
         updateVoxelDayCycle(delta);
         tickCampfireLight();
+        tickEnemyBuildLock();
         dirLight.position.set(dirSnapX + voxelShadowLightDirection.x * 40,
             lightTrack.y + voxelShadowLightDirection.y * 40, dirSnapZ + voxelShadowLightDirection.z * 40);
         dirLight.target.position.set(dirSnapX, lightTrack.y, dirSnapZ);
@@ -33237,6 +33328,18 @@ export function startGame(CharacterClass) {
                                 char.group.position.x + dx * clamp, planeY, char.group.position.z + dz * clamp);
                         }
                     }
+                    // Just after B is turned on, the aim is straight ahead of
+                    // the CHARACTER (its facing), so the first snap point is
+                    // the one in front of you whatever the camera is doing.
+                    // The moment the camera is turned, aiming goes back to the
+                    // camera (below) for the rest of this B session.
+                    if (_buildAimFacingTheta !== null && Math.abs(cameraTheta - _buildAimFacingTheta) > 0.03) _buildAimFacingTheta = null;
+                    if (_buildAimFacingTheta !== null) {
+                        _buildFacing.set(0, 0, 1).applyQuaternion(char.group.quaternion).setY(0).normalize();
+                        hitPoint = _buildFallbackPoint.set(
+                            char.group.position.x + _buildFacing.x * cs * 0.75, planeY,
+                            char.group.position.z + _buildFacing.z * cs * 0.75);
+                    }
                     // Never at or behind the character: the camera looks down
                     // at the character from behind, so its centre ray met the
                     // ground at the character's feet or behind them, and the
@@ -33245,7 +33348,7 @@ export function startGame(CharacterClass) {
                     // BUILD_AIM_MIN_AHEAD in front of the character. Turning the
                     // camera turns that direction, so the spot still follows
                     // the camera.
-                    if (hitPoint) {
+                    if (hitPoint && _buildAimFacingTheta === null) {
                         const fl = Math.hypot(_buildAimDir.x, _buildAimDir.z);
                         if (fl > 1e-4) {
                             const fx = _buildAimDir.x / fl, fz = _buildAimDir.z / fl;
@@ -33388,13 +33491,10 @@ export function startGame(CharacterClass) {
                 if (onVoxelLevel() && buildPlacingMode) {
                     objectPlaceBtn.style.display = 'flex';
                     if (buildDeleteEl) buildDeleteEl.style.display = 'flex';
-                    if (buildRotateEl) buildRotateEl.style.display = 'flex';
                     const isFence = PLACE_OBJECTS[buildObjectIdx].kind === 'fence';
-                    // No longer its own button - objectPlaceBtn now runs
-                    // this same start/commit flow directly for fence
-                    // (see its pointerup below), freeing this slot for a
-                    // future object kind that wants it.
-                    if (buildRunEl) buildRunEl.style.display = 'none';
+                    // Fence: confirm (✓) instead of rotate - see finishFenceRun.
+                    if (buildRotateEl) buildRotateEl.style.display = isFence ? 'none' : 'flex';
+                    if (buildRunEl) buildRunEl.style.display = isFence ? 'flex' : 'none';
                     if (isFence && buildRunStart && buildTargetPoint) {
                         // Same lattice path placeFenceRun will actually
                         // build from, so the preview is never a surprise
@@ -33603,6 +33703,21 @@ export function startGame(CharacterClass) {
                 if (fallback > 0) {
                     _autoJumpCd = window.autoJumpGapCooldown;
                     handleJump();
+                    return;
+                }
+                // No landing in reach, but the drop past the edge goes into
+                // the sea: jump in rather than walking off. Off the island's
+                // edge the only ground below is the seabed (or nothing in
+                // the near list at all), which the landing search above
+                // rightly refuses as a fall.
+                const waterY = window._voxelWaterY;
+                if (onVoxelLevel() && typeof waterY === 'number' && p0.y > waterY + 0.5) {
+                    const d = edgeDist + 1.0;
+                    const below = autoJumpGroundAt(p0.x + _ajFwd.x * d, p0.z + _ajFwd.z * d, p0.y + 1.0);
+                    if (below < waterY - 0.05) {
+                        _autoJumpCd = window.autoJumpGapCooldown;
+                        handleJump();
+                    }
                 }
             }
 
