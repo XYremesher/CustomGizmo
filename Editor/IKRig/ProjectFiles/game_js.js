@@ -10681,6 +10681,7 @@ export function startGame(CharacterClass) {
             const mats = Array.isArray(o.material) ? o.material : [o.material];
             mats.forEach(m => {
                 if (!m || ditherAlwaysOnMats.includes(m)) return;
+                if (o.name.startsWith('TreeBody')) m.userData.ditherStump = true;
                 makeDitherable(m);
                 ditherAlwaysOnMats.push(m);
             });
@@ -16594,45 +16595,58 @@ export function startGame(CharacterClass) {
         }
         return true;
     }
-    // Stump cap: a flat cross-section of the trunk at ground level, added
-    // inside each Island Cave tree. Normally the trunk hides it. When the
-    // player cut opens the trunk, the cap shows as the tree's cut base on the
-    // ground instead of the hollow inside of the mesh.
+    // Stump cap: a flat cross-section of the trunk, the top of the stump the
+    // player cut leaves standing (see _stumpRowUniform). Normally the trunk
+    // hides it. When the cut opens the trunk, the bark below TREE_STUMP_CUT_Y
+    // stays and the cap closes it off as the felled tree's rings.
     // The shape is sliced out of the trunk mesh once (TreeBody, in the tree
     // root's own space): every triangle edge that crosses the plane gives a
-    // point, and the points sorted by angle make the outline. At ground level
-    // it is a flared hexagon of radius about 1.0, not the 0.45 shaft higher
-    // up, which is why it is measured rather than guessed.
-    // _treeStumpRadius is that outline's largest radius, used to clear grass
-    // from under trunks.
-    const TREE_STUMP_Y = 0.04;
+    // point, and the points sorted by angle make the outline.
+    // It used to sit on the ground (0.04) with the whole trunk cut away above
+    // it, which put a wide flat disc in the hole and no bark in front of it.
+    // 0.6 is below the knee: the trunk measured near-cylindrical from the
+    // ground to 1.3 (radius 0.97 at the base, 0.93 at 0.6, 0.88 at 1.3,
+    // branches from ~1.6), so any height in there gives a clean single ring.
+    // _treeStumpRadius is still the GROUND outline's largest radius (~1.0),
+    // used to clear grass from under trunks.
+    const TREE_STUMP_GROUND_Y = 0.04;
+    const TREE_STUMP_CUT_Y = 0.6;
     let _treeStumpGeo = null, _treeStumpMat = null, _treeStumpRadius = 1.0;
     function buildTreeStumpGeometry() {
         if (_treeStumpGeo || !treeModel) return _treeStumpGeo;
         treeModel.updateMatrixWorld(true);
         const inv = treeModel.matrixWorld.clone().invert();
-        const pts = [];
         const a = new THREE.Vector3(), b = new THREE.Vector3(), m = new THREE.Matrix4();
-        treeModel.traverse(o => {
-            if (!o.isMesh || !o.name.startsWith('TreeBody')) return;
-            m.multiplyMatrices(inv, o.matrixWorld);
-            const p = o.geometry.attributes.position, idx = o.geometry.index;
-            const n = idx ? idx.count : p.count;
-            const at = (k, v) => v.fromBufferAttribute(p, idx ? idx.getX(k) : k).applyMatrix4(m);
-            for (let t = 0; t < n; t += 3) for (let e = 0; e < 3; e++) {
-                at(t + e, a); at(t + (e + 1) % 3, b);
-                if ((a.y - TREE_STUMP_Y) * (b.y - TREE_STUMP_Y) >= 0) continue;
-                const s = (TREE_STUMP_Y - a.y) / (b.y - a.y);
-                pts.push([a.x + (b.x - a.x) * s, a.z + (b.z - a.z) * s]);
-            }
-        });
+        const sliceAt = (h) => {
+            const out = [];
+            treeModel.traverse(o => {
+                if (!o.isMesh || !o.name.startsWith('TreeBody')) return;
+                m.multiplyMatrices(inv, o.matrixWorld);
+                // y row of trunk space -> root space, for the stump cut.
+                const e = m.elements;
+                _stumpRowUniform.value.set(e[1], e[5], e[9], e[13]);
+                const p = o.geometry.attributes.position, idx = o.geometry.index;
+                const n = idx ? idx.count : p.count;
+                const at = (k, v) => v.fromBufferAttribute(p, idx ? idx.getX(k) : k).applyMatrix4(m);
+                for (let t = 0; t < n; t += 3) for (let k = 0; k < 3; k++) {
+                    at(t + k, a); at(t + (k + 1) % 3, b);
+                    if ((a.y - h) * (b.y - h) >= 0) continue;
+                    const s = (h - a.y) / (b.y - a.y);
+                    out.push([a.x + (b.x - a.x) * s, a.z + (b.z - a.z) * s]);
+                }
+            });
+            return out;
+        };
+        const ground = sliceAt(TREE_STUMP_GROUND_Y);
+        if (ground.length >= 3) _treeStumpRadius = Math.max(...ground.map(([x, z]) => Math.hypot(x, z)));
+        const pts = sliceAt(TREE_STUMP_CUT_Y);
+        _stumpTopUniform.value = TREE_STUMP_CUT_Y;
         if (pts.length < 3) return null;
         const cx = pts.reduce((s, q) => s + q[0], 0) / pts.length;
         const cz = pts.reduce((s, q) => s + q[1], 0) / pts.length;
         pts.sort((p, q) => Math.atan2(p[1] - cz, p[0] - cx) - Math.atan2(q[1] - cz, q[0] - cx));
         // A hair inside the bark so the cap never pokes through the trunk.
         const ring = pts.map(([x, z]) => [cx + (x - cx) * 0.97, cz + (z - cz) * 0.97]);
-        _treeStumpRadius = Math.max(...pts.map(([x, z]) => Math.hypot(x, z)));
         // Fan triangulation from the centre. The outline is convex, and a
         // fan gives the centre vertex for the ring texture.
         const pos = [cx, 0, cz], uv = [0.5, 0.5], index = [];
@@ -16647,7 +16661,7 @@ export function startGame(CharacterClass) {
         g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
         g.setIndex(index);
         g.computeVertexNormals();
-        g.translate(0, TREE_STUMP_Y, 0);
+        g.translate(0, TREE_STUMP_CUT_Y, 0);
         // Growth rings drawn once into a small canvas: pale wood with darker
         // rings, a darker heart, and a band of bark colour at the rim.
         const cv = document.createElement('canvas');
@@ -16678,6 +16692,7 @@ export function startGame(CharacterClass) {
         cap.castShadow = false;
         cap.receiveShadow = true;
         tree.add(cap);
+        _stumpOnUniform.value = 1;
     }
     // Hides grass tufts that grew inside a trunk: any instance closer to a
     // tree's centre than the trunk's ground radius (plus a margin for the
@@ -17079,6 +17094,7 @@ export function startGame(CharacterClass) {
             const rot = Math.random() * Math.PI * 2;
             const tree = spawnStandaloneTree(p.x, p.z, rot, scale, p.y);
             if (tree) {
+                addTreeStump(tree);
                 placed.push(p.clone()); _voxelDecor.push(tree);
                 _savedTrees.push({ x: p.x, y: p.y, z: p.z, rot, scale, sand: kind === 'sand' });
                 if (kind === 'sand') markSandTree(tree);
@@ -18479,8 +18495,13 @@ export function startGame(CharacterClass) {
     // 1.2 in front of the feet, and the picks lie along the hand's direction
     // of travel. The old guess, (0,-0.02,0.04) / x -PI/2.4, left the handle
     // pointing right and down at contact.
-    const PICKAXE_GRIP_POS = [-5.92, 12.70, 7.57];
-    const PICKAXE_GRIP_QUAT = [-0.3610, -0.8552, 0.2397, 0.2843];
+    // Refitted once dig_upper started carrying the clip's hips twist in its
+    // spine (window.digHipsFold, see makeUpperBodyClip): the chest turns
+    // 26-57 deg further into the swing than it did, so the hand's frame at
+    // contact moved and the old grip no longer pointed at the ground ahead.
+    // Previous fit (fold 0): [-5.92, 12.70, 7.57] / [-0.3610, -0.8552, 0.2397, 0.2843].
+    const PICKAXE_GRIP_POS = [-9.62, 20.61, 7.67];
+    const PICKAXE_GRIP_QUAT = [-0.6573, -0.6746, 0.2774, 0.1895];
     const _pkBaseQuat = new THREE.Quaternion().fromArray(PICKAXE_GRIP_QUAT).normalize();
     // A fixed grip can't keep the head in the swing plane the whole way: the
     // clip rolls the wrist hard between 0.75 and 0.85, and ANY handle
@@ -24231,6 +24252,8 @@ export function startGame(CharacterClass) {
     let islandCaveVoxelData = null;
     async function buildLevel() {
         applyRenderResolution();
+        // Back on only if this level's trees get stump caps (addTreeStump).
+        _stumpOnUniform.value = 0;
         if (islandCaveEffects) {
             let maxIslandDist = 0;
             voxelMeshBuilder.voxels.forEach((value, key) => {
@@ -24629,6 +24652,23 @@ export function startGame(CharacterClass) {
     const _ditherUpViewUniform = { value: new THREE.Vector3(0, 1, 0) };
     const _ditherUpWorld = new THREE.Vector3(0, 1, 0);
     const _ditherUpQuat = new THREE.Quaternion();
+    // The trunk's stump: the hole leaves the bottom of every trunk standing,
+    // up to the cut cap (see addTreeStump), so a tree in the way reads as a
+    // felled stump - bark on the near side, rings on top - instead of being
+    // cut to the ground with its base disc lying in the hole.
+    //
+    // Needs each vertex's height above ITS OWN tree's base, which the trunk's
+    // own space doesn't give: TreeBody sits on a rotated, scaled node whose
+    // origin is ~3 units up the trunk. But every tree is a clone of the one
+    // model, so trunk space -> tree-root space is the same matrix for all of
+    // them, and its y row (measured once, in buildTreeStumpGeometry) turns a
+    // vertex into root-space height with one dot product - no per-tree
+    // uniform, which a shared material couldn't carry anyway.
+    // uStumpOn: only on levels whose trees actually got a cap; set by
+    // addTreeStump, cleared by buildLevel.
+    const _stumpRowUniform = { value: new THREE.Vector4(0, 0, 0, -1e6) };
+    const _stumpTopUniform = { value: 0 };
+    const _stumpOnUniform = { value: 0 };
     // Turns a material into one that can dissolve. Returns the uniform so the
     // per-frame code can drive it; the material keeps its own reference too.
     // skipUp: leave surfaces that face upward alone.
@@ -24679,6 +24719,8 @@ export function startGame(CharacterClass) {
         const skipUp = material.userData.ditherSkipUp
             ? 'if (dot(normalize(vNormal), uDitherUpView) > 0.55) _dCut = 0.0;'
             : '';
+        const stump = !!material.userData.ditherStump;
+        const keepStump = stump ? 'if (uStumpOn > 0.5 && vStumpY < uStumpTop) _dCut = 0.0;' : '';
         const uniform = { value: 0 };
         material.userData.ditherUniform = uniform;
         const prevOnBeforeCompile = material.onBeforeCompile;
@@ -24696,9 +24738,18 @@ export function startGame(CharacterClass) {
             shader.uniforms.uDitherUpView = _ditherUpViewUniform;
             shader.uniforms.uDitherInsideCut = _ditherInsideCutUniform;
             shader.uniforms.uDitherCoreEdge = _ditherCoreEdgeUniform;
+            if (stump) {
+                shader.uniforms.uStumpRow = _stumpRowUniform;
+                shader.uniforms.uStumpTop = _stumpTopUniform;
+                shader.uniforms.uStumpOn = _stumpOnUniform;
+                shader.vertexShader = shader.vertexShader
+                    .replace('void main() {', 'uniform vec4 uStumpRow;\nvarying float vStumpY;\nvoid main() {')
+                    .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvStumpY = dot(uStumpRow, vec4(transformed, 1.0));');
+            }
+            const stumpDecl = stump ? 'uniform float uStumpTop;\nuniform float uStumpOn;\nvarying float vStumpY;\n' : '';
             shader.fragmentShader = shader.fragmentShader
                 .replace('void main() {',
-                    `uniform float uDitherAmount;\nuniform vec2 uDitherScreen;\nuniform float uDitherPlayerDepth;\nuniform float uDitherRadius;\nuniform float uDitherFeather;\nuniform float uDitherHoleOn;\nuniform float uDitherDepthFade;\nuniform float uDitherInside;\nuniform vec3 uDitherUpView;\nuniform float uDitherInsideCut;\nuniform float uDitherCoreEdge;\n${DITHER_GLSL}\nvoid main() {`)
+                    `uniform float uDitherAmount;\nuniform vec2 uDitherScreen;\nuniform float uDitherPlayerDepth;\nuniform float uDitherRadius;\nuniform float uDitherFeather;\nuniform float uDitherHoleOn;\nuniform float uDitherDepthFade;\nuniform float uDitherInside;\nuniform vec3 uDitherUpView;\nuniform float uDitherInsideCut;\nuniform float uDitherCoreEdge;\n${stumpDecl}${DITHER_GLSL}\nvoid main() {`)
                 // First statement in main, before any lighting work is done
                 // for a fragment that is about to be thrown away.
                 //
@@ -24743,6 +24794,7 @@ export function startGame(CharacterClass) {
         float _dAmt = ${insideAmt}uDitherAmount;
         float _dCut = mix(_dAmt, 1.0, _dCore * step(0.001, _dAmt)) * _dEdge * _dDepth;
         ${skipUp}
+        ${keepStump}
         if (_dCut > 0.001 && _ditherBayer4(gl_FragCoord.xy) < _dCut) discard;
     }
     #include <clipping_planes_fragment>`);
@@ -24751,7 +24803,7 @@ export function startGame(CharacterClass) {
         // key, so without this a dithering material could be handed the
         // compiled program of an otherwise-identical non-dithering one.
         const prevKey = material.customProgramCacheKey;
-        material.customProgramCacheKey = () => (prevKey ? prevKey.call(material) : '') + '|dither';
+        material.customProgramCacheKey = () => (prevKey ? prevKey.call(material) : '') + (stump ? '|dither|stump' : '|dither');
         material.needsUpdate = true;
         return uniform;
     }
@@ -27034,7 +27086,8 @@ export function startGame(CharacterClass) {
     function startDigSession() {
         if (_digSession || !digTargetVoxel) return;
         const t = digTargetVoxel;
-        _digSession = { x: t.x, y: t.y, z: t.z, hitsLeft: Math.max(1, Math.round(window.digHitsToBreak || 1)) };
+        const hits = Math.max(1, Math.round(window.digHitsToBreak || 1));
+        _digSession = { x: t.x, y: t.y, z: t.z, hitsLeft: hits, hitsTotal: hits };
         startDigSwing();
     }
     // A hit that doesn't break the block yet: its sound, a few chips, and
@@ -27045,6 +27098,108 @@ export function startGame(CharacterClass) {
         throwDebris(site, 4, voxelMeshBuilder.cubeSize * 0.2, 3, site.covered);
         _digIndicatorPulse = 1;
     }
+    // Crack decal: a hit that doesn't break the block leaves a crack on the
+    // face the pickaxe struck, centred where the head came down, and every
+    // further hit grows the same crack (same seed, more of each line drawn).
+    // One quad laid on the face, just proud of it, not a texture on the
+    // voxel mesh: the terrain is one merged triplanar mesh, so there is no
+    // per-block material to swap, and one decal is all a session ever needs.
+    // The face is the exposed one (no neighbour cube) facing the head best,
+    // so digging down cracks the top, digging forward cracks the side. The
+    // head point is the pickaxe's own (0, 0.62, 0), the head centre the grip
+    // fit aims at the ground; without a visible pickaxe the face centre
+    // toward the player is used. Cleared when the session ends either way.
+    const CRACK_TEX_SIZE = 256;
+    const _crackCanvas = document.createElement('canvas');
+    _crackCanvas.width = _crackCanvas.height = CRACK_TEX_SIZE;
+    const _crackTex = new THREE.CanvasTexture(_crackCanvas);
+    _crackTex.colorSpace = THREE.SRGBColorSpace;
+    const _crackMat = new THREE.MeshBasicMaterial({
+        map: _crackTex, transparent: true, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+    });
+    const _crackMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), _crackMat);
+    _crackMesh.name = 'DigCrack';
+    _crackMesh.renderOrder = 2;
+    _crackMesh.visible = false;
+    const _crackHead = new THREE.Vector3(), _crackN = new THREE.Vector3(), _crackC = new THREE.Vector3();
+    const CRACK_FACES = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    // f in 0..1: how far along its lines the crack has run. Drawn from the
+    // centre out with a seeded RNG, so a bigger f only ADDS to the last one.
+    function drawCrack(seed, f) {
+        const g = _crackCanvas.getContext('2d'), S = CRACK_TEX_SIZE, c = S / 2;
+        g.clearRect(0, 0, S, S);
+        let a = seed >>> 0;
+        const rnd = () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+        const lines = [];
+        const grow = (x, y, ang, len, w, depth) => {
+            const pts = [[x, y]]; const n = 6;
+            for (let i = 0; i < n; i++) {
+                ang += (rnd() - 0.5) * 0.9;
+                x += Math.cos(ang) * len / n; y += Math.sin(ang) * len / n;
+                pts.push([x, y]);
+                if (depth < 2 && rnd() < 0.35) grow(x, y, ang + (rnd() < 0.5 ? -1 : 1) * (0.5 + rnd() * 0.6), len * 0.45, w * 0.6, depth + 1);
+            }
+            lines.push({ pts, w, start: depth * 0.25 });
+        };
+        const rays = 4 + Math.floor(rnd() * 3), a0 = rnd() * Math.PI * 2;
+        for (let i = 0; i < rays; i++) grow(c, c, a0 + i * Math.PI * 2 / rays + (rnd() - 0.5) * 0.8, S * (0.28 + rnd() * 0.18), 12, 0);
+        g.lineCap = g.lineJoin = 'round';
+        const stroke = (style, dx, dy, wMul) => {
+            lines.forEach(l => {
+                // Each line draws its first (f - start) share: branches,
+                // which start further out, appear on later hits.
+                const k = Math.max(0, Math.min(1, (f - l.start) / (1 - l.start)));
+                const m = Math.round(k * (l.pts.length - 1));
+                for (let i = 0; i < m; i++) {
+                    const t = i / (l.pts.length - 1);
+                    g.strokeStyle = style; g.lineWidth = Math.max(1, l.w * (1 - 0.7 * t) * wMul);
+                    g.beginPath(); g.moveTo(l.pts[i][0] + dx, l.pts[i][1] + dy); g.lineTo(l.pts[i + 1][0] + dx, l.pts[i + 1][1] + dy); g.stroke();
+                }
+            });
+        };
+        stroke('rgba(255,245,220,0.35)', 2, 2, 1);   // chipped edge catching light
+        stroke('rgba(25,15,8,0.85)', 0, 0, 1);
+        g.fillStyle = 'rgba(25,15,8,0.8)';           // the dent itself
+        g.beginPath(); g.arc(c, c, 8 + 14 * f, 0, Math.PI * 2); g.fill();
+        _crackTex.needsUpdate = true;
+    }
+    function placeCrack(s, f) {
+        const cs = voxelMeshBuilder.cubeSize, off = voxelMeshBuilder.getMesh().parent.position;
+        _crackC.set(s.x * cs + off.x, s.y * cs + off.y, s.z * cs + off.z);
+        if (!s.crackSeed) {
+            // First hit: pick the face and the spot, then keep them.
+            if (_heldPickaxe && _heldPickaxe.visible) { _heldPickaxe.updateWorldMatrix(true, false); _crackHead.set(0, 0.62, 0); _heldPickaxe.localToWorld(_crackHead); }
+            else _crackHead.copy(char.group.position);
+            const rel = _crackHead.clone().sub(_crackC);
+            let best = null, bestD = -Infinity;
+            for (const n of CRACK_FACES) {
+                if (voxelMeshBuilder.voxels.has(`${s.x + n[0]},${s.y + n[1]},${s.z + n[2]}`)) continue;
+                const d = rel.x * n[0] + rel.y * n[1] + rel.z * n[2];
+                if (d > bestD) { bestD = d; best = n; }
+            }
+            if (!best) return;
+            _crackN.fromArray(best);
+            // Head projected onto the face, kept far enough in that the
+            // decal stays on it.
+            const lim = cs * 0.18;   // + the decal's half size (0.3) stays inside 0.5
+            const p = rel.addScaledVector(_crackN, -rel.dot(_crackN));
+            p.x = Math.max(-lim, Math.min(lim, p.x)); p.y = Math.max(-lim, Math.min(lim, p.y)); p.z = Math.max(-lim, Math.min(lim, p.z));
+            s.crackPos = p.addScaledVector(_crackN, cs * 0.5 + 0.01).add(_crackC);
+            s.crackN = _crackN.clone();
+            s.crackSeed = 1 + Math.floor(Math.random() * 1e9);
+            s.crackSpin = Math.random() * Math.PI * 2;
+        }
+        drawCrack(s.crackSeed, f);
+        if (_crackMesh.parent !== levelGroup) levelGroup.add(_crackMesh);
+        _crackMesh.position.copy(s.crackPos);
+        _crackMesh.quaternion.setFromUnitVectors(_fwdZ, s.crackN).multiply(_tempQuat.setFromAxisAngle(_fwdZ, s.crackSpin));
+        _crackMesh.scale.setScalar(cs * 0.6);
+        _crackMesh.visible = true;
+    }
+    const _fwdZ = new THREE.Vector3(0, 0, 1);
+    function clearCrack() { _crackMesh.visible = false; }
+    function endDigSession() { _digSession = null; clearCrack(); }
     function tickDigSession(delta) {
         if (_digIndicatorPulse > 0 && _digIndicator) {
             _digIndicatorPulse = Math.max(0, _digIndicatorPulse - delta * 6);
@@ -27068,9 +27223,10 @@ export function startGame(CharacterClass) {
             const stillThere = voxelEditMode && t && t.x === s.x && t.y === s.y && t.z === s.z
                 && voxelMeshBuilder.voxels.has(`${s.x},${s.y},${s.z}`)
                 && !(window._isVoxelRebuilding && window._isVoxelRebuilding());
-            if (!stillThere) { _digSession = null; return; }
-            if (--s.hitsLeft <= 0) { performDig(); _digSession = null; return; }
+            if (!stillThere) { endDigSession(); return; }
+            if (--s.hitsLeft <= 0) { performDig(); endDigSession(); return; }
             digChip(s);
+            placeCrack(s, 1 - s.hitsLeft / s.hitsTotal);
         }
         if (s.swingT >= len) startDigSwing();
     }
@@ -29540,6 +29696,9 @@ export function startGame(CharacterClass) {
         { id: 'dig-speed-slider', vId: 'dig-speed-val', func: v => window.digSwingSpeedMult = v },
         { id: 'dig-trim-slider', vId: 'dig-trim-val', func: v => window.digTrimStart = v },
         { id: 'dig-hits-slider', vId: 'dig-hits-val', func: v => window.digHitsToBreak = v },
+        // 1 = the dig swing's upper body faces the way it does in the full
+        // clip (its hips twist folded into the spine), 0 = the old split.
+        { id: 'dig-hips-fold-slider', vId: 'dig-hips-fold-val', func: v => { window.digHipsFold = v; char.buildClips(); } },
         { id: 'throw-horizontal-slider', vId: 'throw-horizontal-val', func: v => window.throwHorizontalSpeed = v, fix: 1 },
         { id: 'throw-vertical-slider', vId: 'throw-vertical-val', func: v => window.throwVerticalSpeed = v, fix: 1 },
         { id: 'throw-trim-slider', vId: 'throw-trim-val', func: v => { throwTrimStart = v; window.throwTrimStart = v; } },

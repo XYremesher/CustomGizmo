@@ -2153,6 +2153,8 @@
                         <input type="range" id="dig-trim-slider" min="0.0" max="0.85" step="0.05" value="0.6" style="width: 100%;"><br>
                         <label>Dig Hits To Break: <span id="dig-hits-val">3</span></label><br>
                         <input type="range" id="dig-hits-slider" min="1" max="6" step="1" value="3" style="width: 100%;"><br>
+                        <label>Dig Hips Fold: <span id="dig-hips-fold-val">1</span></label><br>
+                        <input type="range" id="dig-hips-fold-slider" min="0" max="1" step="0.05" value="1" style="width: 100%;"><br>
                     </div>
                     <div style="margin-bottom:8px;">
                         <div style="font-size:9px;opacity:0.45;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Geometry Settings</div>
@@ -4225,12 +4227,39 @@
             return new THREE.AnimationClip(originalClip.name + '_lower', originalClip.duration, tracks);
         }
 
-        function makeUpperBodyClip(originalClip, spineBlendFactor) {
+        // hipsRef (optional): fold the clip's own HIPS rotation into the
+        // first spine bone, so the upper body keeps the orientation it has in
+        // the full clip instead of the one it has relative to the pelvis.
+        // The split drops Hips (it belongs to the legs), and for a clip that
+        // twists the pelvis into the move that changes how the chest faces:
+        // Dig.fbx yaws the hips 18-31 deg and pitches them 14-21 deg forward
+        // through the swing while the spine counter-twists back, so without
+        // the hips the chest came out turned to the side. The legs underneath
+        // play another clip (idle_lower, run_lower...) whose hips stand where
+        // hipsRef says, so spine' = hipsRef^-1 * hipsClip * spine puts the
+        // chest back where the full clip had it in world terms.
+        // foldAmount slerps that correction (1 = as authored). Spine tracks
+        // are not scaled by spineBlendFactor when folding - the point is to
+        // match the original, not a softened copy of it.
+        function makeUpperBodyClip(originalClip, spineBlendFactor, hipsRef = null, foldAmount = 1) {
             const tracks = [];
+            const hipsTrack = hipsRef ? originalClip.tracks.find(t => /Hips\.quaternion$/.test(t.name)) : null;
+            const fold = !!(hipsTrack && foldAmount > 0);
+            const refInv = fold ? hipsRef.clone().invert() : null;
+            const hq = new THREE.Quaternion(), cq = new THREE.Quaternion(), sq = new THREE.Quaternion();
             originalClip.tracks.forEach(track => {
                 if (isUpperBodyTrack(track.name)) {
                     const clonedTrack = track.clone();
-                    if (track.name.toLowerCase().includes('spine') && clonedTrack.ValueTypeName === 'quaternion') {
+                    if (fold && /Spine\.quaternion$/.test(track.name)) {
+                        const hipsAt = hipsTrack.createInterpolant();
+                        for (let i = 0; i < clonedTrack.times.length; i++) {
+                            hq.fromArray(hipsAt.evaluate(clonedTrack.times[i]));
+                            cq.copy(refInv).multiply(hq);
+                            if (foldAmount < 1) cq.slerp(_identityQuat, 1 - foldAmount);
+                            sq.fromArray(clonedTrack.values, i * 4);
+                            cq.multiply(sq).toArray(clonedTrack.values, i * 4);
+                        }
+                    } else if (!fold && track.name.toLowerCase().includes('spine') && clonedTrack.ValueTypeName === 'quaternion') {
                         for (let i = 0; i < clonedTrack.values.length; i += 4) {
                             const x = clonedTrack.values[i];
                             const y = clonedTrack.values[i+1];
@@ -4980,7 +5009,11 @@
                     // of snapping back to the top of the arc.
                     if (name === 'dig') {
                         addImpactScalePop(clip, window.digImpactTime || 0.9, 1.5);
-                        const upperClip = makeUpperBodyClip(clip, spineBlend);
+                        // Hips reference: idle's first frame, the pose the
+                        // legs stand in while swinging in place.
+                        const idleHips = this.originalClips.idle?.tracks.find(t => /Hips\.quaternion$/.test(t.name));
+                        const hipsRef = idleHips ? new THREE.Quaternion().fromArray(idleHips.values, 0) : null;
+                        const upperClip = makeUpperBodyClip(clip, spineBlend, hipsRef, window.digHipsFold ?? 1);
                         ['dig_upper', 'dig_upper_b'].forEach((key, i) => {
                             const a = this.mixer.clipAction(i ? upperClip.clone() : upperClip);
                             this.setupActionProperties(key, a);
