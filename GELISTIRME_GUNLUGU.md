@@ -1,5 +1,14 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (19) — Dig.fbx bağlandı (kazı combosunun ilk klibi)
+
+- Kaan `Animations/Interactions/Dig.fbx`'i ekledi - daha önce konuşulan "punch gibi combosu olacak" kazı mekaniğinin ilk animasyon dosyası (diğerleri geliyor).
+- `Push.fbx`/`Pull.fbx`/`Carry.fbx` ile aynı yöntemle `anims` listesine `{ name: 'dig', file: 'Animations/Interactions/Dig.fbx' }` olarak eklendi; `setupActionProperties`'teki LoopOnce+clampWhenFinished listesine de katıldı (yoksa varsayılan LoopRepeat ile sonsuz döner, throw/punch klipleri gibi TEK SEFER oynaması gerekiyor).
+- Sadece tek klip olduğu için (henüz gerçek bir combo state machine'i değil - punch'ın punchState'i gibi bir şey kurmak şimdilik erken, elde sadece bir klip varken o aşırı mühendislik olurdu), `window.digSwingTimer` ile `throwTimer`'ın birebir aynı şeklini kullandım: DIG her gerçek vuruşta (voxel silinince) klibin kendi süresine ayarlanıyor, her karede azalıyor, `Character.animate()`'teki dispatch sıfırdan büyükken 'dig'i, bitince normal idle/walk/run'a dönüyor - carry/throw gibi hareketi hiç kilitlemiyor.
+- Art arda hızlı DIG basışlarının klip zaten oynarken "donup kalması"nı önlemek için digBtn handler'ı her gerçek vuruşta `char.actions['dig'].reset()` çağırıyor - `fadeToAction` zaten aktif bir action'ı sessizce atlıyor (erken return), yoksa ikinci vuruş görsel olarak hiç yenilenmezdi.
+- Panelde yeni bir kontrol: Voxel Terrain kategorisinin en üstünde "Dig Swing (more to come...)" alt başlığı altında "Dig Anim Speed" slider'ı (`window.digSwingSpeedMult`, varsayılan 1.0x) - klibin kendi süresi 2.27s ölçüldü, bu hıza göre Kaan ayarlayabilir.
+- Headless doğrulama: klibin başarıyla yüklendiği ve süresinin 2.267s olduğu doğrulandı; `window.digSwingTimer`'ı elle 2.0'a ayarlayınca `char.activeAction`'ın anında 'dig'e geçtiği, süre dolunca kendiliğinden 'idle'a döndüğü, ekran görüntüsünde karakterin kolunun idle'dan farklı, kazma sallar gibi bir pozda olduğu görüldü. Gerçek bir DIG basışıyla uçtan uca (voxel hedefleme + animasyon) test edilemedi - bu test oturumunda mevcut `local_voxel` seviyesinde kazı hedefleme reticle'ı sürekli "üstünde voksel yok" döndürdü (muhtemelen zemin bevel/grid uyuşmazlığı, benim bu turda değiştirdiğim bir şey değil); gerçek oyunda Kaan'ın kendi testinde bunun çalıştığını doğrulaması gerekiyor.
+
 ## 4 Aralık 2026 (18) — TAKE joystick'ten uzaklaştı, uzak pickup'lar için otomatik yürüyüş
 
 - Kaan'ın isteği: TAKE butonu move joystick'e çok yakındı, biraz uzaklaştırılsın; ayrıca pickup'ı alabileceğin mesafe genişletilebilir, ama eğer "kontrolcü çalışmıyorsa" (ör. joystick isabetli basılamıyorsa) TAKE'e basmak karakteri objeye kendiliğinden götürsün.

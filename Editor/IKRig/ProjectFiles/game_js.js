@@ -58,6 +58,12 @@ export function startGame(CharacterClass) {
     window.isCarryStarting = false;
     window.isCarryDropping = false;
     window.throwTimer = 0;
+    // One-shot dig swing (first clip of a planned punch-like combo - see
+    // Character.animate's digSwingTimer branch). Same shape as throwTimer:
+    // set to the clip's own duration when a dig lands, counted down each
+    // frame, nothing else reads it.
+    window.digSwingTimer = 0;
+    window.digSwingSpeedMult = 1.0;
 
     const uiPanel = document.getElementById('ui');
     const dockBtn = document.getElementById('dock-btn');
@@ -26827,6 +26833,19 @@ export function startGame(CharacterClass) {
             window.playSound?.('dig' + cubeSoundName(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z));
             if (dug.water) window.playSound?.('splash');
             voxelMeshBuilder.removeVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
+            {
+                // Restarts the swing from frame 0 even if one is already mid-
+                // play (rapid-fire digging) - Character.animate()'s own
+                // fadeToAction('dig', ...) only resets on the FIRST frame a
+                // new action becomes active (see its early-return guard), so
+                // a second dig before the first swing clamps would otherwise
+                // just hold wherever the clip already was.
+                const digAction = char.actions['dig'];
+                const digClip = char.originalClips['dig'];
+                const speedMult = window.digSwingSpeedMult !== undefined ? window.digSwingSpeedMult : 1.0;
+                if (digAction) digAction.reset();
+                window.digSwingTimer = digClip ? (digClip.duration / speedMult) : 0.5;
+            }
             if (islandCaveEffects) islandCaveEffects.geometryChanged();
             clearDecorAroundVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
             removeRubbleAt(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
@@ -29295,6 +29314,7 @@ export function startGame(CharacterClass) {
         { id: 'carry-height-slider', vId: 'carry-height-val', func: v => carryHeight = v },
         { id: 'drop-ontop-height-slider', vId: 'drop-ontop-height-val', func: v => window.dropOnTopMaxHeight = v, fix: 2 },
         { id: 'throw-speed-slider', vId: 'throw-speed-val', func: v => window.throwSpeedMult = v },
+        { id: 'dig-speed-slider', vId: 'dig-speed-val', func: v => window.digSwingSpeedMult = v },
         { id: 'throw-horizontal-slider', vId: 'throw-horizontal-val', func: v => window.throwHorizontalSpeed = v, fix: 1 },
         { id: 'throw-vertical-slider', vId: 'throw-vertical-val', func: v => window.throwVerticalSpeed = v, fix: 1 },
         { id: 'throw-trim-slider', vId: 'throw-trim-val', func: v => { throwTrimStart = v; window.throwTrimStart = v; } },
@@ -34563,6 +34583,7 @@ export function startGame(CharacterClass) {
                 }
             }
 
+            if (window.digSwingTimer > 0) window.digSwingTimer -= delta;
             if (window.throwTimer > 0) {
                 window.throwTimer -= delta;
             } else if (isHoldingMovable && heldBox) {

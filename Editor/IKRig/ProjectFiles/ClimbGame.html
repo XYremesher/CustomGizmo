@@ -2145,6 +2145,11 @@
             <div class="category">
                 <div class="category-header">Voxel Terrain</div>
                 <div class="category-content">
+                    <div style="margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:8px;">
+                        <div style="font-size:9px;opacity:0.45;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Dig Swing (more to come - first clip of a planned combo)</div>
+                        <label>Dig Anim Speed: <span id="dig-speed-val">1.0</span>x</label><br>
+                        <input type="range" id="dig-speed-slider" min="0.3" max="3.0" step="0.1" value="1.0" style="width: 100%;"><br>
+                    </div>
                     <div style="margin-bottom:8px;">
                         <div style="font-size:9px;opacity:0.45;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Geometry Settings</div>
                         <div style="margin-bottom:6px;">
@@ -4764,6 +4769,11 @@
                         { name: 'push', file: 'Animations/Interactions/Push.fbx' }, { name: 'pull', file: 'Animations/Interactions/Pull.fbx' },
                         { name: 'carry', file: 'Animations/Interactions/Carry.fbx' }, { name: 'throw', file: 'Animations/Interactions/Throw.fbx' },
                         { name: 'carry_start', file: 'Animations/Interactions/Carry_Start.fbx' },
+                        // First of what Kaan says will be a punch-like dig
+                        // combo (more clips to follow) - wired for now as a
+                        // single one-shot swing, same shape as 'throw'
+                        // (window.digSwingTimer, see its own comments).
+                        { name: 'dig', file: 'Animations/Interactions/Dig.fbx' },
                         { name: 'punch_left', file: 'Combat/Punch_Left.fbx' },
                         { name: 'punch_right', file: 'Combat/Punch_Right.fbx' },
                         { name: 'punch_combo', file: 'Combat/Punch_Combo.fbx' },
@@ -4875,7 +4885,7 @@
                 // the sides. The 0.53s sweep the readout showed is the clip
                 // doing what it is meant to do, so the looping is correct and
                 // the warping after a hit comes from somewhere else.
-                if (['jump_start', 'climb', 'land', 'standup_front', 'standup_back', 'throw', 'carry_start', 'punch_left', 'punch_right', 'punch_combo', 'punch_charge_hold', 'punch_charge_punch', 'stop_sliding'].some(k => name.includes(k))) {
+                if (['jump_start', 'climb', 'land', 'standup_front', 'standup_back', 'throw', 'carry_start', 'punch_left', 'punch_right', 'punch_combo', 'punch_charge_hold', 'punch_charge_punch', 'stop_sliding', 'dig'].some(k => name.includes(k))) {
                     action.setLoop(THREE.LoopOnce);
                     action.clampWhenFinished = true;
                 }
@@ -6281,6 +6291,15 @@ updateClimbing(delta) {
                             this.stopUpperAction(csDuration);
                         }
                         this.playCarryDrop();
+                    } else if (window.digSwingTimer > 0) {
+                        // Same shape as the throw branch just below: a
+                        // timer-driven one-shot full-body clip, no upper/
+                        // lower split (there's nothing to blend with yet -
+                        // the pickaxe is static, movement isn't blocked
+                        // during it either, exactly like throw).
+                        this.stopUpperAction(dur);
+                        if (this.actions['dig']) this.actions['dig'].setEffectiveTimeScale(window.digSwingSpeedMult !== undefined ? window.digSwingSpeedMult : 1.0);
+                        this.fadeToAction('dig', dur);
                     } else if (window.throwTimer > 0) {
                         this.stopUpperAction(dur);
                         const throwAction = this.actions['throw'];
