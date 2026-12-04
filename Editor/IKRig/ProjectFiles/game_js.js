@@ -18468,11 +18468,53 @@ export function startGame(CharacterClass) {
     // One shared instance, parented straight into the right-hand bone once
     // it exists (the character's FBX loads asynchronously) so it tracks the
     // hand every frame for free - no per-frame position copy needed, same
-    // as anything else attached directly to a bone. Shown only in mine
-    // mode for now (there's no swing animation yet to time it against);
-    // the grip offset below is a placeholder, guessed without a pose to
-    // match - expect to retune both once Kaan's dig-combo animations land.
+    // as anything else attached directly to a bone. Shown only in mine mode.
     let _heldPickaxe = null, _pickaxeAttached = false;
+    // The grip, in the hand bone's local space, fitted to the swing as it
+    // actually plays (dig_upper over idle_lower - NOT the full-body Dig.fbx,
+    // whose bent-over hips put the hand somewhere else entirely; the first
+    // fit was made against that and came out pointing up and to the right
+    // in game). At the contact frame (0.90) the handle runs from the palm
+    // (55% wrist->hand_end, butt 8cm out below the fist) toward the ground
+    // 1.2 in front of the feet, and the picks lie along the hand's direction
+    // of travel. The old guess, (0,-0.02,0.04) / x -PI/2.4, left the handle
+    // pointing right and down at contact.
+    const PICKAXE_GRIP_POS = [-5.92, 12.70, 7.57];
+    const PICKAXE_GRIP_QUAT = [-0.3610, -0.8552, 0.2397, 0.2843];
+    const _pkBaseQuat = new THREE.Quaternion().fromArray(PICKAXE_GRIP_QUAT).normalize();
+    // A fixed grip can't keep the head in the swing plane the whole way: the
+    // clip rolls the wrist hard between 0.75 and 0.85, and ANY handle
+    // direction fixed to the hand sweeps out to the right there (searched -
+    // the best fixed direction still reached 0.78 sideways at 0.80). So
+    // while a swing is on, the handle's sideways component (along the body's
+    // right axis) is rotated out each frame, after the skeleton is posed:
+    // head back at the top of the arc, up, forward, down into the block.
+    // Eased in/out with the swing so the resting grip doesn't snap.
+    let _pkPlaneK = 0;
+    const _pkHandQ = new THREE.Quaternion(), _pkFullQ = new THREE.Quaternion(), _pkFixQ = new THREE.Quaternion(), _pkIdQ = new THREE.Quaternion();
+    const _pkW = new THREE.Vector3(), _pkT = new THREE.Vector3(), _pkRight = new THREE.Vector3();
+    function alignHeldPickaxe(delta) {
+        if (!_heldPickaxe || !_heldPickaxe.visible) return;
+        _pkPlaneK += ((window.digSwingTimer > 0 ? 1 : 0) - _pkPlaneK) * Math.min(1, delta * 25);
+        _heldPickaxe.quaternion.copy(_pkBaseQuat);
+        if (_pkPlaneK < 0.001) return;
+        char.rightHandBone.getWorldQuaternion(_pkHandQ);
+        _pkW.set(0, 1, 0).applyQuaternion(_pkBaseQuat).applyQuaternion(_pkHandQ);
+        _pkRight.set(1, 0, 0).applyQuaternion(char.group.quaternion);
+        _pkT.copy(_pkW).addScaledVector(_pkRight, -_pkW.dot(_pkRight));
+        const len = _pkT.length();
+        // Pointing almost straight sideways there's no in-plane direction
+        // worth snapping to - fade the correction out rather than flip.
+        const k = _pkPlaneK * Math.min(1, Math.max(0, (len - 0.1) / 0.2));
+        if (k <= 0) return;
+        // Separate source and target: slerpQuaternions copies its first
+        // argument into `this` before reading the second, so passing the
+        // same quaternion as target and end point slerps identity to itself.
+        _pkFullQ.setFromUnitVectors(_pkW, _pkT.divideScalar(len));
+        _pkFixQ.slerpQuaternions(_pkIdQ, _pkFullQ, k);
+        // world = fix * hand * base  ->  local = hand^-1 * fix * hand * base
+        _heldPickaxe.quaternion.copy(_pkHandQ).invert().multiply(_pkFixQ).multiply(_pkHandQ).multiply(_pkBaseQuat);
+    }
     // Local-space stand-in for "the business end of the tool" (the eye/pick
     // mounting height - see makePickaxe) - doesn't need to be exact, only
     // close enough that the ghost toggle in tickHeldPickaxe reads as the
@@ -18492,8 +18534,8 @@ export function startGame(CharacterClass) {
             // utterly invisible at normal view distance. Countering it here
             // makes the geometry's own units (metres) the real size again.
             _heldPickaxe.scale.setScalar(1 / char.fbxModel.scale.x);
-            _heldPickaxe.position.set(0, -0.02, 0.04);
-            _heldPickaxe.rotation.set(-Math.PI / 2.4, 0, 0);
+            _heldPickaxe.position.fromArray(PICKAXE_GRIP_POS);
+            _heldPickaxe.quaternion.copy(_pkBaseQuat);
             char.rightHandBone.add(_heldPickaxe);
             _pickaxeAttached = true;
         }
@@ -35955,6 +35997,8 @@ export function startGame(CharacterClass) {
                 }
                 char.applyLegIK(leftValid ? _leftFootIKTarget : null, rightValid ? _rightFootIKTarget : null, legIKWeight);
             }
+
+            alignHeldPickaxe(delta);
 
             // Re-place the carried object now the skeleton is actually posed
             // for THIS frame.

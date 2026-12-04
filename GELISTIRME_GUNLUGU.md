@@ -1,5 +1,14 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (22) — Pickaxe'in tutuş ekseni
+
+- Kaan'ın geri bildirimi: pickaxe'in ekseni yanlış, vururken sağa açılıyor.
+- Ölçüm: eski tutuş (konum (0,-0.02,0.04), x ekseninde -PI/2.4 - baştan beri tahmindi) temas anında sapı sağa-aşağı (+0.51 sağ) baktırıyordu.
+- İlk düzeltme denemesi yanlış referansa göre yapıldı: tam gövde `dig` klibi üzerinden. Oysa oyunda artık `dig_upper` + `idle_lower` oynuyor; kalça dik, omurga yumuşatılmış, el temas anında bambaşka bir yerde. O tutuş oyunda yukarı-sağa bakıyordu. İkinci fit oyundaki kombinasyonun aynısıyla yapıldı: temas karesinde (0.90) sap avuçtan (bilek→el ucu %55, sapın dibi yumruktan 8cm dışarıda) ayakların 1.2 önündeki zemine yöneliyor, sivri uçlar elin hareket yönünde.
+- **Sabit bir tutuş yetmiyor**: klip 0.75-0.85 arasında bileği sert döndürüyor ve ele sabitlenmiş HER sap yönü o an sağa savruluyor. Arandı: 4000 yön içinde en iyisi bile 0.80'de 0.78 yana gidiyordu. Bu yüzden `alignHeldPickaxe()` vuruş sürerken her karede sapın vücudun sağ eksenindeki bileşenini döndürerek siliyor (sap vuruş düzleminde kalıyor). Vuruşla birlikte yumuşakça devreye girip çıkıyor; sap neredeyse tamamen yana baktığı anlarda (bastırılacak bir düzlem yönü yokken) kendini söndürüyor. İskelet pozlandıktan SONRA çalışıyor (bacak IK'sından sonra, taşınan objenin ikinci yerleştirmesiyle aynı yerde), `tickHeldPickaxe` ise animasyondan önce çalışıyordu.
+- Bir hata yakalandı: `q.slerpQuaternions(id, q, k)` - three.js önce ilk argümanı `this`'e kopyalıyor, hedef ile bitiş aynı nesne olunca düzeltme hep kimlik dönüşümüne iniyordu. Ayrı bir geçici değişkenle çözüldü.
+- Headless doğrulama: canlı vuruşta sapın yönü karakter ekseninde izlendi: arkada (0.64-0.72) → yukarıda (0.77-0.81) → önde (0.85) → temasta ileri-aşağı (0.89+). Yana sapma ≤0.18 (eskiden 0.94). Yandan dondurulmuş karelerde kazma başın arkasında kalkık, sonra yukarıdan öne, temasta önündeki zemine giriyor (kafa bloğun içinde, amber hayalet görünüyor); idle'da bacağın önünde aşağı sarkıyor.
+
 ## 4 Aralık 2026 (21) — Kazı: çoklu vuruş, punch scale pop'u, üst vücut split
 
 - Kaan'ın geri bildirimi: dig'in başı hâlâ yavaş, daha hızlı olmalı, birkaç kez vurmalı, vurduğu anda kollarda yumruklardaki gibi scale olmalı, alt vücut normal lokomosyon kalmalı (vuracağı yere giderken yürüsün).

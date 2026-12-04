@@ -2,6 +2,7 @@
 // Newest FIRST: add each new entry at the top of the list. Time is local
 // (Europe/Istanbul), "YYYY-MM-DD HH:MM".
 window.PP_CHANGELOG = [
+    { time: '2026-12-04 21:15', text: 'Kazmanın eldeki tutuşu düzeltildi: vururken artık sağa açılmıyor. Kazma başın arkasından kalkıp yukarıdan öne iniyor, temas anında karakterin önündeki zemine giriyor.' },
     { time: '2026-12-04 21:03', text: 'Kazı yenilendi: DIG\'e bir kez basınca karakter bloğa dönüp art arda 3 vuruş yapıyor, blok üçüncüsünde kırılıyor (aradaki vuruşlarda kırıntı, ses ve küp sarsılması). Vuruşun yavaş kol kaldırma kısmı tamamen kesildi ve 1.5x hızlandı. Her temas anında kollar ve eller yumruklardaki gibi büyüyüp geri dönüyor (kazma da elle birlikte). Kazı artık sadece üst vücutta: bacaklar normal yürüyor/koşuyor/duruyor. Panelde "Dig Hits To Break" ayarı var.' },
     { time: '2026-12-04 20:49', text: 'Dig vuruşunun yavaş başlangıcı (kol kaldırma kısmı) artık atlanıyor, direkt asıl vuruşla başlıyor (panelden "Dig Trim Start" ile ayarlanabilir). DIG\'e bastığında hedefte kazılacak blok yoksa (menzil dışındaysa) karakter artık otomatik olarak vurabileceği yere yürüyor. Elindeki kazma artık bir bloğun içine girdiğinde (vuruş sırasında) kaybolmuyor, soluk turuncu bir "hayalet" halinde görünmeye devam ediyor.' },
     { time: '2026-12-04 20:26', text: 'Kazma modunda DIG\'e basınca artık bir vuruş animasyonu oynuyor (Dig.fbx - kazı combosunun ilk klibi). Hız panelden ayarlanabilir (Voxel Terrain kategorisi, "Dig Anim Speed").' },
