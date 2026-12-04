@@ -1,5 +1,11 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 — B modu shader'ları yüklemede
+
+- FIRE seçilince yapılan ısıtma artık her voxel bölümünün ilk iki karesinde yapılıyor (`tickBuildWarmup`, render'dan hemen önce). Bütün B hayaletleri, snap ızgarası, noktalar, gizmo ve bir ateş kameranın arkasına konup frustum culling kapalı çiziliyor. GPU kırpıyor, ekranda bir şey görünmüyor, programlar oyunun gerçek render yolundan derleniyor.
+- Ölçüm (`linkProgram` sayacı, ses kurulduktan sonra): B açılışı 13.8 ms, FIRE seçimi 9.4 ms, yerleştirme 10 ms; yüklemeden sonra hiç program derlenmedi. Önce FIRE seçiminde 10 program ve yaklaşık 100 ms'lik bir kare vardı.
+- Not: headless'ta B'nin ilk basışında görülen 145 ms ses sentezindendi (`synthGround`): ses sistemi oturumdaki ilk dokunuşta kuruluyor ve testte ilk dokunuş B'ydi. Gerçek oyunda ilk dokunuş daha önce olur. Ama ses sentezi ilk saniyelerde kare başına bir take üretiyor; büyük 1 s'lik sesler telefonda kare atlatabilir.
+
 ## 3 Aralık 2026 (gece, 4) — Ufka kadar deniz, ateşte takılma
 
 - Island Cave denizi ve deniz tabanı ada boyutundaki karelerden 900 yarıçaplı disklere çevrildi (kamera uzak düzlemi 1000, sis kenarı ondan önce kapatıyor). Köpük testi CircleGeometry'yi daire olarak okuduğu için başka değişiklik gerekmedi. Voxel maskesi ızgara dışını maskelemiyor. `window.islandSeaRadius` ile değiştirilebilir.

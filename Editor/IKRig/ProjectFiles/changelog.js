@@ -2,6 +2,7 @@
 // Newest FIRST: add each new entry at the top of the list. Time is local
 // (Europe/Istanbul), "YYYY-MM-DD HH:MM".
 window.PP_CHANGELOG = [
+    { time: '2026-12-04 15:18', text: 'B modu ve kamp ateşinin shader’ları artık bölüm yüklenirken hazırlanıyor: B’yi açmak, FIRE’ı seçmek ve ateşi koymak takılma yapmıyor.' },
     { time: '2026-12-03 17:49', text: 'Island Cave: deniz ve deniz tabanı ufka kadar uzanan diskler. Kamp ateşi koyarken FPS zıplaması giderildi: tek bir ateş ışığı baştan sahnede duruyor ve en yakın ateşe taşınıyor; ateşin shader’ları FIRE seçilince önceden derleniyor.' },
     { time: '2026-12-03 17:38', text: 'Ledge’e tutununca gövde artık kayanın içine girmiyor: duvar kalçadan başa dört yükseklikte yoklanıyor, karakter en dışarı taşan yere göre hizalanıyor. Dalgalı Island duvarlarında gövdeye açılan delik bununla kalktı.' },
     { time: '2026-12-03 17:24', text: 'Island Cave artık açılış bölümü. B menüsünde kamp ateşi (FIRE): hareket eden alev shader’ı ve titreyen ışık. Delik ağaç gövdesini açınca dipte halkalı kesit görünüyor; gövde içindeki çimler kaldırıldı. Asılırken önünde engel yokken delik açılmıyor. Gece ayın belli belirsiz gölgesi var. Bulut panelinde preset menüsü: Default ve Dense.' },

@@ -24859,6 +24859,41 @@ export function startGame(CharacterClass) {
         _buildGhosts[kind] = obj;
         return obj;
     }
+    // Build-mode shader warm-up, once per voxel level as it loads. Opening
+    // B and picking FIRE used to compile ~10 programs on the spot (the
+    // ghosts with their rim light, the snap grid, the gizmo dot, the fire's
+    // own materials): a ~100 ms frame. For the first two frames of a voxel
+    // level all of them are drawn once from BEHIND the camera with frustum
+    // culling off - the GPU clips them, nothing shows, and the programs are
+    // built through the game's real render path (renderer.compile() builds
+    // programs that do not match it, see warmCampfireShaders). Called right
+    // before the render, after the per-frame build block has hidden them.
+    let _buildWarmLevel = null, _buildWarmFrames = 0, _buildWarmFire = null;
+    const _buildWarmPos = new THREE.Vector3();
+    function tickBuildWarmup(activeCamera) {
+        if (!onVoxelLevel() || _buildWarmLevel === currentLevel) return;
+        const ghosts = PLACE_OBJECTS.map(e => getBuildGhost(e.kind));
+        const parts = [...ghosts, buildGridLines, buildGridDots, buildGizmoDot];
+        if (_buildWarmFrames === 0) {
+            _campfireWarm = true;
+            _buildWarmFire = makeCampfire();
+            levelGroup.add(_buildWarmFire);
+        }
+        activeCamera.getWorldDirection(_buildWarmPos);
+        _buildWarmPos.multiplyScalar(-4).add(activeCamera.position);
+        const done = ++_buildWarmFrames > 2;
+        for (const o of [...parts, _buildWarmFire]) {
+            if (!done) o.position.copy(_buildWarmPos);
+            o.traverse(c => { if (c.isMesh || c.isLine || c.isPoints) c.frustumCulled = done ? c !== buildGridLines && c !== buildGridDots : false; });
+            if (o !== _buildWarmFire) o.visible = !done;
+        }
+        if (done) {
+            levelGroup.remove(_buildWarmFire);
+            _buildWarmFire = null;
+            _buildWarmFrames = 0;
+            _buildWarmLevel = currentLevel;
+        }
+    }
     const buildLabelEl = document.getElementById('object-place-btn-label');
     const buildArrowLeftEl = document.getElementById('object-place-btn-arrow-left');
     const buildArrowRightEl = document.getElementById('object-place-btn-arrow-right');
@@ -35790,6 +35825,7 @@ if (leftArrow) {
         // After every character has been moved for this frame, and against the
         // camera actually being rendered - the ortho toggle can swap it.
         updateCharacterShadowCulling(activeCamera);
+        tickBuildWarmup(activeCamera);
         renderVoxelClouds(activeCamera, delta);
         if (islandCaveEffects && _carryOutline) islandCaveEffects.updateVoxelMask(_outlineScene);
         if (islandCaveEffects) islandCaveEffects.prepareMask(renderer, scene, activeCamera);
