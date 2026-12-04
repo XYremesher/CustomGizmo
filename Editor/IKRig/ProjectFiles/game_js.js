@@ -18291,6 +18291,63 @@ export function startGame(CharacterClass) {
         g.userData.soundScale = 0.5;
         return g;
     }
+    // Pickaxe held in the right hand during mine mode - Kaan's own call
+    // over a shovel (2026-12-04): dig already has its own combo coming,
+    // and the existing mine/dig UI is already called "pickaxe" everywhere
+    // in this file's comments, so a shovel would read as a mismatch with
+    // what the mechanic is already named. Built from primitives, same as
+    // makeTorch()/makeCampfire() above - there's no GLB for it (yet).
+    // A wedge "eye" where the handle meets the head, plus two tapered
+    // picks pointing out either side, is the whole silhouette - no curve
+    // geometry needed to read as a pickaxe at this size.
+    const _pickaxeHandleGeo = new THREE.CylinderGeometry(0.028, 0.035, 0.62, 6).translate(0, 0.31, 0);
+    const _pickaxeEyeGeo = new THREE.BoxGeometry(0.1, 0.08, 0.07).translate(0, 0.62, 0);
+    const _pickaxePickGeo = new THREE.ConeGeometry(0.045, 0.34, 4).translate(0, 0.17, 0);
+    const _pickaxeMetalMat = new THREE.MeshStandardMaterial({ color: 0x8a8d90, roughness: 0.45, metalness: 0.5 });
+    function makePickaxe() {
+        const g = new THREE.Group();
+        const handle = new THREE.Mesh(_pickaxeHandleGeo, _campfireLogMat);
+        const eye = new THREE.Mesh(_pickaxeEyeGeo, _pickaxeMetalMat);
+        const pickL = new THREE.Mesh(_pickaxePickGeo, _pickaxeMetalMat);
+        const pickR = new THREE.Mesh(_pickaxePickGeo, _pickaxeMetalMat);
+        // Each pick points outward from the eye, tilted down slightly so
+        // the pair reads as one curved head rather than a straight bar.
+        pickL.position.set(-0.1, 0.62, 0);
+        pickL.rotation.z = Math.PI / 2 + 0.3;
+        pickR.position.set(0.1, 0.62, 0);
+        pickR.rotation.z = -Math.PI / 2 - 0.3;
+        g.add(handle, eye, pickL, pickR);
+        g.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
+        return g;
+    }
+    // One shared instance, parented straight into the right-hand bone once
+    // it exists (the character's FBX loads asynchronously) so it tracks the
+    // hand every frame for free - no per-frame position copy needed, same
+    // as anything else attached directly to a bone. Shown only in mine
+    // mode for now (there's no swing animation yet to time it against);
+    // the grip offset below is a placeholder, guessed without a pose to
+    // match - expect to retune both once Kaan's dig-combo animations land.
+    let _heldPickaxe = null, _pickaxeAttached = false;
+    function tickHeldPickaxe() {
+        if (!_pickaxeAttached) {
+            if (!char.rightHandBone || !char.fbxModel) return;
+            _heldPickaxe = makePickaxe();
+            _heldPickaxe.userData.isHeldPickaxe = true;
+            // fbxModel.scale is ~0.0065 (see the carry chest-IK note in
+            // CLAUDE.md) and every bone below it keeps scale 1, so a child
+            // parented straight onto a bone inherits that same 0.0065 and
+            // renders ~154x smaller than its own geometry units - without
+            // this the pickaxe was there (confirmed via matrixWorld) but
+            // utterly invisible at normal view distance. Countering it here
+            // makes the geometry's own units (metres) the real size again.
+            _heldPickaxe.scale.setScalar(1 / char.fbxModel.scale.x);
+            _heldPickaxe.position.set(0, -0.02, 0.04);
+            _heldPickaxe.rotation.set(-Math.PI / 2.4, 0, 0);
+            char.rightHandBone.add(_heldPickaxe);
+            _pickaxeAttached = true;
+        }
+        _heldPickaxe.visible = voxelEditMode;
+    }
     function makeCampfire() {
         const g = new THREE.Group();
         for (let i = 0; i < 8; i++) {
@@ -31910,6 +31967,7 @@ export function startGame(CharacterClass) {
         tickEnemyBuildLock();
         tickBag();
         tickResourcePickups();
+        tickHeldPickaxe();
         dirLight.position.set(dirSnapX + voxelShadowLightDirection.x * 40,
             lightTrack.y + voxelShadowLightDirection.y * 40, dirSnapZ + voxelShadowLightDirection.z * 40);
         dirLight.target.position.set(dirSnapX, lightTrack.y, dirSnapZ);

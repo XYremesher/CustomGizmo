@@ -1,5 +1,14 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (16) — Sağ elde pickaxe (kazma modunda)
+
+- Kaan'ın asıl sorduğu "torch'u sağ eline alabilir mi?" sorusuna cevaben, mevcut carry sistemiyle mi (iki el, punch kapanır) yoksa ayrı bir "sağ el ekipmanı" sistemiyle mi diye sordum; cevap konuyu değiştirdi: asıl öncelik kazı mekaniğine combo eklemek (punch gibi), animasyonlarını kendisi hazırlıyor, benden "bi pickaxe yapar mısın? ya da shovel mı yapsak" istendi.
+- Pickaxe'i önerdim: mevcut kazı/kazma UI'ı dosyanın her yerinde zaten "pickaxe" diye anılıyor (mineBtn, "pickaxe gizmosu", "pickaxe modu" gibi onlarca yorum) - shovel bu isimlendirmeyle çelişirdi.
+- `makePickaxe()`: `makeTorch()`/`makeCampfire()` ile aynı yöntemle (ilkel geometriler - GLB yok) - bir sap (silindir) + bir "göz" (kutu) + göze göre dışa açılı iki sivri uç (koni), basit ama tanınabilir bir pickaxe silüeti.
+- `char.rightHandBone`'a doğrudan çocuk olarak ekleniyor (her obje gibi, `mixamorigRightHand` bulundu) - bu da bir şeyi bir kemiğe ilk kez parent yapıyor. Önemli bir tuzak: `char.fbxModel.scale` ~0.0065 (CLAUDE.md'deki carry chest-IK notuyla aynı sabit) ve bunun altındaki her kemiğin scale'i 1, yani bir kemiğe doğrudan eklenen bir obje de aynı ~154x küçülmeyi miras alıyor - önce pickaxe sahneye ekleniyor ve `matrixWorld`'den konumu doğru çıkıyor ama ekranda görünmüyordu (154x küçük). `_heldPickaxe.scale.setScalar(1 / char.fbxModel.scale.x)` bunu telafi ediyor.
+- Sadece kazma modunda görünür (`voxelEditMode` true iken) - henüz bir vuruş animasyonu olmadığı için poz/tutuş yer tutucu, Kaan'ın combo animasyonları gelince yeniden ayarlanacak.
+- Headless doğrulama: `mixamorigRightHand`'e bağlandığı ve `visible` değerinin kazma moduyla birlikte açılıp kapandığı doğrulandı; kamerayı yakınlaştırıp karakterin yanında net bir sap+kafa şekli olarak görüldü.
+
 ## 4 Aralık 2026 (15) — Reed yeniden boyutlandı ve adı değişti (BAMBOO → REED)
 
 - Kaan'ın geri bildirimi: önceki boyut (~0.5-0.66 birim, diğer dört pickup'la aynı) bu sefer çok küçük kaldı - ince, seyrek yapraklı bir obje aynı bounding-box yüksekliğinde dolu bir şekilden (koni, dodekahedron) daha küçük okunuyor. Headless'ta birkaç ölçek denendi (eldeki modelin orijinal ~11 birimlik ölçeğinden 3x küçültülmüş hâli ekran görüntüsünde en iyi okunanıydı); yeni ölçek 0.135-0.18, ~1.5-2 birim yükseklik (karakterin ~2.3 biriminin yarısından biraz fazla).
