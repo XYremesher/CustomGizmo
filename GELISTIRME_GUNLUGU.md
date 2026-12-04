@@ -1,5 +1,10 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (2) — Sesler yüklemede üretiliyor
+
+- Sentezlenen sesler (adım, kazma, patlama, su) artık sayfa yüklenirken, AudioContext olmadan ham dizilere üretiliyor (44.1 kHz, her makro görevde bir take). İlk dokunuşta `armAudio` yalnızca bunları AudioBuffer'a kopyalıyor. İlk dokunuşta henüz bitmemiş bir take bittiğinde dönüştürülüyor.
+- Ölçüm (headless): ilk dokunuşun olduğu kare 145 ms'den 9.1 ms'e indi. İlk dokunuşta 56 tampon oluştu, sesler çalıyor.
+
 ## 4 Aralık 2026 — B modu shader'ları yüklemede
 
 - FIRE seçilince yapılan ısıtma artık her voxel bölümünün ilk iki karesinde yapılıyor (`tickBuildWarmup`, render'dan hemen önce). Bütün B hayaletleri, snap ızgarası, noktalar, gizmo ve bir ateş kameranın arkasına konup frustum culling kapalı çiziliyor. GPU kırpıyor, ekranda bir şey görünmüyor, programlar oyunun gerçek render yolundan derleniyor.

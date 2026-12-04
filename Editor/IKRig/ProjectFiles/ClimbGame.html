@@ -2693,9 +2693,11 @@
             tones: [[65, 1.0, 0.12, 1.0], [360, 0.18, 0.045, -0.5, 0.15], [580, 0.14, 0.030, -0.5, 0.33],
                     [470, 0.12, 0.035, -0.5, 0.52]] };
         const STEP_TAKES = 5, BIG_TAKES = 3;
-        function synthGround(ctx, name) {
-            const s = GROUND[name], sr = ctx.sampleRate, n = Math.floor(s.len * sr);
-            const buf = ctx.createBuffer(1, n, sr), out = buf.getChannelData(0);
+        // Returns raw samples, not an AudioBuffer, so it needs no
+        // AudioContext and can run while the page loads (see _synthTakes).
+        function synthGround(sr, name) {
+            const s = GROUND[name], n = Math.floor(s.len * sr);
+            const out = new Float32Array(n);
             const jitter = () => 0.85 + Math.random() * 0.3; // no two takes alike
             for (const l of s.layers) {
                 const lpA = 1 - Math.exp(-2 * Math.PI * l.hi * jitter() / sr);
@@ -2732,7 +2734,40 @@
                 peak = Math.max(peak, Math.abs(out[i]));
             }
             for (let i = 0; i < n; i++) out[i] *= 0.9 / (peak || 1);
-            return buf;
+            return out;
+        }
+        // Made sounds are synthesised while the page loads, one take per
+        // macrotask, into plain arrays. They used to be made after the first
+        // tap (an AudioContext needs a user gesture), one take per 16 ms -
+        // and a 1 s burst take is a few hundred thousand noise samples, which
+        // showed as frame spikes in the first seconds of play (measured
+        // 145 ms on the frame of the first tap). armAudio now only copies the
+        // finished arrays into AudioBuffers, which is cheap; a take still
+        // being made when the first tap comes is converted as it lands.
+        // A buffer keeps its own sample rate, and the context resamples it.
+        const SYNTH_SR = 44100;
+        const _synthTakes = new Map();   // recipe -> { data: [], bufs: null }
+        (() => {
+            const queue = [];
+            for (const key of Object.keys(SFX)) {
+                const name = SFX[key].synth;
+                if (!name || _synthTakes.has(name)) continue;
+                const entry = { data: [], bufs: null };
+                _synthTakes.set(name, entry);
+                const takes = name.startsWith('step') ? STEP_TAKES : BIG_TAKES;
+                for (let i = 0; i < takes; i++) queue.push(() => {
+                    const d = synthGround(SYNTH_SR, name);
+                    entry.data.push(d);
+                    if (entry.bufs) entry.bufs.push(synthToBuffer(d));
+                });
+            }
+            const next = () => { if (queue.length) { queue.shift()(); setTimeout(next, 0); } };
+            setTimeout(next, 0);
+        })();
+        function synthToBuffer(d) {
+            const b = _sfxCtx.createBuffer(1, d.length, SYNTH_SR);
+            b.copyToChannel(d, 0);
+            return b;
         }
         window.sfxVolume = 1.0;
         let _sfxCtx = null;
@@ -2747,21 +2782,16 @@
             const AC = window.AudioContext || window.webkitAudioContext;
             if (!AC) return;
             _sfxCtx = new AC();
-            // Made sounds are queued, one take at a time between frames: all
-            // at once froze the first tap. Entries with the same recipe share
-            // their takes.
-            const recipes = new Map(), queue = [];
+            // Made sounds were synthesised at load (_synthTakes); entries with
+            // the same recipe share their takes.
             for (const key of Object.keys(SFX)) {
                 const snd = SFX[key];
                 snd.at = -1;
                 snd.bufs = [];
                 if (snd.synth) {
-                    if (!recipes.has(snd.synth)) {
-                        const bufs = [], takes = snd.synth.startsWith('step') ? STEP_TAKES : BIG_TAKES;
-                        recipes.set(snd.synth, bufs);
-                        for (let i = 0; i < takes; i++) queue.push(() => bufs.push(synthGround(_sfxCtx, snd.synth)));
-                    }
-                    snd.bufs = recipes.get(snd.synth);
+                    const entry = _synthTakes.get(snd.synth);
+                    if (!entry.bufs) entry.bufs = entry.data.map(synthToBuffer);
+                    snd.bufs = entry.bufs;
                 }
                 for (const file of snd.files) {
                     fetch(ASSET_BASE + file)
@@ -2776,8 +2806,6 @@
                         .catch(() => {});
                 }
             }
-            const next = () => { if (queue.length) { queue.shift()(); setTimeout(next, 16); } };
-            setTimeout(next, 0);
         }
         window.addEventListener('pointerdown', armAudio, { capture: true });
         window.addEventListener('keydown', armAudio, { capture: true });
