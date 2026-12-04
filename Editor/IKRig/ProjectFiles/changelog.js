@@ -2,6 +2,7 @@
 // Newest FIRST: add each new entry at the top of the list. Time is local
 // (Europe/Istanbul), "YYYY-MM-DD HH:MM".
 window.PP_CHANGELOG = [
+    { time: '2026-12-04 17:08', text: 'Bloklar yine bedava: ADD çantadan bir şey harcamıyor. Çantada artık eşyalar var: FLINT, GRASS, WOOD, STONE. Taş blok kazınca STONE, üstü çimenli toprak kazınca GRASS geliyor. Çanta paneli en üste alındı, butonların üstüne binmiyor.' },
     { time: '2026-12-04 16:48', text: 'Ateşin etrafındaki ışık bulutu geri alındı.' },
     { time: '2026-12-04 16:46', text: 'Kazma kapalıyken butonu basılı tutup aşağı-yukarı çekmek, açıkken olduğu gibi küpü kat kat indirip çıkarıyor; bırakınca kazma açık kalıyor. Yana çekmek hâlâ sadece kamerayı döndürüyor.' },
     { time: '2026-12-04 16:43', text: 'B’nin snap gridi yeniden görünüyor (shader hazırlığı onu kameranın arkasında bırakıyordu). Ateşin ve meşalenin etrafında yumuşak bir ışık bulutu var: gece belirgin, gündüz hafif.' },

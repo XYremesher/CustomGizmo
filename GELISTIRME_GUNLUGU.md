@@ -1,5 +1,12 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (10) — Bloklar bedava, çantada eşyalar
+
+- Blok maliyeti kaldırıldı (`haveBlock`/`inventoryFree` yok). ADD her zaman koyuyor, etiketinde sayı yok.
+- Çanta artık eşya tutuyor (`BAG_ITEMS`): flint, grass, wood, stone. Kazmada `cubeSoundName` okunuyor: 'Rock' → stone, 'Grass' (üstü açık, iz/su altında olmayan toprak) → grass. Çıplak toprak ve kum bir şey vermiyor. WOOD ve FLINT'in henüz kaynağı yok. Renkler model/ikon gelene kadar yer tutucu.
+- Panelde "BUILD (free)" altında bloklar (soil, rock, sand) ve B objeleri listeleniyor. Panel yedi kutuyla uzadığı için `top: 10px`'e alındı, ADD/B butonlarını kapatmıyor.
+- Headless: çimenli toprak → GRASS 1; ROCK koyup kazınca → STONE 1; çanta boşken ADD çalışıyor.
+
 ## 4 Aralık 2026 (9) — Ateş ışık hacmi geri alındı
 
 - `addFireGlow` ve ışık kürelerinin shader'ı istek üzerine kaldırıldı (bkz. (7)). Aynı commit'teki B grid düzeltmesi yerinde kaldı.

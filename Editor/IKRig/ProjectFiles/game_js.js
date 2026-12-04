@@ -25705,17 +25705,21 @@ export function startGame(CharacterClass) {
     const placeArrowLeftEl = document.getElementById('place-btn-arrow-left');
     const placeArrowRightEl = document.getElementById('place-btn-arrow-right');
     // ---- Bag (inventory) ----
-    // Every cube the pickaxe digs goes in the bag by its surface kind, and
-    // ADD takes one out: no cube, no ADD. B's objects are still free; the
-    // bag lists them as things you can build. window.inventoryFree = true
-    // turns the cost off (the old endless ADD).
-    const inventory = { soil: 0, rock: 0, sand: 0 };
+    // Items, not blocks: blocks (ADD) and B's objects are free. Digging a
+    // stone cube gives STONE, digging a grass-topped soil cube gives GRASS.
+    // WOOD and FLINT have no source yet. Colours are placeholders until
+    // there are item models/icons.
+    const BAG_ITEMS = [
+        { kind: 'flint', label: 'FLINT', bg: 'rgba(70, 72, 80, 0.9)' },
+        { kind: 'grass', label: 'GRASS', bg: 'rgba(90, 160, 60, 0.9)' },
+        { kind: 'wood', label: 'WOOD', bg: 'rgba(140, 90, 50, 0.9)' },
+        { kind: 'stone', label: 'STONE', bg: 'rgba(140, 140, 140, 0.9)' },
+    ];
+    const inventory = { flint: 0, grass: 0, wood: 0, stone: 0 };
     window.ppInventory = inventory;
-    window.inventoryFree = false;
     const bagBtn = document.getElementById('bag-btn');
     const bagPanel = document.getElementById('bag-panel');
     let _bagOpen = false;
-    const haveBlock = (kind) => window.inventoryFree || inventory[kind] > 0;
     function renderBag() {
         if (!bagPanel || !_bagOpen) return;
         const cell = (bg, label, count) =>
@@ -25723,9 +25727,10 @@ export function startGame(CharacterClass) {
             `<div class="bag-name">${label}</div><div class="bag-count">${count}</div></div>`;
         bagPanel.innerHTML =
             '<div class="bag-title">BAG</div>' +
-            '<div class="bag-grid">' + PLACE_MATERIALS.map(m => cell(m.bg, m.label, inventory[m.kind])).join('') + '</div>' +
-            '<div class="bag-title">BUILD (B)</div>' +
-            '<div class="bag-grid">' + PLACE_OBJECTS.map(o => cell('rgba(60,120,70,0.85)', o.label, 'free')).join('') + '</div>';
+            '<div class="bag-grid">' + BAG_ITEMS.map(m => cell(m.bg, m.label, inventory[m.kind])).join('') + '</div>' +
+            '<div class="bag-title">BUILD (free)</div>' +
+            '<div class="bag-grid">' + PLACE_MATERIALS.map(m => cell(m.bg, m.label, 'free')).join('') +
+            PLACE_OBJECTS.map(o => cell('rgba(60,120,70,0.85)', o.label, 'free')).join('') + '</div>';
     }
     function setBagOpen(open) {
         _bagOpen = open;
@@ -25735,7 +25740,6 @@ export function startGame(CharacterClass) {
     }
     let _bagPulse = 0;
     function bagChanged() {
-        updatePlaceBtnLook();
         renderBag();
         if (bagBtn) {
             bagBtn.classList.add('pulse');
@@ -25755,7 +25759,7 @@ export function startGame(CharacterClass) {
     }
     function updatePlaceBtnLook() {
         const m = PLACE_MATERIALS[placeMaterialIdx];
-        if (placeLabelEl) placeLabelEl.textContent = window.inventoryFree ? m.label : `${m.label} ${inventory[m.kind]}`;
+        if (placeLabelEl) placeLabelEl.textContent = m.label;
         placeBtn.style.background = m.bg;
     }
     updatePlaceBtnLook();
@@ -26411,10 +26415,11 @@ export function startGame(CharacterClass) {
         if (window._isVoxelRebuilding && window._isVoxelRebuilding()) return;
         if (digTargetVoxel && voxelMeshBuilder.voxels.has(`${digTargetVoxel.x},${digTargetVoxel.y},${digTargetVoxel.z}`)) {
             const dug = digSite(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
-            // Into the bag, by what it was (read before it goes).
-            const dugKind = voxelMeshBuilder.surfaceKind(`${digTargetVoxel.x},${digTargetVoxel.y},${digTargetVoxel.z}`);
-            inventory[dugKind === 'stone' ? 'rock' : dugKind]++;
-            bagChanged();
+            // Into the bag (read before it goes): stone gives STONE, a
+            // grass-topped soil cube gives GRASS, bare soil and sand nothing.
+            const dugName = cubeSoundName(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
+            const item = dugName === 'Rock' ? 'stone' : dugName === 'Grass' ? 'grass' : null;
+            if (item) { inventory[item]++; bagChanged(); }
             window.playSound?.('dig' + cubeSoundName(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z));
             if (dug.water) window.playSound?.('splash');
             voxelMeshBuilder.removeVoxel(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
@@ -26462,8 +26467,6 @@ export function startGame(CharacterClass) {
         if (placeTargetVoxel && !voxelMeshBuilder.voxels.has(`${placeTargetVoxel.x},${placeTargetVoxel.y},${placeTargetVoxel.z}`)) {
             const pv = placeTargetVoxel;
             const kind = PLACE_MATERIALS[placeMaterialIdx].kind;
-            if (!haveBlock(kind)) return;
-            if (!window.inventoryFree) { inventory[kind]--; bagChanged(); }
             const blockType = kind === 'soil' ? 'soil' : undefined;
             const texSlot = kind === 'rock' ? voxelMeshBuilder.STONE_SLOT : kind === 'sand' ? voxelMeshBuilder.SAND_SLOT : undefined;
             voxelMeshBuilder.addVoxel(pv.x, pv.y, pv.z, blockType, texSlot);
@@ -33295,7 +33298,7 @@ export function startGame(CharacterClass) {
                         digBtn.style.display = 'flex';
                         digBtn.style.opacity = hasVoxel ? '1' : '0.35';
                         placeBtn.style.display = 'flex';
-                        placeBtn.style.opacity = (!hasVoxel && haveBlock(PLACE_MATERIALS[placeMaterialIdx].kind)) ? '1' : '0.35';
+                        placeBtn.style.opacity = !hasVoxel ? '1' : '0.35';
                     } else {
                         _mineLayer = null;
                         digBtn.style.display = 'none';
