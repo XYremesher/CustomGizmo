@@ -1,5 +1,14 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (11) — Forest linear'ın voksel versiyonu
+
+- Yeni dosya `forest_linear_voxel_level.js`: Island Cave'in kurduğu kalıbın aynısı (düz dikdörtgen voksel blok + bir kıyı halkası), SDF'siz - şekil zaten bir dikdörtgen olduğu için gerek yok. Yarı-genişlik 7, yarı-uzunluk 29 küp (cubeSize 3'te ~45×177 m), gerçek linear forest'in `forestLinearWidth`/`forestLinearLength` (44×176) ölçüsüne küpe yuvarlanmış halde denk düşüyor. Taban y=-2, kum y≤0, çim/toprak üst katman y=1; kıyı halkası bunun bir altında (y=0), island'daki `addShoreRing` ile aynı mantık ama artık köşeleri yuvarlamak için dikdörtgenin dışına mesafe testiyle (SDF yerine).
+- `game_js.js`'e bağlama: `onVoxelLevel()`, `voxelGridLevel()`, çanta/kazma/B görünürlüğü ve `buildAuthoredVoxelGrass` dispatch'i yeni seviyeyi de kapsıyor (hepsi Island Cave'in zaten bulunduğu yerlere eklendi). `buildLevel()`'de yeni bir "else if" dalı terrain'i kuruyor; postbuild dekor dalında `scatterForestLinearVoxelTrees()` çağrılıyor.
+- Ağaçlar `scatterVoxelTrees` (authored voxel zeminin kullandığı aynı genel serpme) ile, budget 110 (`window.forestVoxelTreeBudget`). Spawn'ın etrafını değil, şeridin TÜM uzunluğunca ortada 7.2 m genişliğinde bir yürüyüş koridorunu ağaçsız bırakan tek bir `avoid` kutusu var - ilk denemede koridor yoktu ve karakter düz yürüyünce bir gövdeye saplanıp kaldı.
+- `treeModel` henüz yüklenmemişken çağrılırsa (ilk yüklemede olası), Island'ın kendi `scatterIslandTreeClumps` düzeni gibi 500 ms'de bir yeniden dener.
+- Hikâye yok: companion, düşman çifti, atlanacak yarık ya da bitiş yıldızı yok - Island Cave gibi dijilenebilir/inşa edilebilir bir kum havuzu.
+- Headless doğrulama: terrain 3996 voksel (Node simülasyonuyla kesit alınıp kıyı halkasının doğru basamaklandığı doğrulandı); spawn'dan iterek şeridin sonuna kadar yüründü, kıyıda deniz görünüyor; kazma bir hücreyi kazdı; B ile FIRE yerleştirildi ve yandı; kazma/B/çanta butonları görünür.
+
 ## 4 Aralık 2026 (10) — Bloklar bedava, çantada eşyalar
 
 - Blok maliyeti kaldırıldı (`haveBlock`/`inventoryFree` yok). ADD her zaman koyuyor, etiketinde sayı yok.

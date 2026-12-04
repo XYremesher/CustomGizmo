@@ -20,6 +20,7 @@ import { createInfiniteWorld } from './voxel_infinite.js';
 import { drawVoxelMap } from './voxel_map.js';
 import { createVoxelClouds } from './voxel_clouds.js';
 import { buildIslandCaveVoxelLevel } from './island_cave_voxel_level.js';
+import { buildForestLinearVoxelLevel } from './forest_linear_voxel_level.js';
 
 // ---- Accelerated raycasting ----
 // Measured, not assumed: the readout showed a 144fps spot and an 85fps spot
@@ -2016,7 +2017,8 @@ export function startGame(CharacterClass) {
     // The grid knows better: everything from just above the "ledge" up to
     // where the ray began has to be empty.
     function voxelGridLevel() {
-        return currentLevel === 'local_voxel' || currentLevel === 'local_island_cave' || isGridVoxelLevel();
+        return currentLevel === 'local_voxel' || currentLevel === 'local_island_cave'
+            || currentLevel === 'local_forest_linear_voxel' || isGridVoxelLevel();
     }
     function voxelLedgeBlocked(point, probeY) {
         if (!voxelGridLevel()) return false;
@@ -2254,7 +2256,8 @@ export function startGame(CharacterClass) {
         const toggle = document.getElementById('toggle-grass');
         if (toggle && !toggle.checked) return;
         if (isGridVoxelLevel()) { rebuildInfiniteGrass(); return; }
-        if (currentLevel === 'local_voxel' || currentLevel === 'local_island_cave') { buildAuthoredVoxelGrass(); return; }
+        if (currentLevel === 'local_voxel' || currentLevel === 'local_island_cave'
+            || currentLevel === 'local_forest_linear_voxel') { buildAuthoredVoxelGrass(); return; }
         const total = Math.max(0, Math.round(window.grassCount));
         if (!total) return;
         // Square by default. On a forest level it also has to REACH the wood:
@@ -15228,7 +15231,8 @@ export function startGame(CharacterClass) {
     }
     // Island Cave counts: it takes the authored level's controls (voxel B,
     // ENEMY, the Map/B/Pickaxe stack) rather than the old build button.
-    const onVoxelLevel = () => (currentLevel === 'local_voxel' || currentLevel === 'local_island_cave' || isGridVoxelLevel())
+    const onVoxelLevel = () => (currentLevel === 'local_voxel' || currentLevel === 'local_island_cave'
+        || currentLevel === 'local_forest_linear_voxel' || isGridVoxelLevel())
         && !!voxelMeshBuilder.getMesh();
 
     // Inside the middle of the screen and not behind terrain.
@@ -16717,6 +16721,31 @@ export function startGame(CharacterClass) {
         }
         // The grass was built before the trees arrived.
         cullGrassUnderTrees([...grassMeshes, ...flowerMeshes], _voxelDecor);
+    }
+    // Forest linear (voxel): one long scatter down the strip's whole
+    // length, using the same generic budget-based scatter the authored
+    // voxel ground uses (scatterVoxelTrees) rather than Island's clumps -
+    // a strip reads as a wood by being scattered along its length, not by
+    // standing in a few hilltop groves. The only exclusion is the spawn
+    // point itself (scatterVoxelTrees' own avoid box), since a fresh build
+    // (not a shape reload) does not get _voxelKeepPlayer's own guard.
+    window.forestVoxelTreeBudget = 110;
+    function scatterForestLinearVoxelTrees(tries = 0) {
+        if (currentLevel !== 'local_forest_linear_voxel') return;
+        if (!treeModel) { if (tries < 40) setTimeout(() => scatterForestLinearVoxelTrees(tries + 1), 500); return; }
+        const mesh = voxelMeshBuilder.getMesh();
+        if (!mesh) return;
+        // A walking lane down the whole length, not just around the spawn:
+        // with the strip only ~45m wide, a purely random scatter put trunks
+        // squarely in the way of a straight walk (tested: got stuck nose to
+        // a trunk a few trees in). scatterVoxelTrees only takes one avoid
+        // box, so this one runs the length of the strip instead of around
+        // just the spawn point.
+        const p = char.group.position;
+        const avoid = new THREE.Box3(
+            new THREE.Vector3(-3.6, p.y - 20, -500),
+            new THREE.Vector3(3.6, p.y + 20, 500));
+        scatterVoxelTrees(mesh, window.forestVoxelTreeBudget, avoid);
     }
     function scatterVoxelTrees(root, budget, avoid) {
         if (!treeModel) return;
@@ -23888,6 +23917,17 @@ export function startGame(CharacterClass) {
             attachDigIndicator(voxelMeshBuilder.getMesh());
             syncIslandCaveSettings();
         }
+        else if (currentLevel === "local_forest_linear_voxel") {
+            ground.visible = false;
+            _voxelDecor = [];
+            if (voxelMeshBuilder.getMesh()) voxelMeshBuilder.disposeMesh();
+            buildForestLinearVoxelLevel({
+                THREE, voxelBuilder: voxelMeshBuilder, levelGroup, collidables, char, star, threeTone,
+                waterBody: defaultWaterBody, linkWaterMeshToBody, applyShorelineFoam, applyVoxelFoam,
+                setBuildButtonShown, windowObject: window
+            });
+            attachDigIndicator(voxelMeshBuilder.getMesh());
+        }
         else if (currentLevel === "local_json") buildLevelFromJson(level2Json);
         else if (currentLevel === "local_village") buildVillageLevel();
         else if (currentLevel === "local_forest" || currentLevel === "local_forest_free"
@@ -23924,13 +23964,14 @@ export function startGame(CharacterClass) {
         // for this level rather than special-casing that assumption.
         if (currentLevel === "local_water") { clearGrass(); clearFlowers(); }
         else if (currentLevel === "local_island_cave") { buildGrass(); buildFlowers(); scatterIslandTreeClumps(); }
+        else if (currentLevel === "local_forest_linear_voxel") { buildGrass(); buildFlowers(); scatterForestLinearVoxelTrees(); }
         else { buildGrass(); buildFlowers(); }
     }
 
     async function populateLevelsAndLoad() {
         console.log('[Init] populateLevelsAndLoad called, window.startLevel=' + window.startLevel);
         const select = document.getElementById('level-select');
-        select.innerHTML = '<option value="local_stairs">Level 1 (Stairs)</option><option value="local_glb">Level 2 (Model)</option><option value="local_json">Level 3 (JSON)</option><option value="local_water">Water Test</option><option value="local_island_cave">Island Cave (prototype)</option><option value="local_village">Village</option><option value="local_forest">Forest</option><option value="local_forest_free">Forest (no story)</option><option value="local_forest_linear">Forest (linear)</option><option value="local_voxel">Voxel (authored)</option><option value="local_voxel_inf">Voxel (endless)</option><option value="local_voxel_stages">Voxel (stages)</option><option value="local_voxel_big_s">Voxel big S</option><option value="local_voxel_big_m">Voxel big M</option><option value="local_voxel_big_l">Voxel big L</option><option value="local_blank">Blank (UI screenshots)</option>';
+        select.innerHTML = '<option value="local_stairs">Level 1 (Stairs)</option><option value="local_glb">Level 2 (Model)</option><option value="local_json">Level 3 (JSON)</option><option value="local_water">Water Test</option><option value="local_island_cave">Island Cave (prototype)</option><option value="local_village">Village</option><option value="local_forest">Forest</option><option value="local_forest_free">Forest (no story)</option><option value="local_forest_linear">Forest (linear)</option><option value="local_forest_linear_voxel">Forest linear (voxel)</option><option value="local_voxel">Voxel (authored)</option><option value="local_voxel_inf">Voxel (endless)</option><option value="local_voxel_stages">Voxel (stages)</option><option value="local_voxel_big_s">Voxel big S</option><option value="local_voxel_big_m">Voxel big M</option><option value="local_voxel_big_l">Voxel big L</option><option value="local_blank">Blank (UI screenshots)</option>';
         try {
             const res = await fetch('https://api.github.com/repos/XYremesher/CustomGizmo/contents/Levels');
             if (res.ok) {
@@ -33252,7 +33293,8 @@ export function startGame(CharacterClass) {
                 // character (position-based, no raycast), and both DIG and
                 // ADD buttons are always shown. DIG is full-opacity when a
                 // voxel exists at the cube; ADD when the slot is empty.
-                if ((currentLevel === 'local_voxel' || currentLevel === 'local_island_cave' || isGridVoxelLevel()) && voxelMeshBuilder.getMesh()) {
+                if ((currentLevel === 'local_voxel' || currentLevel === 'local_island_cave'
+                        || currentLevel === 'local_forest_linear_voxel' || isGridVoxelLevel()) && voxelMeshBuilder.getMesh()) {
                     if (mineBtn) mineBtn.style.display = 'flex';
                     // _minePointerDown shows the cube the instant the button
                     // is pressed/dragged, without waiting for a completed
