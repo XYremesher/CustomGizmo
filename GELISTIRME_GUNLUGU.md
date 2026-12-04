@@ -1,5 +1,11 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (15) — Reed yeniden boyutlandı ve adı değişti (BAMBOO → REED)
+
+- Kaan'ın geri bildirimi: önceki boyut (~0.5-0.66 birim, diğer dört pickup'la aynı) bu sefer çok küçük kaldı - ince, seyrek yapraklı bir obje aynı bounding-box yüksekliğinde dolu bir şekilden (koni, dodekahedron) daha küçük okunuyor. Headless'ta birkaç ölçek denendi (eldeki modelin orijinal ~11 birimlik ölçeğinden 3x küçültülmüş hâli ekran görüntüsünde en iyi okunanıydı); yeni ölçek 0.135-0.18, ~1.5-2 birim yükseklik (karakterin ~2.3 biriminin yarısından biraz fazla).
+- Kaan ayrıca içeriği doğruladı: "reed olacak" - yani dosyanın (bamboo.glb) kalması, ama ne olduğunun (sazlık/kamış) adıyla anılması isteniyor. `BAMBOO`/`bamboo` olan her kullanıcıya görünen ve kavramsal isim `REED`/`reed` oldu: `BAG_ITEMS`, `inventory`, `_resourcePickups`'a giren `kind`, fonksiyon/değişken adları (`scatterForestLinearReeds`, `reedModel`, `REED_MIN_GAP` vb.). Sadece gerçek dosya adı (`bamboo.glb`) ve ona referans veren loader/log satırları aynı kaldı - dosyanın kendisi hâlâ o isimde.
+- Headless doğrulama: yeni yükseklik 1.56 birim ölçüldü (34 tanesi yerleşti); ekran görüntüsünde karakterin yanında net, makul boyutlu bir sazlık demeti olarak görünüyor; `ppInventory.reed` üstüne yürüyünce 0'dan 1'e çıktı.
+
 ## 4 Aralık 2026 (14) — Bambu küçüldü ve artık toplanabiliyor
 
 - Kaan'ın geri bildirimi: bambu çok büyük konmuş, ve o da alınabilir bir obje olmalı (sadece dekor değil).

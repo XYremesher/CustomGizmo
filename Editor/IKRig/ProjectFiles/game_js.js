@@ -14056,8 +14056,8 @@ export function startGame(CharacterClass) {
     // interior the result is identical.
     let _voxelDecor = [];
     // Forest linear (voxel) only: every pickup scattered across it -
-    // flint/grass/wood/stone (scatterForestResourcePickups) and the bamboo
-    // clumps along its shore ring (scatterForestLinearBamboo), all walk-up
+    // flint/grass/wood/stone (scatterForestResourcePickups) and the reed
+    // clumps along its shore ring (scatterForestLinearReeds), all walk-up
     // collectibles into the bag (tickResourcePickups). Kept apart from
     // _voxelDecor - that array's readers (placeTreeRings, cullGrassUnderTrees)
     // assume every entry is a tree.
@@ -16755,37 +16755,46 @@ export function startGame(CharacterClass) {
         scatterVoxelTrees(mesh, window.forestVoxelTreeBudget, avoid);
     }
 
-    // Bamboo (bamboo.glb), scattered along Forest linear (voxel)'s shore
-    // ring only - same raycast-scatter idea as the trees above, but filtered
-    // to land on SAND rather than any open ground. Sand only exists in the
-    // shore ring here (see forest_linear_voxel_level.js's addShoreRing - the
-    // slab's own top is soil everywhere inside it), so this is "near the
-    // water" for free, without this file needing the level's own HALF_W/
-    // HALF_L constants. A walk-up collectible like the other four
-    // (tickResourcePickups doesn't care whether item.mesh is a Mesh or a
-    // whole Group - it only reads .position), not just decoration.
-    let bambooModel = null;
-    const bambooLoader = new GLTFLoader();
-    const onBambooLoaded = (gltf) => { bambooModel = gltf.scene; };
-    bambooLoader.load('bamboo.glb', onBambooLoaded, undefined, () => {
-        bambooLoader.load(ASSET_BASE + 'ProjectFiles/bamboo.glb',
-            onBambooLoaded, undefined, (e) => console.error('bamboo.glb load failed:', e));
+    // Reed (the model file is bamboo.glb, but what's actually painted on it
+    // is a reed/cattail clump, not bamboo - Kaan's own call once he saw it
+    // in game: "reed olacak", keep the asset, call it what it is), scattered
+    // along Forest linear (voxel)'s shore ring only - same raycast-scatter
+    // idea as the trees above, but filtered to land on SAND rather than any
+    // open ground. Sand only exists in the shore ring here (see
+    // forest_linear_voxel_level.js's addShoreRing - the slab's own top is
+    // soil everywhere inside it), so this is "near the water" for free,
+    // without this file needing the level's own HALF_W/HALF_L constants. A
+    // walk-up collectible like the other four (tickResourcePickups doesn't
+    // care whether item.mesh is a Mesh or a whole Group - it only reads
+    // .position), not just decoration.
+    let reedModel = null;
+    const reedLoader = new GLTFLoader();
+    const onReedLoaded = (gltf) => { reedModel = gltf.scene; };
+    reedLoader.load('bamboo.glb', onReedLoaded, undefined, () => {
+        reedLoader.load(ASSET_BASE + 'ProjectFiles/bamboo.glb',
+            onReedLoaded, undefined, (e) => console.error('bamboo.glb load failed:', e));
     });
-    window.forestBambooBudget = 50;
-    const BAMBOO_MIN_GAP = 1.4;
-    const BAMBOO_TRIES = 300;
+    window.forestReedBudget = 50;
+    const REED_MIN_GAP = 2.0;
+    const REED_TRIES = 300;
     // The source model measured ~11 units tall at scale 1 (a decoration
-    // scale, clearly not a hand-sized prop) - 0.045-0.06 brings a clump to
-    // roughly the same ~0.5-0.66 unit height as the other four pickups.
-    const BAMBOO_SCALE_MIN = 0.045, BAMBOO_SCALE_RANGE = 0.015;
-    function scatterForestLinearBamboo(tries = 0) {
+    // scale, clearly not a prop). First pass matched the other four
+    // pickups' ~0.5-0.66 unit height, and Kaan's call on seeing it in game
+    // was that this read as too small for a reed clump (unlike a single
+    // flint shard, a reed clump is sparse, thin blades rather than one
+    // solid shape, so the same bounding-box height reads smaller on
+    // screen) - 0.135-0.18 brings it to ~1.5-2.0 units, a bit over half
+    // the character's own ~2.3 unit height, checked by eye in a headless
+    // screenshot standing next to one.
+    const REED_SCALE_MIN = 0.135, REED_SCALE_RANGE = 0.045;
+    function scatterForestLinearReeds(tries = 0) {
         if (currentLevel !== 'local_forest_linear_voxel') return;
-        if (!bambooModel) { if (tries < 40) setTimeout(() => scatterForestLinearBamboo(tries + 1), 500); return; }
+        if (!reedModel) { if (tries < 40) setTimeout(() => scatterForestLinearReeds(tries + 1), 500); return; }
         const mesh = voxelMeshBuilder.getMesh();
         if (!mesh) return;
         const box = new THREE.Box3().setFromObject(mesh);
         const placed = [];
-        for (let i = 0; i < BAMBOO_TRIES && placed.length < window.forestBambooBudget; i++) {
+        for (let i = 0; i < REED_TRIES && placed.length < window.forestReedBudget; i++) {
             const x = THREE.MathUtils.lerp(box.min.x, box.max.x, Math.random());
             const z = THREE.MathUtils.lerp(box.min.z, box.max.z, Math.random());
             rayDown.set(_tempVec1.set(x, box.max.y + 5, z), _downVec);
@@ -16796,17 +16805,17 @@ export function startGame(CharacterClass) {
             const p = hits[0].point;
             let tooClose = false;
             for (let k = 0; k < placed.length; k++) {
-                if (placed[k].distanceTo(p) < BAMBOO_MIN_GAP) { tooClose = true; break; }
+                if (placed[k].distanceTo(p) < REED_MIN_GAP) { tooClose = true; break; }
             }
             if (tooClose) continue;
-            const clump = bambooModel.clone(true);
-            clump.userData.isForestBamboo = true;
-            clump.scale.setScalar(BAMBOO_SCALE_MIN + Math.random() * BAMBOO_SCALE_RANGE);
+            const clump = reedModel.clone(true);
+            clump.userData.isForestReed = true;
+            clump.scale.setScalar(REED_SCALE_MIN + Math.random() * REED_SCALE_RANGE);
             clump.rotation.y = Math.random() * Math.PI * 2;
             clump.position.copy(p);
             clump.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; c.raycast = () => {}; } });
             levelGroup.add(clump);
-            _resourcePickups.push({ mesh: clump, kind: 'bamboo' });
+            _resourcePickups.push({ mesh: clump, kind: 'reed' });
             placed.push(p.clone());
         }
     }
@@ -24123,7 +24132,7 @@ export function startGame(CharacterClass) {
         else if (currentLevel === "local_island_cave") { buildGrass(); buildFlowers(); scatterIslandTreeClumps(); }
         else if (currentLevel === "local_forest_linear_voxel") {
             buildGrass(); buildFlowers(); scatterForestLinearVoxelTrees();
-            scatterForestLinearBamboo(); scatterForestResourcePickups();
+            scatterForestLinearReeds(); scatterForestResourcePickups();
         }
         else { buildGrass(); buildFlowers(); }
     }
@@ -25911,8 +25920,8 @@ export function startGame(CharacterClass) {
     // In Forest linear (voxel), FLINT/GRASS/WOOD/STONE also exist as walk-up
     // pickups scattered across the level (scatterForestResourcePickups) -
     // that level has no rock voxels at all, so it is also WOOD and FLINT's
-    // only source anywhere. BAMBOO is a walk-up pickup only, scattered along
-    // that level's shore ring (scatterForestLinearBamboo) - there is no dig
+    // only source anywhere. REED is a walk-up pickup only, scattered along
+    // that level's shore ring (scatterForestLinearReeds) - there is no dig
     // or build-material form of it. Colours are placeholders until there
     // are item models/icons.
     const BAG_ITEMS = [
@@ -25920,9 +25929,9 @@ export function startGame(CharacterClass) {
         { kind: 'grass', label: 'GRASS', bg: 'rgba(90, 160, 60, 0.9)' },
         { kind: 'wood', label: 'WOOD', bg: 'rgba(140, 90, 50, 0.9)' },
         { kind: 'stone', label: 'STONE', bg: 'rgba(140, 140, 140, 0.9)' },
-        { kind: 'bamboo', label: 'BAMBOO', bg: 'rgba(180, 200, 110, 0.9)' },
+        { kind: 'reed', label: 'REED', bg: 'rgba(180, 200, 110, 0.9)' },
     ];
-    const inventory = { flint: 0, grass: 0, wood: 0, stone: 0, bamboo: 0 };
+    const inventory = { flint: 0, grass: 0, wood: 0, stone: 0, reed: 0 };
     window.ppInventory = inventory;
     const bagBtn = document.getElementById('bag-btn');
     const bagPanel = document.getElementById('bag-panel');
