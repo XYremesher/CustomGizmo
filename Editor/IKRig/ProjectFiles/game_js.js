@@ -14055,6 +14055,13 @@ export function startGame(CharacterClass) {
     // Hidden rather than blackened because it is free, and against a black
     // interior the result is identical.
     let _voxelDecor = [];
+    // Forest linear (voxel) only: the bamboo clumps along its shore ring
+    // (scatterForestLinearBamboo) and the flint/grass/wood/stone pickups
+    // scattered across it (scatterForestResourcePickups). Kept apart from
+    // _voxelDecor - that array's readers (placeTreeRings, cullGrassUnderTrees)
+    // assume every entry is a tree.
+    let _forestBamboo = [];
+    let _resourcePickups = [];
     const VOXEL_GROUND_URL = 'VoxelLevels/levelGround.glb';
     // Where the terrain sits relative to the platform's LOWEST point.
     //
@@ -16747,6 +16754,137 @@ export function startGame(CharacterClass) {
             new THREE.Vector3(3.6, p.y + 20, 500));
         scatterVoxelTrees(mesh, window.forestVoxelTreeBudget, avoid);
     }
+
+    // Bamboo (bamboo.glb), scattered along Forest linear (voxel)'s shore
+    // ring only - same raycast-scatter idea as the trees above, but filtered
+    // to land on SAND rather than any open ground. Sand only exists in the
+    // shore ring here (see forest_linear_voxel_level.js's addShoreRing - the
+    // slab's own top is soil everywhere inside it), so this is "near the
+    // water" for free, without this file needing the level's own HALF_W/
+    // HALF_L constants.
+    let bambooModel = null;
+    const bambooLoader = new GLTFLoader();
+    const onBambooLoaded = (gltf) => { bambooModel = gltf.scene; };
+    bambooLoader.load('bamboo.glb', onBambooLoaded, undefined, () => {
+        bambooLoader.load(ASSET_BASE + 'ProjectFiles/bamboo.glb',
+            onBambooLoaded, undefined, (e) => console.error('bamboo.glb load failed:', e));
+    });
+    window.forestBambooBudget = 50;
+    const BAMBOO_MIN_GAP = 1.4;
+    const BAMBOO_TRIES = 300;
+    function scatterForestLinearBamboo(tries = 0) {
+        if (currentLevel !== 'local_forest_linear_voxel') return;
+        if (!bambooModel) { if (tries < 40) setTimeout(() => scatterForestLinearBamboo(tries + 1), 500); return; }
+        const mesh = voxelMeshBuilder.getMesh();
+        if (!mesh) return;
+        const box = new THREE.Box3().setFromObject(mesh);
+        const placed = [];
+        for (let i = 0; i < BAMBOO_TRIES && placed.length < window.forestBambooBudget; i++) {
+            const x = THREE.MathUtils.lerp(box.min.x, box.max.x, Math.random());
+            const z = THREE.MathUtils.lerp(box.min.z, box.max.z, Math.random());
+            rayDown.set(_tempVec1.set(x, box.max.y + 5, z), _downVec);
+            const hits = rayDown.intersectObject(mesh, true);
+            if (!hits.length || !hits[0].face || !hits[0].object.userData.isVoxelDigMesh) continue;
+            const onVoxel = voxelMeshBuilder.voxelAtTriangle(Math.floor(hits[0].face.a / 3));
+            if (!onVoxel || voxelMeshBuilder.surfaceKind(`${onVoxel.x},${onVoxel.y},${onVoxel.z}`) !== 'sand') continue;
+            const p = hits[0].point;
+            let tooClose = false;
+            for (let k = 0; k < placed.length; k++) {
+                if (placed[k].distanceTo(p) < BAMBOO_MIN_GAP) { tooClose = true; break; }
+            }
+            if (tooClose) continue;
+            const clump = bambooModel.clone(true);
+            clump.userData.isForestBamboo = true;
+            clump.scale.setScalar(0.8 + Math.random() * 0.5);
+            clump.rotation.y = Math.random() * Math.PI * 2;
+            clump.position.copy(p);
+            clump.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; c.raycast = () => {}; } });
+            levelGroup.add(clump);
+            _forestBamboo.push(clump);
+            placed.push(p.clone());
+        }
+    }
+
+    // Flint/grass/wood/stone, as small pickups scattered across Forest
+    // linear (voxel) - walking into one adds it straight to the bag. Digging
+    // already gives STONE (a rock cube) and GRASS (a grass-topped soil
+    // cube), but this level has no rock voxels at all and nothing gave WOOD
+    // or FLINT anywhere - these pickups are the source for all four here,
+    // the plain punch/dig-free counterpart Kaan's own blocks already are.
+    // Placeholder shapes/colours, matching BAG_ITEMS' own bg swatches,
+    // until there are real item models.
+    const RESOURCE_PICKUP_GEO = {
+        flint: new THREE.ConeGeometry(0.09, 0.22, 5),
+        grass: new THREE.IcosahedronGeometry(0.16, 0),
+        wood: new THREE.CylinderGeometry(0.08, 0.09, 0.42, 6),
+        stone: new THREE.DodecahedronGeometry(0.15, 0),
+    };
+    RESOURCE_PICKUP_GEO.grass.scale(1, 0.5, 1);   // a squat tuft, not a ball
+    RESOURCE_PICKUP_GEO.wood.rotateZ(Math.PI / 2); // a log lying flat, not standing
+    const RESOURCE_PICKUP_COLOR = { flint: 0x46484f, grass: 0x5aa03c, wood: 0x8c5a32, stone: 0x8c8c8c };
+    const resourcePickupMats = {};
+    Object.keys(RESOURCE_PICKUP_GEO).forEach(kind => {
+        resourcePickupMats[kind] = new THREE.MeshToonMaterial({ color: RESOURCE_PICKUP_COLOR[kind], gradientMap: threeTone });
+    });
+    const RESOURCE_KINDS = ['flint', 'grass', 'wood', 'stone'];
+    window.forestResourceBudgetPerKind = 10;
+    const RESOURCE_PICKUP_MIN_GAP = 1.0;
+    const RESOURCE_PICKUP_TRIES = 300;
+    function scatterForestResourcePickups() {
+        if (currentLevel !== 'local_forest_linear_voxel') return;
+        const mesh = voxelMeshBuilder.getMesh();
+        if (!mesh) return;
+        const box = new THREE.Box3().setFromObject(mesh);
+        const placed = [];
+        RESOURCE_KINDS.forEach(kind => {
+            let got = 0;
+            for (let i = 0; i < RESOURCE_PICKUP_TRIES && got < window.forestResourceBudgetPerKind; i++) {
+                const x = THREE.MathUtils.lerp(box.min.x, box.max.x, Math.random());
+                const z = THREE.MathUtils.lerp(box.min.z, box.max.z, Math.random());
+                rayDown.set(_tempVec1.set(x, box.max.y + 5, z), _downVec);
+                const hits = rayDown.intersectObject(mesh, true);
+                if (!hits.length || !hits[0].face || !hits[0].object.userData.isVoxelDigMesh) continue;
+                _voxelTreeNormal.copy(hits[0].face.normal).transformDirection(hits[0].object.matrixWorld);
+                if (_voxelTreeNormal.y < GRASS_MIN_UP) continue;
+                const p = hits[0].point;
+                if (window._voxelWaterY != null && p.y < window._voxelWaterY + 0.1) continue;
+                let tooClose = false;
+                for (let k = 0; k < placed.length; k++) {
+                    if (placed[k].distanceTo(p) < RESOURCE_PICKUP_MIN_GAP) { tooClose = true; break; }
+                }
+                if (tooClose) continue;
+                const s = 0.85 + Math.random() * 0.3;
+                const inst = new THREE.Mesh(RESOURCE_PICKUP_GEO[kind], resourcePickupMats[kind]);
+                inst.scale.setScalar(s);
+                inst.rotation.y = Math.random() * Math.PI * 2;
+                inst.position.set(p.x, p.y + 0.13 * s, p.z);
+                inst.castShadow = true;
+                levelGroup.add(inst);
+                _resourcePickups.push({ mesh: inst, kind });
+                placed.push(p.clone());
+                got++;
+            }
+        });
+    }
+    // Picked up on contact: within RESOURCE_PICKUP_RADIUS in XZ and close
+    // enough in Y not to grab one through a floor/ceiling a level up.
+    const RESOURCE_PICKUP_RADIUS = 0.9;
+    function tickResourcePickups() {
+        if (!_resourcePickups.length) return;
+        const p = char.group.position;
+        for (let i = _resourcePickups.length - 1; i >= 0; i--) {
+            const item = _resourcePickups[i];
+            const dx = item.mesh.position.x - p.x, dz = item.mesh.position.z - p.z;
+            const dy = item.mesh.position.y - p.y;
+            if (dx * dx + dz * dz < RESOURCE_PICKUP_RADIUS * RESOURCE_PICKUP_RADIUS && Math.abs(dy) < 1.4) {
+                inventory[item.kind]++;
+                bagChanged();
+                levelGroup.remove(item.mesh);
+                _resourcePickups.splice(i, 1);
+            }
+        }
+    }
+
     function scatterVoxelTrees(root, budget, avoid) {
         if (!treeModel) return;
         const box = new THREE.Box3().setFromObject(root);
@@ -23920,6 +24058,8 @@ export function startGame(CharacterClass) {
         else if (currentLevel === "local_forest_linear_voxel") {
             ground.visible = false;
             _voxelDecor = [];
+            _forestBamboo = [];
+            _resourcePickups = [];
             if (voxelMeshBuilder.getMesh()) voxelMeshBuilder.disposeMesh();
             buildForestLinearVoxelLevel({
                 THREE, voxelBuilder: voxelMeshBuilder, levelGroup, collidables, char, star, threeTone,
@@ -23964,7 +24104,10 @@ export function startGame(CharacterClass) {
         // for this level rather than special-casing that assumption.
         if (currentLevel === "local_water") { clearGrass(); clearFlowers(); }
         else if (currentLevel === "local_island_cave") { buildGrass(); buildFlowers(); scatterIslandTreeClumps(); }
-        else if (currentLevel === "local_forest_linear_voxel") { buildGrass(); buildFlowers(); scatterForestLinearVoxelTrees(); }
+        else if (currentLevel === "local_forest_linear_voxel") {
+            buildGrass(); buildFlowers(); scatterForestLinearVoxelTrees();
+            scatterForestLinearBamboo(); scatterForestResourcePickups();
+        }
         else { buildGrass(); buildFlowers(); }
     }
 
@@ -23986,13 +24129,13 @@ export function startGame(CharacterClass) {
                 });
             }
         } catch (e) {}
-        // Island Cave on load (Kaan's call, 2026-12-03: it is the opening
-        // section). ?level=... or window.startLevel overrides this without an
-        // edit. (This used to open the linear forest, then the authored voxel
-        // level.) For the forest,
+        // Forest linear (voxel) on load (Kaan's call, 2026-12-04). ?level=...
+        // or window.startLevel overrides this without an edit. (This used to
+        // open Island Cave, before that the linear forest, before that the
+        // authored voxel level.) For the forest,
         // window.forestDebugEnd = true skips ahead to the foot of the stairs
         // with two of them already collected (see forestDebugStartAtEnd).
-        select.value = window.startLevel || new URLSearchParams(location.search).get('level') || 'local_island_cave'; currentLevel = select.value;
+        select.value = window.startLevel || new URLSearchParams(location.search).get('level') || 'local_forest_linear_voxel'; currentLevel = select.value;
         console.log('[Init] currentLevel set to:', currentLevel);
         buildLevel(); // async, but initial load doesn't need to await
     }
@@ -25748,8 +25891,11 @@ export function startGame(CharacterClass) {
     // ---- Bag (inventory) ----
     // Items, not blocks: blocks (ADD) and B's objects are free. Digging a
     // stone cube gives STONE, digging a grass-topped soil cube gives GRASS.
-    // WOOD and FLINT have no source yet. Colours are placeholders until
-    // there are item models/icons.
+    // In Forest linear (voxel), all four also exist as walk-up pickups
+    // scattered across the level (scatterForestResourcePickups) - that
+    // level has no rock voxels at all, so it is also WOOD and FLINT's only
+    // source anywhere. Colours are placeholders until there are item
+    // models/icons.
     const BAG_ITEMS = [
         { kind: 'flint', label: 'FLINT', bg: 'rgba(70, 72, 80, 0.9)' },
         { kind: 'grass', label: 'GRASS', bg: 'rgba(90, 160, 60, 0.9)' },
@@ -31734,6 +31880,7 @@ export function startGame(CharacterClass) {
         tickCampfireLight();
         tickEnemyBuildLock();
         tickBag();
+        tickResourcePickups();
         dirLight.position.set(dirSnapX + voxelShadowLightDirection.x * 40,
             lightTrack.y + voxelShadowLightDirection.y * 40, dirSnapZ + voxelShadowLightDirection.z * 40);
         dirLight.target.position.set(dirSnapX, lightTrack.y, dirSnapZ);
