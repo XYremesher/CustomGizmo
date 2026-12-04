@@ -1,5 +1,12 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (14) — Bambu küçüldü ve artık toplanabiliyor
+
+- Kaan'ın geri bildirimi: bambu çok büyük konmuş, ve o da alınabilir bir obje olmalı (sadece dekor değil).
+- Ölçüm: canlı bir bambu kümesinin dünya-uzayı bounding box'ı scale 0.81'de ~9 birim yükseklik verdi, yani kaynak model scale 1'de ~11 birim - bariz bir dekorasyon ölçeği, el boyutu bir eşya değil. Yeni ölçek 0.045-0.06 (`BAMBOO_SCALE_MIN`/`BAMBOO_SCALE_RANGE`), bu da ~0.5-0.66 birimlik bir yükseklik veriyor - diğer dört pickup'la aynı büyüklük sınıfında (headless'ta ölçülen: 0.553).
+- Artık toplanabiliyor: `_forestBamboo` dizisi kaldırıldı, bambu kümeleri doğrudan `_resourcePickups`'a `{mesh, kind:'bamboo'}` olarak giriyor - `tickResourcePickups` zaten `item.mesh.position`'dan başka bir şey okumuyor, Group da Mesh de aynı şekilde çalışıyor. `BAG_ITEMS`'a ve `inventory`'ye yeni bir `bamboo` satırı eklendi (çantada BAMBOO olarak görünüyor).
+- Headless doğrulama: yeniden boyutlandırılmış bir kümenin yüksekliği 0.553 birim ölçüldü; karakteri üstüne yürütünce `ppInventory.bamboo` 0'dan 1'e çıktı; ekran görüntüsünde kıyı kumunda küçük, makul boyutlu kümeler halinde görünüyor.
+
 ## 4 Aralık 2026 (13) — Pickup'lar büyütüldü; bamboo.glb hakkında bulgu
 
 - `RESOURCE_PICKUP_GEO`'daki dört şekil de ~2.4x büyütüldü (flint koni yarıçapı 0.09→0.22, grass ikosahedron 0.16→0.38, wood silindir yarıçapı 0.08→0.17, stone dodekahedron 0.15→0.32) - headless ekran görüntüsünde karakterin yanında artık net bir obje olarak okunuyor, önceki boyutta neredeyse görünmeyen bir benekti.

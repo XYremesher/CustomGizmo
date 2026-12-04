@@ -14055,12 +14055,12 @@ export function startGame(CharacterClass) {
     // Hidden rather than blackened because it is free, and against a black
     // interior the result is identical.
     let _voxelDecor = [];
-    // Forest linear (voxel) only: the bamboo clumps along its shore ring
-    // (scatterForestLinearBamboo) and the flint/grass/wood/stone pickups
-    // scattered across it (scatterForestResourcePickups). Kept apart from
+    // Forest linear (voxel) only: every pickup scattered across it -
+    // flint/grass/wood/stone (scatterForestResourcePickups) and the bamboo
+    // clumps along its shore ring (scatterForestLinearBamboo), all walk-up
+    // collectibles into the bag (tickResourcePickups). Kept apart from
     // _voxelDecor - that array's readers (placeTreeRings, cullGrassUnderTrees)
     // assume every entry is a tree.
-    let _forestBamboo = [];
     let _resourcePickups = [];
     const VOXEL_GROUND_URL = 'VoxelLevels/levelGround.glb';
     // Where the terrain sits relative to the platform's LOWEST point.
@@ -16761,7 +16761,9 @@ export function startGame(CharacterClass) {
     // shore ring here (see forest_linear_voxel_level.js's addShoreRing - the
     // slab's own top is soil everywhere inside it), so this is "near the
     // water" for free, without this file needing the level's own HALF_W/
-    // HALF_L constants.
+    // HALF_L constants. A walk-up collectible like the other four
+    // (tickResourcePickups doesn't care whether item.mesh is a Mesh or a
+    // whole Group - it only reads .position), not just decoration.
     let bambooModel = null;
     const bambooLoader = new GLTFLoader();
     const onBambooLoaded = (gltf) => { bambooModel = gltf.scene; };
@@ -16772,6 +16774,10 @@ export function startGame(CharacterClass) {
     window.forestBambooBudget = 50;
     const BAMBOO_MIN_GAP = 1.4;
     const BAMBOO_TRIES = 300;
+    // The source model measured ~11 units tall at scale 1 (a decoration
+    // scale, clearly not a hand-sized prop) - 0.045-0.06 brings a clump to
+    // roughly the same ~0.5-0.66 unit height as the other four pickups.
+    const BAMBOO_SCALE_MIN = 0.045, BAMBOO_SCALE_RANGE = 0.015;
     function scatterForestLinearBamboo(tries = 0) {
         if (currentLevel !== 'local_forest_linear_voxel') return;
         if (!bambooModel) { if (tries < 40) setTimeout(() => scatterForestLinearBamboo(tries + 1), 500); return; }
@@ -16795,12 +16801,12 @@ export function startGame(CharacterClass) {
             if (tooClose) continue;
             const clump = bambooModel.clone(true);
             clump.userData.isForestBamboo = true;
-            clump.scale.setScalar(0.8 + Math.random() * 0.5);
+            clump.scale.setScalar(BAMBOO_SCALE_MIN + Math.random() * BAMBOO_SCALE_RANGE);
             clump.rotation.y = Math.random() * Math.PI * 2;
             clump.position.copy(p);
             clump.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; c.raycast = () => {}; } });
             levelGroup.add(clump);
-            _forestBamboo.push(clump);
+            _resourcePickups.push({ mesh: clump, kind: 'bamboo' });
             placed.push(p.clone());
         }
     }
@@ -24070,7 +24076,6 @@ export function startGame(CharacterClass) {
         else if (currentLevel === "local_forest_linear_voxel") {
             ground.visible = false;
             _voxelDecor = [];
-            _forestBamboo = [];
             _resourcePickups = [];
             if (voxelMeshBuilder.getMesh()) voxelMeshBuilder.disposeMesh();
             buildForestLinearVoxelLevel({
@@ -25903,18 +25908,21 @@ export function startGame(CharacterClass) {
     // ---- Bag (inventory) ----
     // Items, not blocks: blocks (ADD) and B's objects are free. Digging a
     // stone cube gives STONE, digging a grass-topped soil cube gives GRASS.
-    // In Forest linear (voxel), all four also exist as walk-up pickups
-    // scattered across the level (scatterForestResourcePickups) - that
-    // level has no rock voxels at all, so it is also WOOD and FLINT's only
-    // source anywhere. Colours are placeholders until there are item
-    // models/icons.
+    // In Forest linear (voxel), FLINT/GRASS/WOOD/STONE also exist as walk-up
+    // pickups scattered across the level (scatterForestResourcePickups) -
+    // that level has no rock voxels at all, so it is also WOOD and FLINT's
+    // only source anywhere. BAMBOO is a walk-up pickup only, scattered along
+    // that level's shore ring (scatterForestLinearBamboo) - there is no dig
+    // or build-material form of it. Colours are placeholders until there
+    // are item models/icons.
     const BAG_ITEMS = [
         { kind: 'flint', label: 'FLINT', bg: 'rgba(70, 72, 80, 0.9)' },
         { kind: 'grass', label: 'GRASS', bg: 'rgba(90, 160, 60, 0.9)' },
         { kind: 'wood', label: 'WOOD', bg: 'rgba(140, 90, 50, 0.9)' },
         { kind: 'stone', label: 'STONE', bg: 'rgba(140, 140, 140, 0.9)' },
+        { kind: 'bamboo', label: 'BAMBOO', bg: 'rgba(180, 200, 110, 0.9)' },
     ];
-    const inventory = { flint: 0, grass: 0, wood: 0, stone: 0 };
+    const inventory = { flint: 0, grass: 0, wood: 0, stone: 0, bamboo: 0 };
     window.ppInventory = inventory;
     const bagBtn = document.getElementById('bag-btn');
     const bagPanel = document.getElementById('bag-panel');

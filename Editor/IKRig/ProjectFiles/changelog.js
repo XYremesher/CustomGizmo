@@ -2,6 +2,7 @@
 // Newest FIRST: add each new entry at the top of the list. Time is local
 // (Europe/Istanbul), "YYYY-MM-DD HH:MM".
 window.PP_CHANGELOG = [
+    { time: '2026-12-04 19:03', text: 'Bambu çok büyüktü (~11 birim), şimdi diğer dört pickup gibi küçük (~0.5 birim) ve artık o da üstüne yürüyünce çantaya giriyor (çantada yeni bir satır: BAMBOO).' },
     { time: '2026-12-04 18:57', text: 'Forest linear (voxel)’taki FLINT/GRASS/WOOD/STONE pickup’ları büyütüldü (~2.4x) - eskiden karakterin yanında neredeyse görünmeyen bir benekti, artık net seçilen bir obje.' },
     { time: '2026-12-04 18:50', text: 'Oyun artık “Forest linear (voxel)” ile açılıyor. O seviyede yürüyünce toplanan FLINT, GRASS, WOOD, STONE eşyaları serpiştirilmiş; dokununca direkt çantaya giriyor (bu seviyede WOOD ve FLINT’in tek kaynağı bu). Kenarında sana attığın bamboo.glb, tıpkı çimen gibi, sadece kıyı kumunun üstüne serpiştirilmiş.' },
     { time: '2026-12-04 17:36', text: 'Forest linear’ın voksel versiyonu: “Forest linear (voxel)” adında yeni bir seviye, dev/level menüsünde seçilebiliyor. Island Cave gibi uzun, dar (yaklaşık 45×177 m) bir şerit; kenarında kum kıyısı var, boyunca gerçek ağaçlar serpilmiş ve ortada yürüyüşlük bir koridor bırakılmış. Kazma, B, çanta, kamp ateşi/meşale, düşman kilidi hep çalışıyor. Hikâye, companion ya da sıçranacak bir yarık yok; Island Cave gibi bir kum havuzu.' },
