@@ -26374,11 +26374,12 @@ export function startGame(CharacterClass) {
     // look-drag (window.dragRotateSensitivity), just driven from this
     // button's own captured pointer instead of the window-level one (which
     // refuses any pointerdown whose target id contains "btn").
-    let _mineLookX = 0;
+    let _mineLookX = 0, _mineStartX = 0;
     mineBtn.addEventListener('pointerdown', (e) => {
         _minePointerDown = true;
-        if (!voxelEditMode) _mineAimFacingTheta = cameraTheta;
+        if (!voxelEditMode) { _mineAimFacingTheta = cameraTheta; voxelEditYOffset = 0; }
         _minePointerStartY = e.clientY;
+        _mineStartX = e.clientX;
         _mineYAtDrag = voxelEditYOffset;
         _mineLookX = e.clientX;
         mineBtn.setPointerCapture(e.pointerId);
@@ -26388,7 +26389,9 @@ export function startGame(CharacterClass) {
         const s = 0.005 * window.dragRotateSensitivity;
         cameraTheta -= (e.clientX - _mineLookX) * s;
         _mineLookX = e.clientX;
-        if (!voxelEditMode) return;
+        // Up/down moves the cube a layer per 55 px, on or off: from off the
+        // cube is already showing (_minePointerDown), and letting go after
+        // a vertical drag turns the pickaxe on where you left it.
         const dy = e.clientY - _minePointerStartY;
         voxelEditYOffset = _mineYAtDrag - Math.round(dy / 55);
     });
@@ -26431,7 +26434,15 @@ export function startGame(CharacterClass) {
         if (!_minePointerDown) return;
         _minePointerDown = false;
         const dy = e.clientY - _minePointerStartY;
-        if (Math.abs(dy) < 8 && !voxelEditMode && enemyNearForBuild()) return;
+        if (!voxelEditMode && enemyNearForBuild()) return;
+        // A mostly-vertical drag from off: open the pickaxe, keeping the
+        // layer the drag chose (a sideways drag only turns the camera).
+        if (!voxelEditMode && Math.abs(dy) >= 8 && Math.abs(dy) >= Math.abs(e.clientX - _mineStartX)) {
+            voxelEditMode = true;
+            mineBtn.classList.add('active');
+            if (buildPlacingMode) { buildPlacingMode = false; buildBtn.classList.remove('active'); }
+            return;
+        }
         if (Math.abs(dy) < 8) {
             // Tap — toggle mode
             voxelEditMode = !voxelEditMode;

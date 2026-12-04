@@ -1,5 +1,10 @@
 # Geliştirme Günlüğü
 
+## 4 Aralık 2026 (8) — Kazmayı sürükleyerek açmak
+
+- Kazma kapalıyken butona basınca katman 0'dan başlıyor; dikey sürükleme (55 px'te bir kat) artık kapalıyken de `voxelEditYOffset`'i değiştiriyor. Küp `_minePointerDown` sayesinde zaten görünüyordu. Bırakınca sürükleme ağırlıklı dikeyse (|dy| ≥ 8 ve |dy| ≥ |dx|) kazma açılıyor ve seçilen kat korunuyor. Yan sürükleme eskisi gibi yalnız kamerayı çeviriyor. Düşman yakınsa kapalıyken hiçbir şekilde açılmıyor.
+- Headless (gerçek fare): 62 px aşağı ile açıldı ve önündeki zemin bloğunu kazdı. 90 px yan ile kapalı kaldı. 62 px yukarı ile açıldı. Dokunuşla kapandı.
+
 ## 4 Aralık 2026 (7) — B gridi, ateşin ışık hacmi
 
 - B'nin snap gridi görünmüyordu. `tickBuildWarmup`, ısıtma için `buildGridLines`/`buildGridDots`'u kameranın 4 m arkasına taşıyıp orada bırakıyordu. Bu iki objenin geometrisi dünya koordinatında, yani objenin orijinde durması gerekiyor; grid hep o kadar kaymış çiziliyordu. Isıtma bitince pozisyonları sıfırlanıyor. Headless: B açılınca grid karakterin çevresinde.
