@@ -16956,7 +16956,20 @@ export function startGame(CharacterClass) {
     }
     let _proceduralTreeDecor = [];
     function clearProceduralTreeExperiment() {
-        _proceduralTreeDecor.forEach(g => { levelGroup.remove(g); g.traverse(o => { if (o.geometry) o.geometry.dispose(); }); });
+        _proceduralTreeDecor.forEach(g => {
+            levelGroup.remove(g);
+            g.traverse(o => {
+                // Trunk meshes were pushed into collidables for climbing -
+                // without this, a rebuild (level reload, re-rolling the
+                // experiment) would leave stale entries pointing at a mesh
+                // whose geometry is about to be disposed right below.
+                if (o.userData && o.userData.isTreeCollider) {
+                    const ci = collidables.indexOf(o);
+                    if (ci !== -1) collidables.splice(ci, 1);
+                }
+                if (o.geometry) o.geometry.dispose();
+            });
+        });
         _proceduralTreeDecor = [];
     }
     function spawnProceduralTreeExperiment(tries = 0) {
@@ -16968,6 +16981,7 @@ export function startGame(CharacterClass) {
 
         const box = new THREE.Box3().setFromObject(mesh);
         const presetNames = Object.keys(TREE_PRESETS);
+        const nonShorePresetNames = presetNames.filter(p => p !== 'palm');
         const budget = window.proceduralTreeExperimentCount || 14;
         const avoidGap = 6; // keep clear of the spawn point, same idea as VOXEL_TREE_MIN_GAP
         const px0 = char.group.position.x, pz0 = char.group.position.z;
@@ -16984,35 +16998,17 @@ export function startGame(CharacterClass) {
         const CLUMP_MIN = 2, CLUMP_MAX = 4;
         const MEMBER_GAP = 2.2;   // members of the SAME clump may stand this close
         const CLUMP_GAP = 6;      // different clumps stay at least this far apart
-        while (placed < budget && attempts < budget * 25) {
-            // Find one valid anchor point for the next clump, clear of other
-            // clumps' members and of the spawn point.
-            let anchor = null;
-            for (let a = 0; a < 20 && !anchor; a++) {
-                attempts++;
-                // Scattered to either side of the walking lane (scatterVoxelTrees'
-                // own avoid box keeps the Tree.glb forest off a ~7.2-wide centre
-                // strip), not down the middle where the player actually walks.
-                const side = Math.random() < 0.5 ? -1 : 1;
-                const ax = side * (4.2 + Math.random() * 3.2);
-                const az = THREE.MathUtils.lerp(box.min.z + 6, box.max.z - 6, Math.random());
-                if (Math.hypot(ax - px0, az - pz0) < avoidGap) continue;
-                let tooCloseToOtherClump = false;
-                for (const p of placedPts) if (Math.hypot(p.x - ax, p.z - az) < CLUMP_GAP) { tooCloseToOtherClump = true; break; }
-                if (tooCloseToOtherClump) continue;
-                anchor = { x: ax, z: az };
-            }
-            if (!anchor) break; // no room left for another clump
 
-            const presetName = presetNames[Math.floor(Math.random() * presetNames.length)];
-            const basePreset = TREE_PRESETS[presetName];
+        // Shared by both the shore palm pass and the main walking-lane pass
+        // below - jitters `clumpSize` members around `anchor`, each with its
+        // own real shape variation (not just a scaled copy), and raycasts
+        // each one down onto the terrain individually.
+        function placeClumpMembers(anchor, presetName, basePreset, clumpSize) {
             const clumpColors = {
                 colorTop: pastelizeTreeColor(basePreset.colorTop, 0.75, 0.14),
                 colorBottom: pastelizeTreeColor(basePreset.colorBottom, 0.75, 0.12),
                 colorTrunk: pastelizeTreeColor(basePreset.colorTrunk, 0.60, 0.30),
             };
-            const clumpSize = Math.min(budget - placed, CLUMP_MIN + Math.floor(Math.random() * (CLUMP_MAX - CLUMP_MIN + 1)));
-
             for (let m = 0; m < clumpSize && placed < budget && attempts < budget * 25; m++) {
                 attempts++;
                 const jAng = Math.random() * Math.PI * 2;
@@ -17063,9 +17059,29 @@ export function startGame(CharacterClass) {
                 treeGroup.position.set(x, y, z);
                 treeGroup.rotation.y = Math.random() * Math.PI * 2;
                 treeGroup.scale.setScalar(scale);
+                // Kaan: "climb için gereken teçhizatı da eski ağaçlarla
+                // kurabilir misin? gövde kubbe yaprak biliyor o hep" / "ağacın
+                // kubbesinin üstüne çıkamadım" - the real Tree.glb has THREE
+                // material roles, not two: 'TreeBody' (trunk), the solid
+                // 'TreeLeaveBunch' canopy CHUNKS (climbable - this is the
+                // "kubbe" the player stands on top of), and the thin
+                // decorative 'leave' fringe (cosmetic only). The first pass
+                // here only ported the trunk half of that, leaving the dome
+                // with nothing solid to land on. Both 'ProcTreeTrunk' and
+                // 'ProcTreeDome' (procedural_tree.js) now get the same
+                // collidable/climbable tagging spawnStandaloneTree gives
+                // their real-tree equivalents; the leaf cards, twigs and
+                // fronds stay purely cosmetic, matching 'leave'.
+                treeGroup.updateMatrixWorld(true);
                 treeGroup.traverse(o => {
                     if (!o.isMesh) return;
                     o.receiveShadow = true;
+                    if (o.name === 'ProcTreeTrunk' || o.name === 'ProcTreeDome') {
+                        o.userData.softObstacle = true;
+                        o.userData.isTreeCollider = true;
+                        collidables.push(o);
+                        return;
+                    }
                     // Visual-only: no raycast participation, no collidables entry.
                     o.raycast = () => {};
                 });
@@ -17074,6 +17090,65 @@ export function startGame(CharacterClass) {
                 placedPts.push({ x, z });
                 placed++;
             }
+        }
+
+        // Kaan: "palmiyeler de kıyılarda olsun" - run FIRST, and sampled
+        // across the WHOLE level box (like scatterForestLinearReeds), not
+        // the narrow walking-lane band the main pass below uses. That band
+        // only reaches x in roughly [4.2, 7.6] off the centre line, nowhere
+        // near the shore ring out at the level's edges (forest_linear_
+        // voxel_level.js's addShoreRing, several metres further out) - a
+        // first attempt that picked a walking-lane anchor and only THEN
+        // checked whether it happened to be sand could never actually find
+        // one, which is why palm never appeared at all.
+        const PALM_CLUMP_COUNT = 2;
+        let palmClumpsPlaced = 0, palmAttempts = 0;
+        while (palmClumpsPlaced < PALM_CLUMP_COUNT && placed < budget && palmAttempts < 150) {
+            palmAttempts++; attempts++;
+            const ax = THREE.MathUtils.lerp(box.min.x, box.max.x, Math.random());
+            const az = THREE.MathUtils.lerp(box.min.z, box.max.z, Math.random());
+            if (Math.hypot(ax - px0, az - pz0) < avoidGap) continue;
+            let tooCloseToOtherClump = false;
+            for (const p of placedPts) if (Math.hypot(p.x - ax, p.z - az) < CLUMP_GAP) { tooCloseToOtherClump = true; break; }
+            if (tooCloseToOtherClump) continue;
+
+            rayDown.set(_tempVec1.set(ax, box.max.y + 5, az), _downVec);
+            const anchorHits = rayDown.intersectObject(mesh, true);
+            if (!anchorHits.length || !anchorHits[0].face || !anchorHits[0].object.userData.isVoxelDigMesh) continue;
+            const onVoxel = voxelMeshBuilder.voxelAtTriangle(Math.floor(anchorHits[0].face.a / 3));
+            if (!onVoxel || voxelMeshBuilder.surfaceKind(`${onVoxel.x},${onVoxel.y},${onVoxel.z}`) !== 'sand') continue;
+
+            const clumpSize = Math.min(budget - placed, CLUMP_MIN + Math.floor(Math.random() * (CLUMP_MAX - CLUMP_MIN + 1)));
+            placeClumpMembers({ x: ax, z: az }, 'palm', TREE_PRESETS.palm, clumpSize);
+            palmClumpsPlaced++;
+        }
+
+        while (placed < budget && attempts < budget * 25) {
+            // Find one valid anchor point for the next clump, clear of other
+            // clumps' members and of the spawn point.
+            let anchor = null;
+            for (let a = 0; a < 20 && !anchor; a++) {
+                attempts++;
+                // Scattered to either side of the walking lane (scatterVoxelTrees'
+                // own avoid box keeps the Tree.glb forest off a ~7.2-wide centre
+                // strip), not down the middle where the player actually walks.
+                const side = Math.random() < 0.5 ? -1 : 1;
+                const ax = side * (4.2 + Math.random() * 3.2);
+                const az = THREE.MathUtils.lerp(box.min.z + 6, box.max.z - 6, Math.random());
+                if (Math.hypot(ax - px0, az - pz0) < avoidGap) continue;
+                let tooCloseToOtherClump = false;
+                for (const p of placedPts) if (Math.hypot(p.x - ax, p.z - az) < CLUMP_GAP) { tooCloseToOtherClump = true; break; }
+                if (tooCloseToOtherClump) continue;
+                anchor = { x: ax, z: az };
+            }
+            if (!anchor) break; // no room left for another clump
+
+            // Palm is excluded here - it only ever comes from the shore
+            // pass above, never from the walking-lane band.
+            const presetName = nonShorePresetNames[Math.floor(Math.random() * nonShorePresetNames.length)];
+            const basePreset = TREE_PRESETS[presetName];
+            const clumpSize = Math.min(budget - placed, CLUMP_MIN + Math.floor(Math.random() * (CLUMP_MAX - CLUMP_MIN + 1)));
+            placeClumpMembers(anchor, presetName, basePreset, clumpSize);
         }
     }
 
@@ -17150,9 +17225,20 @@ export function startGame(CharacterClass) {
         reedLoader.load(ASSET_BASE + 'ProjectFiles/bamboo.glb',
             onReedLoaded, undefined, (e) => console.error('bamboo.glb load failed:', e));
     });
-    window.forestReedBudget = 50;
+    // Kaan: "levelin dışını çevreleyen bi alçakta voksel olsun. orda bolca
+    // reeds olsun" - the strip's shore ring (forest_linear_voxel_level.js,
+    // addShoreRing) already IS a low voxel band running around the whole
+    // level's outside, one cube lower than the main slab - it was just a
+    // single cube wide by default, barely a sliver, and reeds are the ONLY
+    // thing this scatter ever places on 'sand' (the main slab's own top
+    // cube is tagged 'soil'/grass, so a reed can only ever land on the
+    // ring). Budget/tries raised to match: with the ring this much wider,
+    // the old 300 tries across the WHOLE level box mostly landed on the
+    // grassy interior and got rejected, never coming close to spending the
+    // old budget of 50.
+    window.forestReedBudget = 130;
     const REED_MIN_GAP = 2.0;
-    const REED_TRIES = 300;
+    const REED_TRIES = 1000;
     // The source model measured ~11 units tall at scale 1 (a decoration
     // scale, clearly not a prop). First pass matched the other four
     // pickups' ~0.5-0.66 unit height, and Kaan's call on seeing it in game
@@ -18593,12 +18679,21 @@ export function startGame(CharacterClass) {
     // yellow over light grass. It writes no depth. It is marked noOutline so
     // the build highlight and ghost leave it alone. The light is tagged
     // isCampfireLight so the ghost preview can drop it.
-    // ONE point light serves every fire: it lives in the scene from the start
-    // (intensity 0 while there is no fire) and tickCampfireLight moves it to
-    // the fire nearest the player each frame. A light per fire meant every
-    // placement or delete changed the scene's light count, and three.js
-    // recompiles every lit shader when that changes - a visible FPS hitch
-    // even on desktop. Other fires still glow through their flame shader.
+    // Kaan: "çoklu ışık çalıştırma mümkün olsun" - a FIXED POOL of point
+    // lights serves every fire (window.campfireLightPoolSize, default 4):
+    // they all live in the scene from the start (intensity 0 while idle) and
+    // tickCampfireLight hands them out to the N nearest fires to the player
+    // each frame, so several campfires close together now each really light
+    // the scene instead of only the closest one. The pool is still FIXED
+    // SIZE and never grows/shrinks with placement or delete - a light per
+    // fire meant every placement or delete changed the scene's light count,
+    // and three.js recompiles every lit shader when that changes, a visible
+    // FPS hitch even on desktop. Fires beyond the pool still glow through
+    // their own flame shader, just without lighting their surroundings.
+    // Only pool[0] (the single nearest fire) can cast a shadow - a point
+    // light's shadow is six extra passes of everything near it, and
+    // stacking several of those per frame is the genuinely expensive part
+    // this was kept to one for.
     // warmCampfireShaders compiles the fire's own materials when FIRE is
     // picked in the B menu, so the first placement does not compile either.
     const _campfireLogGeo = new THREE.CylinderGeometry(0.06, 0.075, 0.6, 7);
@@ -18655,7 +18750,6 @@ export function startGame(CharacterClass) {
                 gl_FragColor = vec4(col * (1.0 + core * 0.6), clamp(body * 1.3, 0.0, 1.0));
             }`
     });
-    const _campfireLight = new THREE.PointLight(0xff8a3a, 0, 9, 1.6);
     // Shadows are an option (panel: "Campfire shadows", off by default): a
     // point light's shadow is six extra passes of everything near it.
     // Small map, short range. The map is only redrawn while a fire is within
@@ -18663,39 +18757,59 @@ export function startGame(CharacterClass) {
     // option costs nothing with no fire around. Turning it on or off
     // rebuilds lit shaders once, which is a one-off hitch on the toggle.
     const CAMPFIRE_SHADOW_RANGE = 25;
-    _campfireLight.castShadow = false;
-    _campfireLight.shadow.mapSize.set(256, 256);
-    _campfireLight.shadow.camera.near = 0.2;
-    _campfireLight.shadow.camera.far = 8;
-    _campfireLight.shadow.bias = -0.004;
-    scene.add(_campfireLight);
+    window.campfireLightPoolSize = window.campfireLightPoolSize ?? 4;
+    const _campfireLights = [];
+    for (let i = 0; i < window.campfireLightPoolSize; i++) {
+        const light = new THREE.PointLight(0xff8a3a, 0, 9, 1.6);
+        light.castShadow = false;
+        light.shadow.mapSize.set(256, 256);
+        light.shadow.camera.near = 0.2;
+        light.shadow.camera.far = 8;
+        light.shadow.bias = -0.004;
+        scene.add(light);
+        _campfireLights.push(light);
+    }
+    const _campfireLight = _campfireLights[0]; // the one that may cast a shadow
     const _campfireShadowToggle = document.getElementById('toggle-campfire-shadow');
     if (_campfireShadowToggle) _campfireShadowToggle.addEventListener('change', () => {
         _campfireLight.castShadow = _campfireShadowToggle.checked;
     });
     const _campfires = new Set();
-    const _campfireLightPos = new THREE.Vector3();
+    const _campfireNearest = []; // tickCampfireLight's own scratch array - reused, not reallocated, every frame
     function tickCampfireLight() {
-        let best = null, bestD = Infinity;
+        _campfireNearest.length = 0;
         for (const fire of _campfires) {
             if (!fire.parent) { _campfires.delete(fire); continue; }
-            const d = fire.position.distanceToSquared(char.group.position);
-            if (d < bestD) { bestD = d; best = fire; }
+            fire.userData._lightD2 = fire.position.distanceToSquared(char.group.position);
+            _campfireNearest.push(fire);
         }
-        const dist = best ? Math.sqrt(bestD) : Infinity;
+        _campfireNearest.sort((a, b) => a.userData._lightD2 - b.userData._lightD2);
+
+        const best = _campfireNearest.length ? _campfireNearest[0] : null;
+        const dist = best ? Math.sqrt(best.userData._lightD2) : Infinity;
         _campfireLight.shadow.autoUpdate = dist < CAMPFIRE_SHADOW_RANGE;
         // Crackle: full within 2 m, falling off as 2/d, silent past 25 m.
         // Quieter than it was (0.45 read as far too loud up close).
         const loud = best ? (best.userData.soundScale ?? 1) : 0;
         if (window.setFireLoop) window.setFireLoop(dist < 25 ? 0.16 * loud * Math.min(1, 2 / dist) : 0);
-        if (!best) { _campfireLight.intensity = 0; return; }
+
         const t = performance.now() * 0.001;
-        _campfireLightPos.copy(best.position);
-        _campfireLightPos.x += 0.06 * Math.sin(t * 9.1);
-        _campfireLightPos.z += 0.06 * Math.cos(t * 8.3);
-        _campfireLightPos.y += (best.userData.lightY ?? 0.55) * best.scale.y;
-        _campfireLight.position.copy(_campfireLightPos);
-        _campfireLight.intensity = 2.6 * (0.82 + 0.1 * Math.sin(t * 13) + 0.08 * Math.sin(t * 29.7) + 0.06 * Math.sin(t * 7.3));
+        for (let i = 0; i < _campfireLights.length; i++) {
+            const light = _campfireLights[i];
+            const fire = _campfireNearest[i];
+            if (!fire) { light.intensity = 0; continue; }
+            // Phase keyed off the FIRE's own id, not the pool slot i - two
+            // fires at a near-equal distance can swap places in the sorted
+            // list from one frame to the next, and keying off i would make
+            // a fire's flicker jump to a different phase at that instant.
+            // Keyed off its own identity it stays smooth across the swap.
+            const seed = (fire.id % 23) * 0.9;
+            light.position.copy(fire.position);
+            light.position.x += 0.06 * Math.sin(t * 9.1 + seed);
+            light.position.z += 0.06 * Math.cos(t * 8.3 + seed);
+            light.position.y += (fire.userData.lightY ?? 0.55) * fire.scale.y;
+            light.intensity = 2.6 * (0.82 + 0.1 * Math.sin(t * 13 + seed) + 0.08 * Math.sin(t * 29.7 + seed) + 0.06 * Math.sin(t * 7.3 + seed));
+        }
     }
     let _campfireWarm = false;
     function warmCampfireShaders() {
@@ -24509,13 +24623,24 @@ export function startGame(CharacterClass) {
         ambientLight.color.copy(nightLight).lerp(voxelDaySaved.colors[3], day).lerp(sunsetLight, sunset * 0.3);
         dirLight.color.copy(nightLight).lerp(voxelDaySaved.colors[4], day).lerp(sunsetLight, sunset * 0.95);
         fillLight.color.copy(nightLight).lerp(voxelDaySaved.colors[5], day).lerp(sunsetLight, sunset * 0.5);
-        ambientLight.intensity = voxelDaySaved.intensities[0] * (1 - night * 0.7);
-        const moonShare = THREE.MathUtils.clamp(window.moonShadowShare, 0, 0.2)
+        // Kaan: "karanlık olunca gölgeler de daha koyu olsun. aslında ayın
+        // fazına göre olur." - the night floor used to be a flat 30% of
+        // daytime ambient/fill no matter how far into the night it was, so
+        // a shadow at the deepest point of the night still read almost as
+        // bright as a lit patch. window.moonPhase (0 = new moon, 1 = full
+        // moon, default a half moon) now sets how far that floor drops: a
+        // full moon keeps a fairly bright night, a new moon drops the floor
+        // much further for genuinely dark shadows, everything else
+        // in between.
+        window.moonPhase = THREE.MathUtils.clamp(window.moonPhase ?? 0.5, 0, 1);
+        const nightFloor = THREE.MathUtils.lerp(0.08, 0.32, window.moonPhase);
+        ambientLight.intensity = voxelDaySaved.intensities[0] * THREE.MathUtils.lerp(1, nightFloor, night);
+        const moonShare = THREE.MathUtils.clamp(window.moonShadowShare, 0, 0.2) * window.moonPhase
             * THREE.MathUtils.smoothstep(-elevation, 0.28, 0.5);
         dirLight.intensity = voxelDaySaved.intensities[1] * (day + moonShare);
-        voxelMoonLight.intensity = voxelDaySaved.intensities[1] * (night * 0.2 - moonShare);
+        voxelMoonLight.intensity = voxelDaySaved.intensities[1] * (night * 0.2 * window.moonPhase - moonShare);
         voxelShadowLightDirection.copy(day > 0 ? voxelSunLightDirection : voxelMoonLightDirection);
-        fillLight.intensity = voxelDaySaved.intensities[2] * (1 - night * 0.7);
+        fillLight.intensity = voxelDaySaved.intensities[2] * THREE.MathUtils.lerp(1, nightFloor, night);
         voxelCloudBottom.set(0.25 * day + 0.015 * night, 0.34 * day + 0.025 * night, 0.45 * day + 0.06 * night);
         voxelCloudTop.set(0.73 * day + 0.07 * night, 0.82 * day + 0.10 * night, 0.92 * day + 0.18 * night);
         voxelCloudBottom.lerp(sunsetCloudBottom, sunset * 0.65);

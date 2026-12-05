@@ -45,9 +45,13 @@ function createVoxelData(voxelBuilder) {
 // shore ring - see addShoreRing there). The rectangle's corners are
 // rounded by testing distance-outside rather than a second box, so the
 // ring doesn't come out with square elbows at the four corners.
-// window.forestVoxelShoreWidth overrides the width (0 = none).
+// window.forestVoxelShoreWidth overrides the width (0 = none). Kaan:
+// "levelin dışını çevreleyen bi alçakta voksel olsun. orda bolca reeds
+// olsun" - widened from the original 1 (barely a sliver) to a real
+// surrounding low band, wide enough to actually read as marshy ground and
+// hold "bolca" (plenty of) reeds rather than a thin line of them.
 function addShoreRing(data, voxelBuilder) {
-    const width = Math.max(0, Math.round(globalThis.forestVoxelShoreWidth ?? 1));
+    const width = Math.max(0, Math.round(globalThis.forestVoxelShoreWidth ?? 4));
     if (!width) return;
     for (let x = -HALF_W - width; x <= HALF_W + width; x++) {
         for (let z = -HALF_L - width; z <= HALF_L + width; z++) {
@@ -98,7 +102,8 @@ export function buildForestLinearVoxelLevel({ THREE, voxelBuilder, levelGroup, c
 
     waterBody.uniforms.uFoamEnabled.value = 1;
     waterBody.uniforms.uWaveAmplitude.value = windowObject.voxelWaveAmplitude || 0.07;
-    const waterY = lift - 0.78 * cubeSize;
+    // Kaan: "suyu bi voksel yükseltir misin?" - raised by one full cube.
+    const waterY = lift - 0.78 * cubeSize + cubeSize;
     waterBody.uniforms.uWaterLevel.value = waterY;
     voxelBuilder.setGroundWaterY(waterY);
     windowObject._voxelWaterY = waterY;

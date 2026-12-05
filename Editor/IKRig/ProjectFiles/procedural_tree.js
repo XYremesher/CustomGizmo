@@ -581,7 +581,10 @@ export const TREE_PRESETS = {
     sakura: { seed: 455, foliageMode: 'blob',   height: 2.9, radius: 0.22, bend: 0.2,  branches: 5, blobs: 2, canopyScale: 1.43, squash: 0.54, domeDepth: 0.76, domeLift: -0.3,  domeBottom: 0.2,  domeBranchPull: 1,    dome2Depth: 0.54, dome2Bottom: 0.8,  dome2Scale: 1.04, dome2Hollow: 0.45, dome2TexScale: 2.1, dome2FringeGap: 4.4, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 1.0, fringeGap: 3.0, fringeTilt: -0.2, leafRot: 1.2, leafDistrib: 0.0, leafCards: 140, cardScale: 0.57, twigCards: 0,  twigScale: 0.60, colorTop: '#f48fb1', colorBottom: '#ad3b67', colorTrunk: '#4e3636' },
     // palm's branches:2 is dead data - foliageMode 'cards' always forces branchCount to 0
     // in buildProceduralTree below (palms are a bare trunk + frond cards, not limbs).
-    palm:   { seed: 403, foliageMode: 'cards',  height: 7.5, radius: 0.30, bend: 0.55, branches: 2, blobs: 5, canopyScale: 1.55, squash: 0.65, domeDepth: 0.76, domeLift: 0,     domeBottom: 0,    domeBranchPull: 0.65, dome2Depth: 0,    dome2Bottom: 0.8,  dome2Scale: 1.06, dome2Hollow: 0.90, dome2TexScale: 1.0, dome2FringeGap: 1.0, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 1.0, fringeGap: 1.0, fringeTilt: 0.0,  leafRot: 0.9, leafDistrib: 0.0, leafCards: 15,  cardScale: 0.31, twigCards: 8,  twigScale: 0.78, colorTop: '#6ab04c', colorBottom: '#2d5a27', colorTrunk: '#7c583c' },
+    // Kaan: "palmiyeler ... çok uzun olmasınlar" - was 7.5, far taller than
+    // every other preset (pine, the next tallest, is 5.2); dropped to be in
+    // the same range as the rest.
+    palm:   { seed: 403, foliageMode: 'cards',  height: 4.8, radius: 0.30, bend: 0.55, branches: 2, blobs: 5, canopyScale: 1.55, squash: 0.65, domeDepth: 0.76, domeLift: 0,     domeBottom: 0,    domeBranchPull: 0.65, dome2Depth: 0,    dome2Bottom: 0.8,  dome2Scale: 1.06, dome2Hollow: 0.90, dome2TexScale: 1.0, dome2FringeGap: 1.0, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 1.0, fringeGap: 1.0, fringeTilt: 0.0,  leafRot: 0.9, leafDistrib: 0.0, leafCards: 15,  cardScale: 0.31, twigCards: 8,  twigScale: 0.78, colorTop: '#6ab04c', colorBottom: '#2d5a27', colorTrunk: '#7c583c' },
     willow: { seed: 969, foliageMode: 'hybrid', height: 5,   radius: 0.37, bend: 0.31, branches: 2, blobs: 6, canopyScale: 1.40, squash: 0.87, domeDepth: 0.92, domeLift: -0.6,  domeBottom: 0.65, domeBranchPull: 1,    dome2Depth: 0.92, dome2Bottom: 1.45, dome2Scale: 1.00, dome2Hollow: 0.60, dome2TexScale: 2.5, dome2FringeGap: 2.7, dome2FringeTilt: -0.1, dome2Shadow: true,  texScale: 1.2, fringeGap: 1.9, fringeTilt: 0.0,  leafRot: 2.5, leafDistrib: 0.0, leafCards: 50,  cardScale: 0.85, twigCards: 80, twigScale: 1.00, colorTop: '#78b159', colorBottom: '#356634', colorTrunk: '#5c4433' },
     autumn: { seed: 962, foliageMode: 'blob',   height: 4.5, radius: 0.28, bend: 0.17, branches: 2, blobs: 4, canopyScale: 2.15, squash: 0.96, domeDepth: 0.88, domeLift: -1.5,  domeBottom: 0.55, domeBranchPull: 0.65, dome2Depth: 0.92, dome2Bottom: 1.3,  dome2Scale: 1.02, dome2Hollow: 0.30, dome2TexScale: 1.7, dome2FringeGap: 3.1, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 2.2, fringeGap: 1.6, fringeTilt: 1.5,  leafRot: 1.1, leafDistrib: 0.0, leafCards: 140, cardScale: 1.19, twigCards: 0,  twigScale: 0.51, colorTop: '#e67e22', colorBottom: '#8e2818', colorTrunk: '#593728' }
 };
@@ -938,6 +941,13 @@ export function buildProceduralTree(presetName, overrides = {}, seedOffset = 0) 
     const trunkMesh = new THREE.Mesh(mergedTrunkGeo, trunkMaterialByKind[barkKind]);
     trunkMesh.castShadow = true;
     trunkMesh.receiveShadow = true;
+    // Kaan: "climb için gereken teçhizatı da eski ağaçlarla kurabilir misin?
+    // gövde kubbe yaprak biliyor o hep" - named so game_js.js's placement
+    // code can tag just this mesh collidable/climbable the same way it
+    // tags the real Tree.glb's own trunk ('TreeBody'), leaving the dome/
+    // leaf-card/frond meshes purely cosmetic exactly like the old tree's
+    // own 'leave' material.
+    trunkMesh.name = 'ProcTreeTrunk';
     group.add(trunkMesh);
 
     const useDomes = cfg.foliageMode !== 'cards';
@@ -1029,6 +1039,13 @@ export function buildProceduralTree(presetName, overrides = {}, seedOffset = 0) 
         const foliageMesh = new THREE.Mesh(mergedDomeGeo, foliageMaterialByPreset[cfg.preset]);
         foliageMesh.castShadow = true;
         foliageMesh.receiveShadow = true;
+        // Kaan: "kubbenin üstüne çıkamadım" - the dome is the SOLID blob
+        // shape (as opposed to the surface leaf cards, twigs etc., which
+        // stay cosmetic), the same role the real Tree.glb's own
+        // 'TreeLeaveBunch' canopy chunks play: named so game_js.js's
+        // placement code gives it the same collidable/climbable tagging
+        // as the trunk.
+        foliageMesh.name = 'ProcTreeDome';
         group.add(foliageMesh);
     }
 
@@ -1038,6 +1055,7 @@ export function buildProceduralTree(presetName, overrides = {}, seedOffset = 0) 
         const foliage2Mesh = new THREE.Mesh(mergedDome2Geo, foliage2MaterialByPreset[cfg.preset]);
         foliage2Mesh.castShadow = cfg.dome2Shadow !== false;
         foliage2Mesh.receiveShadow = true;
+        foliage2Mesh.name = 'ProcTreeDome';
         group.add(foliage2Mesh);
     }
 
