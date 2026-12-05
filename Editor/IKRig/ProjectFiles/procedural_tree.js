@@ -576,26 +576,69 @@ const BARK_KINDS = ['furrow', 'scale', 'smooth', 'ring', 'groove'];
 const BARK_KIND_BY_PRESET = { oak: 'furrow', pine: 'scale', sakura: 'smooth', palm: 'ring', willow: 'groove', autumn: 'furrow' };
 
 export const TREE_PRESETS = {
-    oak:    { seed: 519, foliageMode: 'blob',   height: 3,   radius: 0.62, bend: 0.1,  branches: 0, blobs: 3, canopyScale: 2.00, squash: 0.74, domeDepth: 0.72, domeLift: 0,     domeBottom: 0,    domeBranchPull: 1,    dome2Depth: 0.22, dome2Bottom: 0,    dome2Scale: 1.02, dome2Hollow: 0.80, dome2TexScale: 2.3, dome2FringeGap: 3.3, dome2FringeTilt: 0.9,  dome2Shadow: false, texScale: 1.0, fringeGap: 3.0, fringeTilt: 0.0,  leafRot: 0.2, leafDistrib: 0.0, leafCards: 75,  cardScale: 0.67, twigCards: 0,  twigScale: 1.00, colorTop: '#5aa469', colorBottom: '#245943', colorTrunk: '#6b3e2e' },
-    pine:   { seed: 649, foliageMode: 'hybrid', height: 7.5, radius: 0.42, bend: 0.61, branches: 0, blobs: 1, canopyScale: 2.00, squash: 1.08, domeDepth: 0.58, domeLift: -0.7,  domeBottom: 0.2,  domeBranchPull: 0,    dome2Depth: 0.28, dome2Bottom: 0.25, dome2Scale: 1.03, dome2Hollow: 0.45, dome2TexScale: 1.4, dome2FringeGap: 1.4, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 2.0, fringeGap: 1.5, fringeTilt: 0.1,  leafRot: 0.7, leafDistrib: 1.0, leafCards: 40,  cardScale: 0.79, twigCards: 0,  twigScale: 0.52, colorTop: '#3d8259', colorBottom: '#193d2e', colorTrunk: '#523224' },
-    sakura: { seed: 455, foliageMode: 'blob',   height: 2.9, radius: 0.22, bend: 0.2,  branches: 5, blobs: 2, canopyScale: 1.43, squash: 0.54, domeDepth: 0.76, domeLift: -0.3,  domeBottom: 0.2,  domeBranchPull: 1,    dome2Depth: 0.54, dome2Bottom: 0.8,  dome2Scale: 1.04, dome2Hollow: 0.45, dome2TexScale: 3.0, dome2FringeGap: 4.4, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 1.0, fringeGap: 3.0, fringeTilt: -0.2, leafRot: 1.2, leafDistrib: 0.0, leafCards: 140, cardScale: 0.57, twigCards: 0,  twigScale: 0.60, colorTop: '#f48fb1', colorBottom: '#ad3b67', colorTrunk: '#4e3636' },
+    oak:    { seed: 652, foliageMode: 'blob',   height: 3.3, radius: 0.30, bend: 0.44, branches: 2, blobs: 3, canopyScale: 1.30, squash: 0.83, domeDepth: 0.72, domeLift: 0,     domeBottom: 0,    domeBranchPull: 1,    dome2Depth: 0.22, dome2Bottom: 0,    dome2Scale: 1.02, dome2Hollow: 0.80, dome2TexScale: 2.3, dome2FringeGap: 3.3, dome2FringeTilt: 0.9,  dome2Shadow: false, texScale: 1.0, fringeGap: 3.0, fringeTilt: 0.0,  leafRot: 0.2, leafDistrib: 0.0, leafCards: 75,  cardScale: 0.67, twigCards: 0,  twigScale: 1.00, colorTop: '#5aa469', colorBottom: '#245943', colorTrunk: '#6b3e2e' },
+    pine:   { seed: 651, foliageMode: 'hybrid', height: 5.2, radius: 0.32, bend: 0.53, branches: 3, blobs: 3, canopyScale: 1.40, squash: 1.02, domeDepth: 0.62, domeLift: -0.2,  domeBottom: 0.35, domeBranchPull: 0.1,  dome2Depth: 0.58, dome2Bottom: 0.8,  dome2Scale: 1.09, dome2Hollow: 0.35, dome2TexScale: 1.3, dome2FringeGap: 1.4, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 2.0, fringeGap: 1.5, fringeTilt: 0.1,  leafRot: 0.7, leafDistrib: 1.0, leafCards: 40,  cardScale: 0.79, twigCards: 0,  twigScale: 0.52, colorTop: '#3d8259', colorBottom: '#193d2e', colorTrunk: '#523224' },
+    sakura: { seed: 455, foliageMode: 'blob',   height: 2.9, radius: 0.22, bend: 0.2,  branches: 5, blobs: 2, canopyScale: 1.43, squash: 0.54, domeDepth: 0.76, domeLift: -0.3,  domeBottom: 0.2,  domeBranchPull: 1,    dome2Depth: 0.54, dome2Bottom: 0.8,  dome2Scale: 1.04, dome2Hollow: 0.45, dome2TexScale: 2.1, dome2FringeGap: 4.4, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 1.0, fringeGap: 3.0, fringeTilt: -0.2, leafRot: 1.2, leafDistrib: 0.0, leafCards: 140, cardScale: 0.57, twigCards: 0,  twigScale: 0.60, colorTop: '#f48fb1', colorBottom: '#ad3b67', colorTrunk: '#4e3636' },
     // palm's branches:2 is dead data - foliageMode 'cards' always forces branchCount to 0
     // in buildProceduralTree below (palms are a bare trunk + frond cards, not limbs).
     palm:   { seed: 403, foliageMode: 'cards',  height: 7.5, radius: 0.30, bend: 0.55, branches: 2, blobs: 5, canopyScale: 1.55, squash: 0.65, domeDepth: 0.76, domeLift: 0,     domeBottom: 0,    domeBranchPull: 0.65, dome2Depth: 0,    dome2Bottom: 0.8,  dome2Scale: 1.06, dome2Hollow: 0.90, dome2TexScale: 1.0, dome2FringeGap: 1.0, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 1.0, fringeGap: 1.0, fringeTilt: 0.0,  leafRot: 0.9, leafDistrib: 0.0, leafCards: 15,  cardScale: 0.31, twigCards: 8,  twigScale: 0.78, colorTop: '#6ab04c', colorBottom: '#2d5a27', colorTrunk: '#7c583c' },
-    willow: { seed: 969, foliageMode: 'hybrid', height: 5,   radius: 0.37, bend: 0.31, branches: 3, blobs: 6, canopyScale: 1.40, squash: 0.87, domeDepth: 0.92, domeLift: -0.6,  domeBottom: 0.65, domeBranchPull: 1,    dome2Depth: 0.92, dome2Bottom: 1.45, dome2Scale: 1.00, dome2Hollow: 0.60, dome2TexScale: 2.5, dome2FringeGap: 2.7, dome2FringeTilt: -0.1, dome2Shadow: true,  texScale: 1.2, fringeGap: 1.9, fringeTilt: 0.0,  leafRot: 2.5, leafDistrib: 0.0, leafCards: 50,  cardScale: 0.85, twigCards: 80, twigScale: 1.00, colorTop: '#78b159', colorBottom: '#356634', colorTrunk: '#5c4433' },
-    autumn: { seed: 107, foliageMode: 'blob',   height: 5,   radius: 0.32, bend: 0.34, branches: 5, blobs: 1, canopyScale: 1.75, squash: 1.11, domeDepth: 0.88, domeLift: -1.45, domeBottom: 0.55, domeBranchPull: 0.65, dome2Depth: 0.92, dome2Bottom: 1.3,  dome2Scale: 1.02, dome2Hollow: 0.30, dome2TexScale: 1.7, dome2FringeGap: 3.1, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 2.2, fringeGap: 1.6, fringeTilt: 1.5,  leafRot: 1.1, leafDistrib: 0.0, leafCards: 140, cardScale: 1.19, twigCards: 0,  twigScale: 0.51, colorTop: '#e67e22', colorBottom: '#8e2818', colorTrunk: '#593728' }
+    willow: { seed: 969, foliageMode: 'hybrid', height: 5,   radius: 0.37, bend: 0.31, branches: 2, blobs: 6, canopyScale: 1.40, squash: 0.87, domeDepth: 0.92, domeLift: -0.6,  domeBottom: 0.65, domeBranchPull: 1,    dome2Depth: 0.92, dome2Bottom: 1.45, dome2Scale: 1.00, dome2Hollow: 0.60, dome2TexScale: 2.5, dome2FringeGap: 2.7, dome2FringeTilt: -0.1, dome2Shadow: true,  texScale: 1.2, fringeGap: 1.9, fringeTilt: 0.0,  leafRot: 2.5, leafDistrib: 0.0, leafCards: 50,  cardScale: 0.85, twigCards: 80, twigScale: 1.00, colorTop: '#78b159', colorBottom: '#356634', colorTrunk: '#5c4433' },
+    autumn: { seed: 962, foliageMode: 'blob',   height: 4.5, radius: 0.28, bend: 0.17, branches: 2, blobs: 4, canopyScale: 2.15, squash: 0.96, domeDepth: 0.88, domeLift: -1.5,  domeBottom: 0.55, domeBranchPull: 0.65, dome2Depth: 0.92, dome2Bottom: 1.3,  dome2Scale: 1.02, dome2Hollow: 0.30, dome2TexScale: 1.7, dome2FringeGap: 3.1, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 2.2, fringeGap: 1.6, fringeTilt: 1.5,  leafRot: 1.1, leafDistrib: 0.0, leafCards: 140, cardScale: 1.19, twigCards: 0,  twigScale: 0.51, colorTop: '#e67e22', colorBottom: '#8e2818', colorTrunk: '#593728' }
 };
 
 const DEFAULTS = { detail: 1, wind: 0.45, wireframe: false };
 
-// Real per-vertex wind shader for foliage, same onBeforeCompile pattern game_js.js
-// already uses for grass/reeds (uTime driven externally by the caller's own clock
-// rather than this module owning a clock) - requested as "shader hareketi", as
-// opposed to the standalone generator's own whole-group rigid rotation sway.
-// Trunks are NOT swayed (bark material never gets this hook) - only foliage.
-// position.y is already WORLD-style height above the trunk base baked straight
-// into the dome/sprig/frond geometry (see dGeo.translate(cx, cy, cz) etc. below),
-// so taller canopy parts sway more with no extra per-mesh bookkeeping needed.
+// Real per-vertex wind shader for foliage, lifted from game_js.js's own grass-wind
+// onBeforeCompile hook (same dot()-based world phase, same instance-rotation undo)
+// rather than reinvented - requested as "shader hareketi", as opposed to the
+// standalone generator's own whole-group rigid rotation sway. Trunks are NOT
+// swayed (bark material never gets this hook) - only foliage.
+//
+// Two geometry cases, both handled like grass's own two branches:
+//  - dome/frond/longLeaf meshes are plain (non-instanced) Meshes whose vertices
+//    already carry WORLD-style height above the trunk base baked straight in
+//    (dGeo.translate(cx, cy, cz) etc. below), so position.y alone is the sway
+//    weight and the #else branch (no instancing) applies.
+//  - the surface leaf cards (sprigMaterialByShape, surfaceLeafGeo), the long
+//    leaves and the palm fronds are all InstancedMesh - EACH instance carries
+//    its own random rotation on the dome/branch surface, so pushing
+//    transformed.x/z directly would send every card fluttering a different
+//    way once instanceMatrix rotates it back. The #ifdef USE_INSTANCING
+//    branch undoes that per-instance turn via the same dot-product projection
+//    grass uses for its own per-tuft cards, so every card flutters toward the
+//    SAME world direction regardless of its own spin.
+//
+// Kaan: "kubbeyle yaprak kıpırtısı iç içe geçmeye sebep oluyor beraber aynı
+// etkiyi almalılar" - a card and the patch of dome it sits on were NOT
+// getting the same effect, for two separate reasons, both fixed below:
+//  1. WEIGHT: surfaceLeafGeo is a plain, CENTERED PlaneGeometry(1,1)
+//     (-0.5..0.5), so `position.y` (the quad's own local vertex offset) is
+//     nowhere close to the leaf's actual height on the tree - a leaf dummy-
+//     placed near the TOP of a 5m pine and one near the bottom both read
+//     "roughly up to 0.5" and swayed by nearly the same amount, while the
+//     dome surface right under them swings a lot less near its base than
+//     near its crown. `instanceMatrix[3]` is the baked instance translation
+//     (dummy.position before scale/rotation), which for every one of these
+//     InstancedMeshes (surfaceInstanced, longLeafInstanced, twigInstanced)
+//     IS that true local height above the trunk base - the same quantity
+//     the dome's own vertex.y already is. Reading it from there instead
+//     makes every instanced type use the exact same strength as the domes,
+//     scaled by the exact same real height, so they move together.
+//  2. PHASE: the noise phase is sampled from world XZ so neighbouring trees
+//     (and, within one tree, neighbouring blobs) don't all sway in lockstep.
+//     The dome correctly uses `modelMatrix[3].xz` - the mesh's true world
+//     position. The leaf-card branch used `instanceMatrix[3].xz` alone, which
+//     is the instance's position BEFORE the tree group's own world transform
+//     - correct only for a tree sitting exactly at the world origin. Once
+//     trees are scattered across a level (game_js.js's clump placement:
+//     arbitrary x/z, random Y rotation, random uniform scale), that left
+//     each tree's leaf cards swaying with an essentially random phase offset
+//     from its own dome - sometimes swinging the opposite way at the same
+//     instant, which is exactly what reads as cards poking through the dome.
+//     `modelMatrix * instanceMatrix[3]` is the instance's correct world
+//     position (instanceMatrix[3] is already a proper affine translation,
+//     i.e. instanceMatrix * vec4(0,0,0,1)), bringing it back in sync with
+//     the dome's own phase.
 const _treeWindUniforms = {
     uTreeWindOn: { value: 1 },
     uTreeWindStrength: { value: 0.012 },
@@ -616,14 +659,54 @@ function applyTreeWind(mat) {
                 uniform float uTreeWindTime;`)
             .replace('#include <begin_vertex>', `#include <begin_vertex>
                 if (uTreeWindOn > 0.5) {
-                    vec2 _twWorld = modelMatrix[3].xz;
+                    #ifdef USE_INSTANCING
+                        vec2 _twWorld = (modelMatrix * instanceMatrix[3]).xz;
+                        float _twHeight = instanceMatrix[3].y;
+                    #else
+                        vec2 _twWorld = modelMatrix[3].xz;
+                        float _twHeight = position.y;
+                    #endif
                     float _twPhase = dot(_twWorld, vec2(uTreeWindScale, uTreeWindScale * 0.7)) + uTreeWindTime;
                     float _twNoise = sin(_twPhase) * 0.6 + sin(_twPhase * 1.7 + 1.3) * 0.4;
-                    float _twWeight = max(position.y, 0.0) * uTreeWindStrength;
-                    transformed.x += _twNoise * _twWeight;
-                    transformed.z += _twNoise * _twWeight * 0.6;
+                    // abs(): dome/frond/card baked height is already >=0 above
+                    // the trunk base, but kept as abs() rather than max(.,0.)
+                    // in case any future geometry carries a small negative dip.
+                    float _twWeight = abs(_twHeight) * uTreeWindStrength;
+                    #ifdef USE_INSTANCING
+                        vec3 _twX = instanceMatrix[0].xyz, _twZ = instanceMatrix[2].xyz;
+                        vec3 _twPush = vec3(1.0, 0.0, 0.6) * _twNoise * _twWeight * length(instanceMatrix[1].xyz);
+                        transformed.x += dot(_twX, _twPush) / max(dot(_twX, _twX), 1e-6);
+                        transformed.z += dot(_twZ, _twPush) / max(dot(_twZ, _twZ), 1e-6);
+                    #else
+                        transformed.x += _twNoise * _twWeight;
+                        transformed.z += _twNoise * _twWeight * 0.6;
+                    #endif
                 }`);
+        // Cancels DoubleSide's automatic backface normal flip - same fix as
+        // grassMats' own onBeforeCompile and the real Tree.glb canopy's 'leave'/
+        // 'TreeLeaveBunch' material. Without it, every one of these DoubleSide
+        // dome/card/frond meshes lights its FRONT and BACK faces as if each were
+        // its own separately-lit surface: whichever side of a curved dome or
+        // card faces away from the camera gets its normal flipped back toward
+        // the camera and comes out shaded like it's lit from the opposite way
+        // it actually is - "tersten görününce yanlış" - patchy, reads as if the
+        // whole canopy were lit from underneath on one side. None of these
+        // materials use a normal map, so the plain one-line replacement (no
+        // tbn/getTangentFrame rebuild) is enough.
+        shader.fragmentShader = shader.fragmentShader.replace(
+            '#include <normal_fragment_begin>',
+            'vec3 normal = normalize( vNormal );'
+        );
     };
+    // onBeforeCompile is not part of three's program cache key - see grass's own
+    // 'grass-wind' key, which exists for exactly this reason (its comment calls
+    // out this very tree-leaf "shape" as the collision risk). Without this, one
+    // of these tree foliage materials could get cached against a differently-
+    // hooked (or unhooked) material elsewhere that happens to share the same
+    // map+vertexColors+alphaTest+DoubleSide "shape", silently dropping the sway.
+    // Shared by both strength variants - the strength VALUE is bound per-material
+    // via shader.uniforms above, not baked into this compiled program's source.
+    mat.customProgramCacheKey = () => 'tree-wind';
 }
 // Called from the game's own animate() loop with clock.elapsedTime, exactly like
 // _grassWindUniforms.uGrassWindTime - keeps every already-compiled tree material
@@ -638,21 +721,37 @@ let assets = null;
 function getAssets() {
     if (assets) return assets;
 
-    const domeTexByShape = {};
-    const dome2TexByShape = {};
-    const makeDomeTex = shape => {
-        const canvas = document.createElement('canvas');
-        canvas.width = 512;
-        canvas.height = 512;
-        paintDomeTexture(canvas, 1.0, 1.0, 1.0, shape);
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.ClampToEdgeWrapping;
-        return { canvas, tex };
-    };
-    LEAF_SHAPES.forEach(shape => {
-        domeTexByShape[shape] = makeDomeTex(shape);
-        dome2TexByShape[shape] = makeDomeTex(shape);
+    // texScale/fringeGap/fringeTilt/leafRot genuinely change the PAINTED pattern
+    // (dot density, fringe trim gap, its tilt, the leaf-sprite spin inside it) -
+    // unlike color, which is per-vertex and can share one neutral texture across
+    // a whole leaf "shape". Baking these per SHAPE instead of per PRESET (as a
+    // first pass did) silently dropped every preset's own tuned texScale/
+    // fringeGap/dome2* values in favor of one shared generic pattern - matches
+    // the generator's own repaintDomeTexture(which) call signature exactly:
+    // dome1 -> paintDomeTexture(canvas, texScale, fringeGap, leafRot, shape, fringeTilt)
+    // dome2 -> paintDomeTexture(canvas, texScale*dome2TexScale, dome2FringeGap, leafRot, shape, dome2FringeTilt)
+    const domeTexByPreset = {};
+    const dome2TexByPreset = {};
+    Object.keys(TREE_PRESETS).forEach(presetName => {
+        const p = TREE_PRESETS[presetName];
+        if (p.foliageMode === 'cards') return; // palm: no dome mesh is ever built for it
+        const shape = LEAF_SHAPE_BY_PRESET[presetName] || 'round';
+
+        const canvas1 = document.createElement('canvas');
+        canvas1.width = 512; canvas1.height = 512;
+        paintDomeTexture(canvas1, p.texScale, p.fringeGap, p.leafRot, shape, p.fringeTilt);
+        const tex1 = new THREE.CanvasTexture(canvas1);
+        tex1.wrapS = THREE.RepeatWrapping;
+        tex1.wrapT = THREE.ClampToEdgeWrapping;
+        domeTexByPreset[presetName] = { canvas: canvas1, tex: tex1 };
+
+        const canvas2 = document.createElement('canvas');
+        canvas2.width = 512; canvas2.height = 512;
+        paintDomeTexture(canvas2, p.texScale * p.dome2TexScale, p.dome2FringeGap, p.leafRot, shape, p.dome2FringeTilt);
+        const tex2 = new THREE.CanvasTexture(canvas2);
+        tex2.wrapS = THREE.RepeatWrapping;
+        tex2.wrapT = THREE.ClampToEdgeWrapping;
+        dome2TexByPreset[presetName] = { canvas: canvas2, tex: tex2 };
     });
 
     const sprigTexByShape = {};
@@ -720,21 +819,23 @@ function getAssets() {
             map: barkTexByKind[kind].tex, vertexColors: true, wireframe: false
         });
     });
-    const foliageMaterialByShape = {};
-    const foliage2MaterialByShape = {};
+    const foliageMaterialByPreset = {};
+    const foliage2MaterialByPreset = {};
     const sprigMaterialByShape = {};
+    Object.keys(domeTexByPreset).forEach(presetName => {
+        foliageMaterialByPreset[presetName] = new THREE.MeshLambertMaterial({
+            map: domeTexByPreset[presetName].tex, vertexColors: true, alphaTest: 0.45, side: THREE.DoubleSide, wireframe: false
+        });
+        foliage2MaterialByPreset[presetName] = new THREE.MeshLambertMaterial({
+            map: dome2TexByPreset[presetName].tex, vertexColors: true, alphaTest: 0.45, side: THREE.DoubleSide, wireframe: false
+        });
+        applyTreeWind(foliageMaterialByPreset[presetName]);
+        applyTreeWind(foliage2MaterialByPreset[presetName]);
+    });
     LEAF_SHAPES.forEach(shape => {
-        foliageMaterialByShape[shape] = new THREE.MeshLambertMaterial({
-            map: domeTexByShape[shape].tex, vertexColors: true, alphaTest: 0.45, side: THREE.DoubleSide, wireframe: false
-        });
-        foliage2MaterialByShape[shape] = new THREE.MeshLambertMaterial({
-            map: dome2TexByShape[shape].tex, vertexColors: true, alphaTest: 0.45, side: THREE.DoubleSide, wireframe: false
-        });
         sprigMaterialByShape[shape] = new THREE.MeshLambertMaterial({
             map: sprigTexByShape[shape].tex, alphaTest: 0.45, side: THREE.DoubleSide, wireframe: false
         });
-        applyTreeWind(foliageMaterialByShape[shape]);
-        applyTreeWind(foliage2MaterialByShape[shape]);
         applyTreeWind(sprigMaterialByShape[shape]);
     });
     const longLeafMaterial = new THREE.MeshLambertMaterial({ map: longLeafTex, alphaTest: 0.42, side: THREE.DoubleSide, wireframe: false });
@@ -743,7 +844,7 @@ function getAssets() {
     applyTreeWind(palmFrondMaterial);
 
     assets = {
-        trunkMaterialByKind, foliageMaterialByShape, foliage2MaterialByShape, sprigMaterialByShape,
+        trunkMaterialByKind, foliageMaterialByPreset, foliage2MaterialByPreset, sprigMaterialByShape,
         longLeafMaterial, palmFrondMaterial,
         longLeafGeo: createLongLeafGeometry(),
         palmFrondGeo: createPalmFrondGeometry(),
@@ -762,7 +863,7 @@ export function buildProceduralTree(presetName, overrides = {}, seedOffset = 0) 
     const basePreset = TREE_PRESETS[presetName] || TREE_PRESETS.oak;
     const cfg = Object.assign({}, DEFAULTS, basePreset, { preset: presetName }, overrides);
     const a = getAssets();
-    const { trunkMaterialByKind, foliageMaterialByShape, foliage2MaterialByShape, sprigMaterialByShape,
+    const { trunkMaterialByKind, foliageMaterialByPreset, foliage2MaterialByPreset, sprigMaterialByShape,
         longLeafMaterial, palmFrondMaterial, longLeafGeo, palmFrondGeo, surfaceLeafGeo } = a;
 
     const rand = mulberry32(cfg.seed + seedOffset);
@@ -925,7 +1026,7 @@ export function buildProceduralTree(presetName, overrides = {}, seedOffset = 0) 
     if (domeGeos.length > 0) {
         const rawDomeGeo = mergeBufferGeometries(domeGeos);
         mergedDomeGeo = computeStylizedSmoothNormals(rawDomeGeo, 55, 0.22, topTrunk.y);
-        const foliageMesh = new THREE.Mesh(mergedDomeGeo, foliageMaterialByShape[leafShape]);
+        const foliageMesh = new THREE.Mesh(mergedDomeGeo, foliageMaterialByPreset[cfg.preset]);
         foliageMesh.castShadow = true;
         foliageMesh.receiveShadow = true;
         group.add(foliageMesh);
@@ -934,7 +1035,7 @@ export function buildProceduralTree(presetName, overrides = {}, seedOffset = 0) 
     let mergedDome2Geo = null;
     if (dome2Geos.length > 0) {
         mergedDome2Geo = computeStylizedSmoothNormals(mergeBufferGeometries(dome2Geos), 55, 0.22, topTrunk.y);
-        const foliage2Mesh = new THREE.Mesh(mergedDome2Geo, foliage2MaterialByShape[leafShape]);
+        const foliage2Mesh = new THREE.Mesh(mergedDome2Geo, foliage2MaterialByPreset[cfg.preset]);
         foliage2Mesh.castShadow = cfg.dome2Shadow !== false;
         foliage2Mesh.receiveShadow = true;
         group.add(foliage2Mesh);
@@ -962,6 +1063,27 @@ export function buildProceduralTree(presetName, overrides = {}, seedOffset = 0) 
 
         const dome1SurfaceOutset = facetSurfaceOutset(domeW, domeHEff, domeDepthEff);
         const dome2SurfaceOutset = facetSurfaceOutset(Math.round(domeW * 1.5), dome2HEff, dome2DepthEff);
+        // Kaan: "kubbelerin içte kalan yüzeylerinde yaprak olmasın ya da bu
+        // yapraklar yüzeye konsun" - every preset has multiple blobs (oak 3,
+        // pine 3, sakura 2, palm 5, willow 6, autumn 4), and they overlap
+        // their neighbours by design to read as one lumpy canopy. A leaf
+        // placed on blob A's own dome surface can land INSIDE blob B's
+        // volume - a facet that's buried in the overlap rather than resting
+        // on the canopy's true outer skin. Instead of rejecting those spots
+        // (which would just thin out the leaves exactly where the canopy
+        // looks fullest), push the candidate further out along its own
+        // outward normal and recheck, same idea as the dome-surface outset
+        // a few lines up but against every OTHER blob of the same layer
+        // rather than against the facet count.
+        const clearOfSiblingBlobs = (px, py, pz, dome, radiusMul) => {
+            for (const d of domeData) {
+                if (d === dome) continue;
+                const dx = px - d.cx, dy = (py - d.cy) / dome.squash, dz = pz - d.cz;
+                const rad = d.r * radiusMul * 0.97;
+                if (dx * dx + dy * dy + dz * dz < rad * rad) return false;
+            }
+            return true;
+        };
         const placeSurfaceLeaf = (idx, dome, radiusMul, lo, hi, rng, outset) => {
             const theta = rng() * Math.PI * 2;
             const r_phi = rng();
@@ -975,10 +1097,18 @@ export function buildProceduralTree(presetName, overrides = {}, seedOffset = 0) 
             const ny = Math.cos(phi);
             const nz = Math.sin(phi) * Math.sin(theta);
 
-            const rr = dome.r * radiusMul * outset;
-            const px = dome.cx + nx * rr;
-            const py = dome.cy + ny * rr * dome.squash;
-            const pz = dome.cz + nz * rr;
+            let rr = dome.r * radiusMul * outset;
+            let px = dome.cx + nx * rr;
+            let py = dome.cy + ny * rr * dome.squash;
+            let pz = dome.cz + nz * rr;
+            if (domeData.length > 1) {
+                for (let guard = 0; guard < 6 && !clearOfSiblingBlobs(px, py, pz, dome, radiusMul); guard++) {
+                    rr *= 1.12;
+                    px = dome.cx + nx * rr;
+                    py = dome.cy + ny * rr * dome.squash;
+                    pz = dome.cz + nz * rr;
+                }
+            }
 
             dummy.position.set(px, py, pz);
             dummy.lookAt(px + nx, py + ny * 0.65, pz + nz);

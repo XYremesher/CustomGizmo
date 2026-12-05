@@ -16907,7 +16907,13 @@ export function startGame(CharacterClass) {
     // point itself (scatterVoxelTrees' own avoid box), since a fresh build
     // (not a shape reload) does not get _voxelKeepPlayer's own guard.
     window.forestVoxelTreeBudget = 110;
+    // Kaan: "eski ağaçları kapat" - the real Tree.glb forest, off while the
+    // procedural trees (below) are the ones being looked at here. Toggle back
+    // on with window.oldForestTreesEnabled = true; nothing else about this
+    // level's build changed.
+    window.oldForestTreesEnabled = false;
     function scatterForestLinearVoxelTrees(tries = 0) {
+        if (!window.oldForestTreesEnabled) return;
         if (currentLevel !== 'local_forest_linear_voxel') return;
         if (!treeModel) { if (tries < 40) setTimeout(() => scatterForestLinearVoxelTrees(tries + 1), 500); return; }
         const mesh = voxelMeshBuilder.getMesh();
@@ -16932,7 +16938,11 @@ export function startGame(CharacterClass) {
     // touch the real Tree.glb forest at all (scatterForestLinearVoxelTrees above
     // is untouched). Toggle off with window.proceduralTreeExperiment = false.
     window.proceduralTreeExperiment = true;
-    window.proceduralTreeExperimentCount = 14;
+    // Kaan: "climb gamedeki ağaçları iyice arttır" - substantially more than the
+    // original 14. The clump placement loop below breaks cleanly once the
+    // level's two narrow side-lanes run out of room (CLUMP_GAP/MEMBER_GAP), so
+    // raising this just fills the level fuller rather than risking a stall.
+    window.proceduralTreeExperimentCount = 40;
     // Kaan: "daha pastel renklerde olması lazım, gövdeler çok koyu" - the generator's
     // own PRESETS colors stay untouched (that's Kaan's own tuned default, used by the
     // standalone tool), this washes them out just for the in-game decorative copies.
@@ -16963,51 +16973,107 @@ export function startGame(CharacterClass) {
         const px0 = char.group.position.x, pz0 = char.group.position.z;
         let placed = 0, attempts = 0;
         const placedPts = [];
-        while (placed < budget && attempts < budget * 25) {
-            attempts++;
-            // Scattered to either side of the walking lane (scatterVoxelTrees' own
-            // avoid box keeps the Tree.glb forest off a ~7.2-wide centre strip),
-            // not down the middle where the player actually walks.
-            const side = Math.random() < 0.5 ? -1 : 1;
-            const x = side * (4.2 + Math.random() * 3.2);
-            const z = THREE.MathUtils.lerp(box.min.z + 6, box.max.z - 6, Math.random());
-            if (Math.hypot(x - px0, z - pz0) < avoidGap) continue;
-            let tooClose = false;
-            for (const p of placedPts) if (Math.hypot(p.x - x, p.z - z) < 5) { tooClose = true; break; }
-            if (tooClose) continue;
 
-            rayDown.set(_tempVec1.set(x, box.max.y + 5, z), _downVec);
-            const hits = rayDown.intersectObject(mesh, true);
-            if (!hits.length || !hits[0].face) continue;
-            _voxelTreeNormal.copy(hits[0].face.normal).transformDirection(hits[0].object.matrixWorld);
-            if (_voxelTreeNormal.y < 0.5) continue;
-            const y = hits[0].point.y;
+        // Kaan: "ağaçları öbek öbek koy kendi tiplerindeki öbek karışıktaki
+        // çeşitleri al" - same pod-scatter idea as the standalone generator's
+        // own mixed-species cluster (regenerateScene's podAnchors): pick ONE
+        // species per clump, jitter 2-4 of that species tightly around one
+        // anchor, then pick a new anchor (and usually a new species) for the
+        // next clump - instead of every one of the 14 trees independently
+        // rolling its own random species and position.
+        const CLUMP_MIN = 2, CLUMP_MAX = 4;
+        const MEMBER_GAP = 2.2;   // members of the SAME clump may stand this close
+        const CLUMP_GAP = 6;      // different clumps stay at least this far apart
+        while (placed < budget && attempts < budget * 25) {
+            // Find one valid anchor point for the next clump, clear of other
+            // clumps' members and of the spawn point.
+            let anchor = null;
+            for (let a = 0; a < 20 && !anchor; a++) {
+                attempts++;
+                // Scattered to either side of the walking lane (scatterVoxelTrees'
+                // own avoid box keeps the Tree.glb forest off a ~7.2-wide centre
+                // strip), not down the middle where the player actually walks.
+                const side = Math.random() < 0.5 ? -1 : 1;
+                const ax = side * (4.2 + Math.random() * 3.2);
+                const az = THREE.MathUtils.lerp(box.min.z + 6, box.max.z - 6, Math.random());
+                if (Math.hypot(ax - px0, az - pz0) < avoidGap) continue;
+                let tooCloseToOtherClump = false;
+                for (const p of placedPts) if (Math.hypot(p.x - ax, p.z - az) < CLUMP_GAP) { tooCloseToOtherClump = true; break; }
+                if (tooCloseToOtherClump) continue;
+                anchor = { x: ax, z: az };
+            }
+            if (!anchor) break; // no room left for another clump
 
             const presetName = presetNames[Math.floor(Math.random() * presetNames.length)];
-            const seed = Math.floor(Math.random() * 9999) + 1;
-            // Kaan: "ağaçlar çok küçük 1.5 2 kat falan daha büyük olmalı" - same random
-            // spread as before, just scaled up ~1.7x on average (range lands ~1.45-2.1x).
-            const scale = (0.85 + Math.random() * 0.4) * 1.7;
             const basePreset = TREE_PRESETS[presetName];
-            const { group: treeGroup } = buildProceduralTree(presetName, {
-                seed,
+            const clumpColors = {
                 colorTop: pastelizeTreeColor(basePreset.colorTop, 0.75, 0.14),
                 colorBottom: pastelizeTreeColor(basePreset.colorBottom, 0.75, 0.12),
                 colorTrunk: pastelizeTreeColor(basePreset.colorTrunk, 0.60, 0.30),
-            });
-            treeGroup.position.set(x, y, z);
-            treeGroup.rotation.y = Math.random() * Math.PI * 2;
-            treeGroup.scale.setScalar(scale);
-            treeGroup.traverse(o => {
-                if (!o.isMesh) return;
-                o.receiveShadow = true;
-                // Visual-only: no raycast participation, no collidables entry.
-                o.raycast = () => {};
-            });
-            levelGroup.add(treeGroup);
-            _proceduralTreeDecor.push(treeGroup);
-            placedPts.push({ x, z });
-            placed++;
+            };
+            const clumpSize = Math.min(budget - placed, CLUMP_MIN + Math.floor(Math.random() * (CLUMP_MAX - CLUMP_MIN + 1)));
+
+            for (let m = 0; m < clumpSize && placed < budget && attempts < budget * 25; m++) {
+                attempts++;
+                const jAng = Math.random() * Math.PI * 2;
+                const jDist = Math.random() * 2.6;
+                const x = anchor.x + Math.cos(jAng) * jDist;
+                const z = anchor.z + Math.sin(jAng) * jDist;
+                if (Math.hypot(x - px0, z - pz0) < avoidGap) continue;
+                let tooClose = false;
+                for (const p of placedPts) if (Math.hypot(p.x - x, p.z - z) < MEMBER_GAP) { tooClose = true; break; }
+                if (tooClose) continue;
+
+                rayDown.set(_tempVec1.set(x, box.max.y + 5, z), _downVec);
+                const hits = rayDown.intersectObject(mesh, true);
+                if (!hits.length || !hits[0].face) continue;
+                _voxelTreeNormal.copy(hits[0].face.normal).transformDirection(hits[0].object.matrixWorld);
+                if (_voxelTreeNormal.y < 0.5) continue;
+                const y = hits[0].point.y;
+
+                // Kaan: "minimum sizı biraz büyütebilirsin. maxı da." - nudged up
+                // from the original 0.85-1.25 to 1.0-1.5.
+                const scale = 1.0 + Math.random() * 0.5;
+                // NOT randomizing seed - Kaan: "tepesiz olan çamlardan alma" (some
+                // random seeds built a pine with no visible crown). Each preset's
+                // own seed is the exact one he hand-tuned and checked in the
+                // standalone tool (Trees/NewPreset.json), so every tree STARTS
+                // from that validated shape - position/rotation/scale vary per
+                // spawn, color per clump.
+                // Kaan: "türün 3ü de aynı model" (said about the generator's own
+                // gallery, same underlying cause here) - seedOffset alone only
+                // reshuffles tiny internal jitter, not enough to tell two trees
+                // of the same clump apart. First pass gave every member but the
+                // first a +-18% height/canopy nudge and it STILL read as one
+                // tree repeated ("hepsinden yine tek tip var") - at in-game
+                // walking distance that's inside the noise floor of the random
+                // per-member group `scale` (1.0-1.5) sitting right next to it.
+                // Widened a lot and given to EVERY member including the first
+                // (so even a 2-tree clump reads as two individuals, not "the
+                // exact preset" next to "a slightly tweaked one"), and reaching
+                // further into the shape - canopyScale and bend are the two
+                // params that change the SILHOUETTE rather than just resizing
+                // the same outline.
+                const memberOverrides = Object.assign({}, clumpColors);
+                memberOverrides.height = +(basePreset.height * (0.62 + Math.random() * 0.76)).toFixed(2);
+                memberOverrides.canopyScale = +(basePreset.canopyScale * (0.6 + Math.random() * 0.8)).toFixed(2);
+                memberOverrides.bend = +Math.max(0, basePreset.bend + (Math.random() - 0.5) * 0.5).toFixed(2);
+                memberOverrides.squash = +(basePreset.squash * (0.75 + Math.random() * 0.5)).toFixed(2);
+                const { group: treeGroup } = buildProceduralTree(presetName, memberOverrides, m * 1000);
+                treeGroup.position.set(x, y, z);
+                treeGroup.rotation.y = Math.random() * Math.PI * 2;
+                treeGroup.scale.setScalar(scale);
+                treeGroup.traverse(o => {
+                    if (!o.isMesh) return;
+                    o.receiveShadow = true;
+                    // Visual-only: no raycast participation, no collidables entry.
+                    o.raycast = () => {};
+                });
+                levelGroup.add(treeGroup);
+                _proceduralTreeDecor.push(treeGroup);
+                placedPts.push({ x, z });
+                placed++;
+            }
         }
     }
 

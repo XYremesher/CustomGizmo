@@ -70,6 +70,9 @@
             <button id="btn-cluster" class="px-2.5 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/70 text-[11px] font-medium transition shadow-lg flex items-center gap-1" title="Aynı ayarların farklı tohumlardaki varyasyonları">
                 <span>🍀</span><span>Öbek</span>
             </button>
+            <button id="btn-gallery" class="px-2.5 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/70 text-[11px] font-medium transition shadow-lg flex items-center gap-1" title="6 türün hepsinden, kendi kayıtlı ayarlarıyla, 3'er tohum varyasyonu">
+                <span>🖼️</span><span>Türler x3</span>
+            </button>
             <button id="btn-random" class="px-2.5 py-1.5 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-[11px] font-semibold transition shadow-lg flex items-center gap-1">
                 <span>🎲</span><span>Rastgele</span>
             </button>
@@ -1007,6 +1010,7 @@
         wireframe: false,
         forestMode: false,
         clusterMode: false,
+        galleryMode: false,
         forestClumps: 1,
         clusterCount: 6,
         clusterMixedTypes: false
@@ -1037,17 +1041,17 @@
     const BARK_KIND_BY_PRESET = { oak: 'furrow', pine: 'scale', sakura: 'smooth', palm: 'ring', willow: 'groove', autumn: 'furrow' };
 
     const PRESETS = {
-        oak:    { seed: 519, foliageMode: 'blob',   height: 3,   radius: 0.62, bend: 0.1,  branches: 0, blobs: 3, canopyScale: 2.00, squash: 0.74, domeDepth: 0.72, domeLift: 0,     domeBottom: 0,    domeBranchPull: 1,    dome2Depth: 0.22, dome2Bottom: 0,    dome2Scale: 1.02, dome2Hollow: 0.80, dome2TexScale: 2.3, dome2FringeGap: 3.3, dome2FringeTilt: 0.9,  dome2Shadow: false, texScale: 1.0, fringeGap: 3.0, fringeTilt: 0.0,  leafRot: 0.2, leafDistrib: 0.0, leafCards: 75,  cardScale: 0.67, twigCards: 0,  twigScale: 1.00, colorTop: '#5aa469', colorBottom: '#245943', colorTrunk: '#6b3e2e' },
-        pine:   { seed: 649, foliageMode: 'hybrid', height: 7.5, radius: 0.42, bend: 0.61, branches: 0, blobs: 1, canopyScale: 2.00, squash: 1.08, domeDepth: 0.58, domeLift: -0.7,  domeBottom: 0.2,  domeBranchPull: 0,    dome2Depth: 0.28, dome2Bottom: 0.25, dome2Scale: 1.03, dome2Hollow: 0.45, dome2TexScale: 1.4, dome2FringeGap: 1.4, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 2.0, fringeGap: 1.5, fringeTilt: 0.1,  leafRot: 0.7, leafDistrib: 1.0, leafCards: 40,  cardScale: 0.79, twigCards: 0,  twigScale: 0.52, colorTop: '#3d8259', colorBottom: '#193d2e', colorTrunk: '#523224' },
-        sakura: { seed: 455, foliageMode: 'blob',   height: 2.9, radius: 0.22, bend: 0.2,  branches: 5, blobs: 2, canopyScale: 1.43, squash: 0.54, domeDepth: 0.76, domeLift: -0.3,  domeBottom: 0.2,  domeBranchPull: 1,    dome2Depth: 0.54, dome2Bottom: 0.8,  dome2Scale: 1.04, dome2Hollow: 0.45, dome2TexScale: 3.0, dome2FringeGap: 4.4, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 1.0, fringeGap: 3.0, fringeTilt: -0.2, leafRot: 1.2, leafDistrib: 0.0, leafCards: 140, cardScale: 0.57, twigCards: 0,  twigScale: 0.60, colorTop: '#f48fb1', colorBottom: '#ad3b67', colorTrunk: '#4e3636' },
+        oak:    { seed: 652, foliageMode: 'blob',   height: 3.3, radius: 0.30, bend: 0.44, branches: 2, blobs: 3, canopyScale: 1.30, squash: 0.83, domeDepth: 0.72, domeLift: 0,     domeBottom: 0,    domeBranchPull: 1,    dome2Depth: 0.22, dome2Bottom: 0,    dome2Scale: 1.02, dome2Hollow: 0.80, dome2TexScale: 2.3, dome2FringeGap: 3.3, dome2FringeTilt: 0.9,  dome2Shadow: false, texScale: 1.0, fringeGap: 3.0, fringeTilt: 0.0,  leafRot: 0.2, leafDistrib: 0.0, leafCards: 75,  cardScale: 0.67, twigCards: 0,  twigScale: 1.00, colorTop: '#5aa469', colorBottom: '#245943', colorTrunk: '#6b3e2e' },
+        pine:   { seed: 651, foliageMode: 'hybrid', height: 5.2, radius: 0.32, bend: 0.53, branches: 3, blobs: 3, canopyScale: 1.40, squash: 1.02, domeDepth: 0.62, domeLift: -0.2,  domeBottom: 0.35, domeBranchPull: 0.1,  dome2Depth: 0.58, dome2Bottom: 0.8,  dome2Scale: 1.09, dome2Hollow: 0.35, dome2TexScale: 1.3, dome2FringeGap: 1.4, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 2.0, fringeGap: 1.5, fringeTilt: 0.1,  leafRot: 0.7, leafDistrib: 1.0, leafCards: 40,  cardScale: 0.79, twigCards: 0,  twigScale: 0.52, colorTop: '#3d8259', colorBottom: '#193d2e', colorTrunk: '#523224' },
+        sakura: { seed: 455, foliageMode: 'blob',   height: 2.9, radius: 0.22, bend: 0.2,  branches: 5, blobs: 2, canopyScale: 1.43, squash: 0.54, domeDepth: 0.76, domeLift: -0.3,  domeBottom: 0.2,  domeBranchPull: 1,    dome2Depth: 0.54, dome2Bottom: 0.8,  dome2Scale: 1.04, dome2Hollow: 0.45, dome2TexScale: 2.1, dome2FringeGap: 4.4, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 1.0, fringeGap: 3.0, fringeTilt: -0.2, leafRot: 1.2, leafDistrib: 0.0, leafCards: 140, cardScale: 0.57, twigCards: 0,  twigScale: 0.60, colorTop: '#f48fb1', colorBottom: '#ad3b67', colorTrunk: '#4e3636' },
         // Palm'ın branches:2'si foliageMode 'cards' olduğu için buildTree'de hep 0'a
         // zorlanıyor (bkz. "cards trees are a bare trunk" yorumu) - ölü veri, zararsız.
         palm:   { seed: 403, foliageMode: 'cards',  height: 7.5, radius: 0.30, bend: 0.55, branches: 2, blobs: 5, canopyScale: 1.55, squash: 0.65, domeDepth: 0.76, domeLift: 0,     domeBottom: 0,    domeBranchPull: 0.65, dome2Depth: 0,    dome2Bottom: 0.8,  dome2Scale: 1.06, dome2Hollow: 0.90, dome2TexScale: 1.0, dome2FringeGap: 1.0, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 1.0, fringeGap: 1.0, fringeTilt: 0.0,  leafRot: 0.9, leafDistrib: 0.0, leafCards: 15,  cardScale: 0.31, twigCards: 8,  twigScale: 0.78, colorTop: '#6ab04c', colorBottom: '#2d5a27', colorTrunk: '#7c583c' },
         // Willow's "twigCards" are now long hanging leaves (willow-only), not a branch card.
-        willow: { seed: 969, foliageMode: 'hybrid', height: 5,   radius: 0.37, bend: 0.31, branches: 3, blobs: 6, canopyScale: 1.40, squash: 0.87, domeDepth: 0.92, domeLift: -0.6,  domeBottom: 0.65, domeBranchPull: 1,    dome2Depth: 0.92, dome2Bottom: 1.45, dome2Scale: 1.00, dome2Hollow: 0.60, dome2TexScale: 2.5, dome2FringeGap: 2.7, dome2FringeTilt: -0.1, dome2Shadow: true,  texScale: 1.2, fringeGap: 1.9, fringeTilt: 0.0,  leafRot: 2.5, leafDistrib: 0.0, leafCards: 50,  cardScale: 0.85, twigCards: 80, twigScale: 1.00, colorTop: '#78b159', colorBottom: '#356634', colorTrunk: '#5c4433' },
+        willow: { seed: 969, foliageMode: 'hybrid', height: 5,   radius: 0.37, bend: 0.31, branches: 2, blobs: 6, canopyScale: 1.40, squash: 0.87, domeDepth: 0.92, domeLift: -0.6,  domeBottom: 0.65, domeBranchPull: 1,    dome2Depth: 0.92, dome2Bottom: 1.45, dome2Scale: 1.00, dome2Hollow: 0.60, dome2TexScale: 2.5, dome2FringeGap: 2.7, dome2FringeTilt: -0.1, dome2Shadow: true,  texScale: 1.2, fringeGap: 1.9, fringeTilt: 0.0,  leafRot: 2.5, leafDistrib: 0.0, leafCards: 50,  cardScale: 0.85, twigCards: 80, twigScale: 1.00, colorTop: '#78b159', colorBottom: '#356634', colorTrunk: '#5c4433' },
         // Autumn moved off 'cards' mode onto a dome ('blob'), now that it gets its own
         // maple-leaf shape there instead of the branch cards it used to lean on.
-        autumn: { seed: 107, foliageMode: 'blob',   height: 5,   radius: 0.32, bend: 0.34, branches: 5, blobs: 1, canopyScale: 1.75, squash: 1.11, domeDepth: 0.88, domeLift: -1.45, domeBottom: 0.55, domeBranchPull: 0.65, dome2Depth: 0.92, dome2Bottom: 1.3,  dome2Scale: 1.02, dome2Hollow: 0.30, dome2TexScale: 1.7, dome2FringeGap: 3.1, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 2.2, fringeGap: 1.6, fringeTilt: 1.5,  leafRot: 1.1, leafDistrib: 0.0, leafCards: 140, cardScale: 1.19, twigCards: 0,  twigScale: 0.51, colorTop: '#e67e22', colorBottom: '#8e2818', colorTrunk: '#593728' }
+        autumn: { seed: 962, foliageMode: 'blob',   height: 4.5, radius: 0.28, bend: 0.17, branches: 2, blobs: 4, canopyScale: 2.15, squash: 0.96, domeDepth: 0.88, domeLift: -1.5,  domeBottom: 0.55, domeBranchPull: 0.65, dome2Depth: 0.92, dome2Bottom: 1.3,  dome2Scale: 1.02, dome2Hollow: 0.30, dome2TexScale: 1.7, dome2FringeGap: 3.1, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 2.2, fringeGap: 1.6, fringeTilt: 1.5,  leafRot: 1.1, leafDistrib: 0.0, leafCards: 140, cardScale: 1.19, twigCards: 0,  twigScale: 0.51, colorTop: '#e67e22', colorBottom: '#8e2818', colorTrunk: '#593728' }
     };
 
     // Per-tree edits, kept as a DIFF against PRESETS and saved to localStorage, so
@@ -1844,6 +1848,22 @@
 
             const dome1SurfaceOutset = facetSurfaceOutset(domeW, domeHEff, domeDepthEff);
             const dome2SurfaceOutset = facetSurfaceOutset(Math.round(domeW * 1.5), dome2HEff, dome2DepthEff);
+            // Kaan: "kubbelerin içte kalan yüzeylerinde yaprak olmasın ya da bu
+            // yapraklar yüzeye konsun" - multi-blob canopies overlap their
+            // neighbours by design, so a leaf placed on blob A's own dome
+            // surface can land INSIDE blob B's volume. Push it further out
+            // along its own outward normal and recheck against every OTHER
+            // blob of the same layer, instead of thinning out the leaves
+            // exactly where the canopy looks fullest.
+            const clearOfSiblingBlobs = (px, py, pz, dome, radiusMul) => {
+                for (const d of domeData) {
+                    if (d === dome) continue;
+                    const dx = px - d.cx, dy = (py - d.cy) / dome.squash, dz = pz - d.cz;
+                    const rad = d.r * radiusMul * 0.97;
+                    if (dx * dx + dy * dy + dz * dz < rad * rad) return false;
+                }
+                return true;
+            };
             const placeSurfaceLeaf = (idx, dome, radiusMul, lo, hi, rng, outset) => {
                 const theta = rng() * Math.PI * 2;
                 const r_phi = rng();
@@ -1857,10 +1877,18 @@
                 const ny = Math.cos(phi);
                 const nz = Math.sin(phi) * Math.sin(theta);
 
-                const rr = dome.r * radiusMul * outset;
-                const px = dome.cx + nx * rr;
-                const py = dome.cy + ny * rr * dome.squash;
-                const pz = dome.cz + nz * rr;
+                let rr = dome.r * radiusMul * outset;
+                let px = dome.cx + nx * rr;
+                let py = dome.cy + ny * rr * dome.squash;
+                let pz = dome.cz + nz * rr;
+                if (domeData.length > 1) {
+                    for (let guard = 0; guard < 6 && !clearOfSiblingBlobs(px, py, pz, dome, radiusMul); guard++) {
+                        rr *= 1.12;
+                        px = dome.cx + nx * rr;
+                        py = dome.cy + ny * rr * dome.squash;
+                        pz = dome.cz + nz * rr;
+                    }
+                }
 
                 dummy.position.set(px, py, pz);
                 dummy.lookAt(px + nx, py + ny * 0.65, pz + nz);
@@ -2018,7 +2046,52 @@
 
         const grassZones = [];
 
-        if (state.clusterMode && !state.forestMode) {
+        if (state.galleryMode) {
+            // Kaan: "her ağaç türünden 3'er varyasyon koy buraya" - all 6 species
+            // side by side, 3 seed variations each, using each preset's OWN saved
+            // settings exactly as effectivePreset() returns them (presetEdits
+            // included) - NOT overlaid with GLOBAL_STYLE_KEYS from the currently
+            // active tree, unlike forest/cluster. The point here is to review
+            // what every species actually has saved (its own oya/texScale/2nd
+            // kubbe), not tint everything with whichever tree happens to be open.
+            const typeKeys = Object.keys(PRESETS);
+            const spacingX = 4.2, spacingZ = 3.6;
+            let sumTris = 0, sumDraws = 0;
+            typeKeys.forEach((pKey, col) => {
+                const basePreset = effectivePreset(pKey);
+                for (let v = 0; v < 3; v++) {
+                    const cfg = Object.assign({}, basePreset, { preset: pKey });
+                    // Kaan: "türün 3ü de aynı model" - buildTree's own seedOffset
+                    // only reshuffles SMALL internal jitter (±0.07 dome position
+                    // noise, leaf scatter pattern), not enough to read as a
+                    // different tree at a glance, especially zoomed out here. The
+                    // first copy (v=0) stays the EXACT saved preset as a
+                    // reference; the other two get a real, fixed variation on
+                    // height/canopy/bend/squash - independent of the clusterRanges
+                    // sliders, which may well be all zero - so this always shows
+                    // visible variety regardless of slider state.
+                    const varRand = mulberry32(basePreset.seed + v * 7919 + 4242);
+                    if (v > 0) {
+                        cfg.height = +(cfg.height * (0.82 + varRand() * 0.36)).toFixed(2);
+                        cfg.canopyScale = +(cfg.canopyScale * (0.82 + varRand() * 0.36)).toFixed(2);
+                        cfg.bend = +Math.max(0, cfg.bend + (varRand() - 0.5) * 0.3).toFixed(2);
+                        cfg.squash = +(cfg.squash * (0.9 + varRand() * 0.2)).toFixed(2);
+                    }
+                    const t = buildTree(v * 1000, cfg);
+                    t.group.rotation.y = varRand() * Math.PI * 2;
+                    const gx = (col - (typeKeys.length - 1) / 2) * spacingX;
+                    const gz = (v - 1) * spacingZ;
+                    t.group.position.set(gx, 0, gz);
+                    forestRoot.add(t.group);
+                    activeTrees.push(t);
+                    sumTris += t.tris;
+                    sumDraws += t.group.children.length;
+                    grassZones.push({ x: gx, z: gz, r: trunkFootprintRadius(cfg) });
+                }
+            });
+            document.getElementById('stat-tris').textContent = sumTris.toLocaleString();
+            document.getElementById('stat-calls').textContent = sumDraws;
+        } else if (state.clusterMode && !state.forestMode) {
             // Öbek: merkez ağaç tam ayarlarla, çevre ağaçlar clusterRanges kadar sapıyor.
             // clusterMixedTypes açıksa her çevre ağaç farklı bir türe atanıyor, ama
             // GLOBAL_STYLE_KEYS (oya/2. kubbe gibi ince ayarlar) hep aktif ağaçtan gelir.
@@ -2516,24 +2589,36 @@
 
         const forestBtn = document.getElementById('btn-forest');
         const clusterBtn = document.getElementById('btn-cluster');
+        const galleryBtn = document.getElementById('btn-gallery');
         function syncModeButtons() {
             forestBtn.classList.toggle('border-emerald-400', state.forestMode);
             forestBtn.classList.toggle('text-emerald-300', state.forestMode);
             clusterBtn.classList.toggle('border-emerald-400', state.clusterMode);
             clusterBtn.classList.toggle('text-emerald-300', state.clusterMode);
-            camDist = (state.forestMode || state.clusterMode) ? 15.5 : 9.5;
+            galleryBtn.classList.toggle('border-emerald-400', state.galleryMode);
+            galleryBtn.classList.toggle('text-emerald-300', state.galleryMode);
+            camDist = state.galleryMode ? 24 : (state.forestMode || state.clusterMode) ? 15.5 : 9.5;
             updateCamera();
             syncClusterVarSliders();
         }
 
         forestBtn.addEventListener('click', () => {
             state.forestMode = !state.forestMode;
+            if (state.forestMode) state.galleryMode = false;
             syncModeButtons();
             regenerateScene();
         });
 
         clusterBtn.addEventListener('click', () => {
             state.clusterMode = !state.clusterMode;
+            if (state.clusterMode) state.galleryMode = false;
+            syncModeButtons();
+            regenerateScene();
+        });
+
+        galleryBtn.addEventListener('click', () => {
+            state.galleryMode = !state.galleryMode;
+            if (state.galleryMode) { state.forestMode = false; state.clusterMode = false; }
             syncModeButtons();
             regenerateScene();
         });
