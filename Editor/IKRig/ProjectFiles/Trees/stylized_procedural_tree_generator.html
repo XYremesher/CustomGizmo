@@ -1,0 +1,2678 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Stylized Procedural Tree Generator (Three.js)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            background-color: #0f172a;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+            touch-action: none;
+        }
+        ::-webkit-scrollbar { width: 5px; }
+        ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.4); }
+        ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 9999px; }
+        input[type="range"] { accent-color: #34d399; }
+        .cluster-var { display: none; }
+        .forest-mode-only { display: none; }
+        .cluster-mode-only { display: none; }
+    </style>
+</head>
+<body class="text-slate-100 antialiased">
+
+    <div id="canvas-container"></div>
+
+    <!-- Sol Üst Bilgi & İstatistik Kartı -->
+    <div class="absolute top-3 left-3 flex flex-col gap-2 pointer-events-none z-10 max-w-[65vw]">
+        <div class="bg-slate-900/80 backdrop-blur-md border border-slate-700/70 rounded-2xl px-3.5 py-2.5 shadow-xl pointer-events-auto">
+            <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                <h1 class="text-xs sm:text-sm font-bold tracking-tight text-white">Stylized Tree Gen</h1>
+            </div>
+            <p class="text-[10px] text-slate-400 mt-0.5 hidden sm:block">Ghibli/BotW Stilize & Dal Kartı Hibrit</p>
+            <div class="mt-2 pt-1.5 border-t border-slate-700/60 grid grid-cols-3 gap-2 text-[10px]">
+                <div>
+                    <span class="text-slate-400 block">Üçgen</span>
+                    <span id="stat-tris" class="font-semibold text-emerald-400">0</span>
+                </div>
+                <div>
+                    <span class="text-slate-400 block">Draw Call</span>
+                    <span id="stat-calls" class="font-semibold text-sky-400">3</span>
+                </div>
+                <div>
+                    <span class="text-slate-400 block">FPS</span>
+                    <span id="stat-fps" class="font-semibold text-amber-400">60</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Hızlı Görünüm Butonları -->
+        <div class="flex flex-wrap gap-1.5 pointer-events-auto">
+            <button id="btn-wireframe" class="px-2.5 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/70 text-[11px] font-medium transition shadow-lg flex items-center gap-1">
+                <span>🕸️</span><span>Tel Kafes</span>
+            </button>
+            <button id="btn-forest" class="px-2.5 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/70 text-[11px] font-medium transition shadow-lg flex items-center gap-1">
+                <span>🌲</span><span>Orman</span>
+            </button>
+            <button id="btn-cluster" class="px-2.5 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/70 text-[11px] font-medium transition shadow-lg flex items-center gap-1" title="Aynı ayarların farklı tohumlardaki varyasyonları">
+                <span>🍀</span><span>Öbek</span>
+            </button>
+            <button id="btn-random" class="px-2.5 py-1.5 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-[11px] font-semibold transition shadow-lg flex items-center gap-1">
+                <span>🎲</span><span>Rastgele</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Menü Açma Butonu (Panel kapalıyken görünür) -->
+    <button id="open-panel" class="hidden fixed bottom-4 right-4 md:top-4 md:bottom-auto z-20 px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-2xl border border-emerald-400/40 flex items-center gap-1.5 transition">
+        <span>⚙️</span><span>Ayarlar</span>
+    </button>
+
+    <!-- Kontrol Paneli (Mobilde altta, masaüstünde sağda) -->
+    <div id="control-panel" class="fixed bottom-3 left-3 right-3 h-[46vh] md:h-auto md:left-auto md:top-3 md:right-3 md:bottom-3 md:w-64 bg-slate-950/95 backdrop-blur-md border border-slate-700/70 rounded-2xl shadow-2xl flex flex-col overflow-hidden transition-transform duration-300 z-20">
+        <!-- Panel Başlık -->
+        <div class="px-3.5 py-2.5 border-b border-slate-700/70 flex items-center justify-between bg-slate-800/40 shrink-0">
+            <span class="text-xs font-semibold text-slate-200 tracking-wide uppercase">Ağaç Parametreleri</span>
+            <button id="toggle-panel" class="text-slate-300 hover:text-white text-xs px-2.5 py-1 rounded-lg bg-slate-700/60 hover:bg-slate-700 transition" title="Paneli Gizle">
+                Gizle ✕
+            </button>
+        </div>
+
+        <!-- Kaydırılabilir Parametre Alanı -->
+        <div class="p-3 overflow-y-auto space-y-3 text-xs flex-1">
+            <!-- Orman / Öbek Büyüklüğü -->
+            <div class="forest-mode-only">
+                <div class="flex justify-between mb-0.5">
+                    <span class="text-slate-300">Orman Öbek Sayısı</span>
+                    <span id="val-forestClumps" class="text-slate-400 font-mono">1</span>
+                </div>
+                <input id="inp-forestClumps" type="range" min="1" max="4" step="1" value="1" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+            </div>
+            <div class="cluster-mode-only space-y-2">
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Öbek Ağaç Sayısı</span>
+                        <span id="val-clusterCount" class="text-slate-400 font-mono">6</span>
+                    </div>
+                    <input id="inp-clusterCount" type="range" min="4" max="15" step="1" value="6" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div class="flex items-center justify-between">
+                    <span class="text-slate-300">Öbekte Farklı Türler</span>
+                    <input id="chk-clusterMixedTypes" type="checkbox" class="w-4 h-4 accent-emerald-500 cursor-pointer">
+                </div>
+            </div>
+            <!-- Ağaç Türü Şablonları -->
+            <div>
+                <label class="block text-slate-300 font-medium mb-1.5">Ağaç Türü</label>
+                <div class="grid grid-cols-3 gap-1">
+                    <button data-preset="oak" class="preset-btn active-preset py-1.5 px-1.5 rounded-lg bg-emerald-600 text-white font-medium text-[11px] transition">🌳 Meşe</button>
+                    <button data-preset="pine" class="preset-btn py-1.5 px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-[11px] transition">🌲 Çam</button>
+                    <button data-preset="sakura" class="preset-btn py-1.5 px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-[11px] transition">🌸 Sakura</button>
+                    <button data-preset="palm" class="preset-btn py-1.5 px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-[11px] transition">🌴 Palmiye</button>
+                    <button data-preset="willow" class="preset-btn py-1.5 px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-[11px] transition">🌿 Söğüt</button>
+                    <button data-preset="autumn" class="preset-btn py-1.5 px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-[11px] transition">🍂 Hazan</button>
+                </div>
+            </div>
+
+            <!-- Yaprak Tekniği Modu -->
+            <div class="pt-2 border-t border-slate-800">
+                <label class="block text-slate-300 font-medium mb-1.5">Yaprak Tekniği</label>
+                <div class="grid grid-cols-3 gap-1">
+                    <button data-foliagemode="blob" class="fmode-btn py-1 px-1.5 rounded-lg bg-emerald-600 text-white font-medium text-[10px] transition">Kubbe</button>
+                    <button data-foliagemode="hybrid" class="fmode-btn py-1 px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-[10px] transition">Hibrit</button>
+                    <button data-foliagemode="cards" class="fmode-btn py-1 px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-[10px] transition">Dal Kartı</button>
+                </div>
+            </div>
+
+            <!-- Seed -->
+            <div class="pt-2 border-t border-slate-800">
+                <div class="flex justify-between mb-1">
+                    <span class="text-slate-300 font-medium">Tohum (Seed)</span>
+                    <span id="val-seed" class="text-emerald-400 font-mono">104</span>
+                </div>
+                <input id="inp-seed" type="range" min="1" max="999" value="104" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+            </div>
+
+            <!-- Gövde Parametreleri -->
+            <div class="space-y-2 pt-2 border-t border-slate-800">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Gövde & Dallar</span>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Gövde Yüksekliği</span>
+                        <span id="val-height" class="text-slate-400 font-mono">3.4</span>
+                    </div>
+                    <input id="inp-height" type="range" min="1.5" max="7.5" step="0.1" value="3.4" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                    <div class="cluster-var mt-0.5">
+                        <div class="flex justify-between"><span class="text-slate-500 italic text-[10px]">± Varyans</span><span id="val-heightVar" class="text-slate-500 font-mono text-[10px]">0</span></div>
+                        <input id="inp-heightVar" type="range" min="0" max="1.5" step="0.1" value="0" class="w-full h-1 bg-slate-600 rounded-lg cursor-pointer">
+                    </div>
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Gövde Kalınlığı</span>
+                        <span id="val-radius" class="text-slate-400 font-mono">0.42</span>
+                    </div>
+                    <input id="inp-radius" type="range" min="0.12" max="1.1" step="0.02" value="0.42" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                    <div class="cluster-var mt-0.5">
+                        <div class="flex justify-between"><span class="text-slate-500 italic text-[10px]">± Varyans</span><span id="val-radiusVar" class="text-slate-500 font-mono text-[10px]">0</span></div>
+                        <input id="inp-radiusVar" type="range" min="0" max="0.2" step="0.01" value="0" class="w-full h-1 bg-slate-600 rounded-lg cursor-pointer">
+                    </div>
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Kıvrım / Eğim</span>
+                        <span id="val-bend" class="text-slate-400 font-mono">0.25</span>
+                    </div>
+                    <input id="inp-bend" type="range" min="0" max="1.2" step="0.05" value="0.25" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                    <div class="cluster-var mt-0.5">
+                        <div class="flex justify-between"><span class="text-slate-500 italic text-[10px]">± Varyans</span><span id="val-bendVar" class="text-slate-500 font-mono text-[10px]">0</span></div>
+                        <input id="inp-bendVar" type="range" min="0" max="0.4" step="0.05" value="0" class="w-full h-1 bg-slate-600 rounded-lg cursor-pointer">
+                    </div>
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Yan Dal Sayısı</span>
+                        <span id="val-branches" class="text-slate-400 font-mono">3</span>
+                    </div>
+                    <input id="inp-branches" type="range" min="0" max="8" step="1" value="3" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+            </div>
+
+            <!-- Taç / Yaprak Kubbeleri -->
+            <div class="space-y-2 pt-2 border-t border-slate-800">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Taç & Yaprak Kartları</span>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Kubbe Sayısı</span>
+                        <span id="val-blobs" class="text-slate-400 font-mono">4</span>
+                    </div>
+                    <input id="inp-blobs" type="range" min="1" max="9" step="1" value="4" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Taç Genişliği</span>
+                        <span id="val-canopyScale" class="text-slate-400 font-mono">1.85</span>
+                    </div>
+                    <input id="inp-canopyScale" type="range" min="0.8" max="3.4" step="0.05" value="1.85" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                    <div class="cluster-var mt-0.5">
+                        <div class="flex justify-between"><span class="text-slate-500 italic text-[10px]">± Varyans</span><span id="val-canopyScaleVar" class="text-slate-500 font-mono text-[10px]">0</span></div>
+                        <input id="inp-canopyScaleVar" type="range" min="0" max="0.6" step="0.05" value="0" class="w-full h-1 bg-slate-600 rounded-lg cursor-pointer">
+                    </div>
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Kubbe Basıklığı</span>
+                        <span id="val-squash" class="text-slate-400 font-mono">0.78</span>
+                    </div>
+                    <input id="inp-squash" type="range" min="0.4" max="1.6" step="0.02" value="0.78" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                    <div class="cluster-var mt-0.5">
+                        <div class="flex justify-between"><span class="text-slate-500 italic text-[10px]">± Varyans</span><span id="val-squashVar" class="text-slate-500 font-mono text-[10px]">0</span></div>
+                        <input id="inp-squashVar" type="range" min="0" max="0.3" step="0.02" value="0" class="w-full h-1 bg-slate-600 rounded-lg cursor-pointer">
+                    </div>
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Kubbe Derinliği</span>
+                        <span id="val-domeDepth" class="text-slate-400 font-mono">0.78</span>
+                    </div>
+                    <input id="inp-domeDepth" type="range" min="0.58" max="0.92" step="0.02" value="0.78" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Kubbe Yüksekliği (taşıma)</span>
+                        <span id="val-domeLift" class="text-slate-400 font-mono">0</span>
+                    </div>
+                    <input id="inp-domeLift" type="range" min="-1.5" max="3" step="0.05" value="0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Kubbe Alt Kesimi</span>
+                        <span id="val-domeBottom" class="text-slate-400 font-mono">0</span>
+                    </div>
+                    <input id="inp-domeBottom" type="range" min="0" max="1.6" step="0.05" value="0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Kubbe - Dal Ucu Çekimi</span>
+                        <span id="val-domeBranchPull" class="text-slate-400 font-mono">0.65</span>
+                    </div>
+                    <input id="inp-domeBranchPull" type="range" min="0" max="1" step="0.05" value="0.65" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">2. Kubbe Derinliği (0 = kapalı)</span>
+                        <span id="val-dome2Depth" class="text-slate-400 font-mono">0</span>
+                    </div>
+                    <input id="inp-dome2Depth" type="range" min="0" max="0.92" step="0.02" value="0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">2. Kubbe Alt Kesimi</span>
+                        <span id="val-dome2Bottom" class="text-slate-400 font-mono">0.8</span>
+                    </div>
+                    <input id="inp-dome2Bottom" type="range" min="0" max="1.6" step="0.05" value="0.8" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">2. Kubbe Boyutu (&gt;1 üstte)</span>
+                        <span id="val-dome2Scale" class="text-slate-400 font-mono">1.06</span>
+                    </div>
+                    <input id="inp-dome2Scale" type="range" min="0.85" max="1.3" step="0.01" value="1.06" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">1. Kubbeyi Oy (0 = kapalı)</span>
+                        <span id="val-dome2Hollow" class="text-slate-400 font-mono">0.9</span>
+                    </div>
+                    <input id="inp-dome2Hollow" type="range" min="0" max="1" step="0.05" value="0.9" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">2. Kubbe Doku Çarpanı (1.'ye göre)</span>
+                        <span id="val-dome2TexScale" class="text-slate-400 font-mono">1</span>
+                    </div>
+                    <input id="inp-dome2TexScale" type="range" min="0.3" max="4.0" step="0.1" value="1.0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">2. Kubbe Oya Aralığı</span>
+                        <span id="val-dome2FringeGap" class="text-slate-400 font-mono">1</span>
+                    </div>
+                    <input id="inp-dome2FringeGap" type="range" min="0.4" max="5" step="0.1" value="1.0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">2. Kubbe Oya Eğim Açısı</span>
+                        <span id="val-dome2FringeTilt" class="text-slate-400 font-mono">0</span>
+                    </div>
+                    <input id="inp-dome2FringeTilt" type="range" min="-1.5" max="1.5" step="0.1" value="0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div class="flex items-center justify-between pt-0.5">
+                    <span class="text-slate-300">2. Kubbe Gölgesi</span>
+                    <input id="chk-dome2Shadow" type="checkbox" checked class="w-4 h-4 accent-emerald-500 cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Doku Boyutu</span>
+                        <span id="val-texScale" class="text-slate-400 font-mono">1.0</span>
+                    </div>
+                    <input id="inp-texScale" type="range" min="0.5" max="2.2" step="0.1" value="1.0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Oya Yaprak Aralığı</span>
+                        <span id="val-fringeGap" class="text-slate-400 font-mono">1.0</span>
+                    </div>
+                    <input id="inp-fringeGap" type="range" min="0.4" max="5" step="0.1" value="1.0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Oya Eğim Açısı</span>
+                        <span id="val-fringeTilt" class="text-slate-400 font-mono">0</span>
+                    </div>
+                    <input id="inp-fringeTilt" type="range" min="-1.5" max="1.5" step="0.1" value="0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Yaprak Dönüş Rastgeleliği</span>
+                        <span id="val-leafRot" class="text-slate-400 font-mono">1.0</span>
+                    </div>
+                    <input id="inp-leafRot" type="range" min="0" max="2.5" step="0.1" value="1.0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Yüzey Yaprağı</span>
+                        <span id="val-leafCards" class="text-slate-400 font-mono">55</span>
+                    </div>
+                    <input id="inp-leafCards" type="range" min="0" max="140" step="5" value="55" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                    <div class="cluster-var mt-0.5">
+                        <div class="flex justify-between"><span class="text-slate-500 italic text-[10px]">± Varyans</span><span id="val-leafCardsVar" class="text-slate-500 font-mono text-[10px]">0</span></div>
+                        <input id="inp-leafCardsVar" type="range" min="0" max="40" step="5" value="0" class="w-full h-1 bg-slate-600 rounded-lg cursor-pointer">
+                    </div>
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Yüzey Yaprak Boyu</span>
+                        <span id="val-cardScale" class="text-slate-400 font-mono">0.34</span>
+                    </div>
+                    <input id="inp-cardScale" type="range" min="0.15" max="1.4" step="0.02" value="0.34" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                    <div class="cluster-var mt-0.5">
+                        <div class="flex justify-between"><span class="text-slate-500 italic text-[10px]">± Varyans</span><span id="val-cardScaleVar" class="text-slate-500 font-mono text-[10px]">0</span></div>
+                        <input id="inp-cardScaleVar" type="range" min="0" max="0.2" step="0.01" value="0" class="w-full h-1 bg-slate-600 rounded-lg cursor-pointer">
+                    </div>
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Yaprak Dağılımı (0=tepe, 1=dengeli)</span>
+                        <span id="val-leafDistrib" class="text-slate-400 font-mono">0</span>
+                    </div>
+                    <input id="inp-leafDistrib" type="range" min="0" max="1" step="0.05" value="0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Söğüt Yaprağı Sayısı</span>
+                        <span id="val-twigCards" class="text-slate-400 font-mono">0</span>
+                    </div>
+                    <input id="inp-twigCards" type="range" min="0" max="80" step="2" value="0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Söğüt Yaprağı Boyutu</span>
+                        <span id="val-twigScale" class="text-slate-400 font-mono">0.55</span>
+                    </div>
+                    <input id="inp-twigScale" type="range" min="0.1" max="1" step="0.01" value="0.55" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Poligon Detayı (LOD)</span>
+                        <span id="val-detail" class="text-slate-400 font-mono">1</span>
+                    </div>
+                    <input id="inp-detail" type="range" min="0" max="2" step="1" value="1" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+            </div>
+
+            <!-- Renkler & Atmosfer -->
+            <div class="space-y-2 pt-2 border-t border-slate-800">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Renk & Rüzgar</span>
+                <div class="grid grid-cols-3 gap-1.5">
+                    <div>
+                        <span class="text-[10px] text-slate-400 block mb-0.5">Üst Yaprak</span>
+                        <input id="color-top" type="color" value="#5aa469" class="w-full h-7 rounded cursor-pointer bg-transparent border-0">
+                    </div>
+                    <div>
+                        <span class="text-[10px] text-slate-400 block mb-0.5">Alt Gölge</span>
+                        <input id="color-bottom" type="color" value="#245943" class="w-full h-7 rounded cursor-pointer bg-transparent border-0">
+                    </div>
+                    <div>
+                        <span class="text-[10px] text-slate-400 block mb-0.5">Gövde</span>
+                        <input id="color-trunk" type="color" value="#6b3e2e" class="w-full h-7 rounded cursor-pointer bg-transparent border-0">
+                    </div>
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Rüzgar Hızı</span>
+                        <span id="val-wind" class="text-slate-400 font-mono">0.45</span>
+                    </div>
+                    <input id="inp-wind" type="range" min="0" max="1.5" step="0.05" value="0.45" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+            </div>
+        </div>
+
+        <!-- Alt Aksiyon Çubuğu -->
+        <div class="p-2.5 border-t border-slate-700/70 bg-slate-800/40 grid grid-cols-2 gap-1.5 shrink-0">
+            <button id="btn-export-obj" class="py-1.5 px-2 rounded-xl bg-sky-600/90 hover:bg-sky-500 text-white font-semibold text-[11px] transition shadow">
+                📦 OBJ İndir
+            </button>
+            <button id="btn-export-json" class="py-1.5 px-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 font-medium text-[11px] transition" title="6 ağacın tüm ayarlarını panoya kopyalar">
+                📋 JSON Kopyala
+            </button>
+            <button id="btn-reset-preset" class="col-span-2 py-1.5 px-2 rounded-xl bg-slate-800 hover:bg-rose-900/60 text-slate-300 font-medium text-[11px] transition" title="Sadece seçili ağacın değişikliklerini siler">
+                ↺ Bu Ağacı Varsayılana Döndür
+            </button>
+        </div>
+    </div>
+
+    <!-- Bildirim Kutusu -->
+    <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 bg-slate-800/95 border border-emerald-500/50 text-emerald-300 text-xs font-medium px-4 py-2 rounded-full shadow-2xl opacity-0 pointer-events-none transition-opacity duration-300 z-30">
+        Parametreler panoya kopyalandı!
+    </div>
+
+<script>
+    function mulberry32(a) {
+        return function() {
+            let t = a += 0x6D2B79F5;
+            t = Math.imul(t ^ t >>> 15, t | 1);
+            t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+            return ((t ^ t >>> 14) >>> 0) / 4294967296;
+        };
+    }
+
+    function mergeBufferGeometries(geometries) {
+        let totalVerts = 0;
+        let totalIndices = 0;
+        for (const g of geometries) {
+            totalVerts += g.attributes.position.count;
+            totalIndices += g.index ? g.index.count : g.attributes.position.count;
+        }
+        const positions = new Float32Array(totalVerts * 3);
+        const normals = new Float32Array(totalVerts * 3);
+        const uvs = new Float32Array(totalVerts * 2);
+        const colors = new Float32Array(totalVerts * 3);
+        const indices = new Uint32Array(totalIndices);
+
+        let vOffset = 0;
+        let iOffset = 0;
+        for (const g of geometries) {
+            const pos = g.attributes.position.array;
+            const norm = g.attributes.normal.array;
+            const uv = g.attributes.uv ? g.attributes.uv.array : null;
+            const col = g.attributes.color ? g.attributes.color.array : null;
+            const count = g.attributes.position.count;
+
+            positions.set(pos, vOffset * 3);
+            normals.set(norm, vOffset * 3);
+            if (uv) uvs.set(uv, vOffset * 2);
+            if (col) {
+                colors.set(col, vOffset * 3);
+            } else {
+                colors.fill(1, vOffset * 3, (vOffset + count) * 3);
+            }
+
+            if (g.index) {
+                const idx = g.index.array;
+                for (let i = 0; i < idx.length; i++) {
+                    indices[iOffset + i] = idx[i] + vOffset;
+                }
+                iOffset += idx.length;
+            } else {
+                for (let i = 0; i < count; i++) {
+                    indices[iOffset + i] = i + vOffset;
+                }
+                iOffset += count;
+            }
+            vOffset += count;
+        }
+
+        const merged = new THREE.BufferGeometry();
+        merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+        merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+        merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        merged.setIndex(new THREE.BufferAttribute(indices, 1));
+        return merged;
+    }
+
+    function computeStylizedSmoothNormals(geometry, maxAngleDeg = 55, sphericalBlend = 0, centerY = 2.0) {
+        const nonIndexed = geometry.index ? geometry.toNonIndexed() : geometry;
+        const pos = nonIndexed.attributes.position;
+        const triCount = pos.count / 3;
+        const cosThreshold = Math.cos(THREE.MathUtils.degToRad(maxAngleDeg));
+
+        const faceNormals = new Array(triCount);
+        const pA = new THREE.Vector3(), pB = new THREE.Vector3(), pC = new THREE.Vector3();
+        const cb = new THREE.Vector3(), ab = new THREE.Vector3();
+
+        for (let t = 0; t < triCount; t++) {
+            const i = t * 3;
+            pA.fromBufferAttribute(pos, i);
+            pB.fromBufferAttribute(pos, i + 1);
+            pC.fromBufferAttribute(pos, i + 2);
+            cb.subVectors(pC, pB);
+            ab.subVectors(pA, pB);
+            cb.cross(ab).normalize();
+            faceNormals[t] = cb.clone();
+        }
+
+        const vertMap = new Map();
+        for (let v = 0; v < pos.count; v++) {
+            const key = `${Math.round(pos.getX(v) * 10000)}_${Math.round(pos.getY(v) * 10000)}_${Math.round(pos.getZ(v) * 10000)}`;
+            let list = vertMap.get(key);
+            if (!list) {
+                list = [];
+                vertMap.set(key, list);
+            }
+            list.push({ vIdx: v, triIdx: Math.floor(v / 3) });
+        }
+
+        const normals = new Float32Array(pos.count * 3);
+        const sum = new THREE.Vector3();
+        const radial = new THREE.Vector3();
+
+        vertMap.forEach(entries => {
+            for (let i = 0; i < entries.length; i++) {
+                const { vIdx, triIdx } = entries[i];
+                const fnA = faceNormals[triIdx];
+                sum.copy(fnA);
+
+                for (let j = 0; j < entries.length; j++) {
+                    if (i === j) continue;
+                    const fnB = faceNormals[entries[j].triIdx];
+                    if (fnA.dot(fnB) >= cosThreshold) {
+                        sum.add(fnB);
+                    }
+                }
+                sum.normalize();
+
+                if (sphericalBlend > 0) {
+                    radial.set(
+                        pos.getX(vIdx),
+                        (pos.getY(vIdx) - centerY) * 0.85 + 0.4,
+                        pos.getZ(vIdx)
+                    ).normalize();
+                    sum.lerp(radial, sphericalBlend).normalize();
+                }
+
+                normals[vIdx * 3] = sum.x;
+                normals[vIdx * 3 + 1] = sum.y;
+                normals[vIdx * 3 + 2] = sum.z;
+            }
+        });
+
+        nonIndexed.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+        return nonIndexed;
+    }
+
+    // shape picks the silhouette, not just the fill color - each preset's foliage gets
+    // a leaf outline of its own instead of one oval reused everywhere:
+    //   round  - oak/sakura's broad leaf (the original shape)
+    //   long   - willow's narrow, drooping leaf
+    //   needle - pine's sharp three-spike cluster
+    //   maple  - autumn's lobed, pointed leaf
+    function drawSeamlessLeaf(ctx, x, y, w, h, rot, fillStyle, size, shape = 'round') {
+        for (const ox of [-size, 0, size]) {
+            const lx = x + ox;
+            if (lx < -h * 2 || lx > size + h * 2) continue;
+            ctx.save();
+            ctx.translate(lx, y);
+            ctx.rotate(rot);
+            ctx.fillStyle = fillStyle;
+            if (shape === 'needle') {
+                // All three needles share one base point (a fascicle) and fan out from
+                // it - rotating about that base, not about the cluster's own center, so
+                // the spikes actually meet at one end instead of crossing mid-shaft.
+                ctx.translate(0, h * 0.5);
+                for (let n = -1; n <= 1; n++) {
+                    ctx.save();
+                    ctx.rotate(n * 0.26);
+                    ctx.beginPath();
+                    ctx.moveTo(-w * 0.14, 0);
+                    ctx.lineTo(0, -h * 1.08);
+                    ctx.lineTo(w * 0.14, 0);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.restore();
+                }
+            } else if (shape === 'long') {
+                ctx.beginPath();
+                ctx.moveTo(0, h * 0.55);
+                ctx.quadraticCurveTo(-w * 0.5, h * 0.1, -w * 0.22, -h * 0.15);
+                ctx.quadraticCurveTo(-w * 0.1, -h * 0.45, 0, -h * 0.58);
+                ctx.quadraticCurveTo(w * 0.1, -h * 0.45, w * 0.22, -h * 0.15);
+                ctx.quadraticCurveTo(w * 0.5, h * 0.1, 0, h * 0.55);
+                ctx.fill();
+            } else if (shape === 'maple') {
+                ctx.beginPath();
+                ctx.moveTo(0, h * 0.5);
+                ctx.lineTo(-w * 0.22, h * 0.12);
+                ctx.lineTo(-w * 0.62, h * 0.1);
+                ctx.lineTo(-w * 0.34, -h * 0.1);
+                ctx.lineTo(-w * 0.5, -h * 0.48);
+                ctx.lineTo(-w * 0.1, -h * 0.22);
+                ctx.lineTo(0, -h * 0.58);
+                ctx.lineTo(w * 0.1, -h * 0.22);
+                ctx.lineTo(w * 0.5, -h * 0.48);
+                ctx.lineTo(w * 0.34, -h * 0.1);
+                ctx.lineTo(w * 0.62, h * 0.1);
+                ctx.lineTo(w * 0.22, h * 0.12);
+                ctx.closePath();
+                ctx.fill();
+            } else {
+                ctx.beginPath();
+                ctx.moveTo(0, h * 0.52);
+                ctx.bezierCurveTo(-w, h * 0.15, -w * 0.85, -h * 0.35, 0, -h * 0.55);
+                ctx.bezierCurveTo(w * 0.85, -h * 0.35, w, h * 0.15, 0, h * 0.52);
+                ctx.fill();
+            }
+            ctx.restore();
+        }
+    }
+
+    function paintDomeTexture(canvas, texScale = 1.0, fringeGap = 1.0, leafSpin = 1.0, shape = 'round', fringeTilt = 0) {
+        const domeSize = canvas.width;
+        const dCtx = canvas.getContext('2d');
+        const texRand = mulberry32(421);
+        dCtx.clearRect(0, 0, domeSize, domeSize);
+
+        const s = Math.max(0.45, Math.min(6.0, texScale));
+        const densityMult = Math.min(2.4, Math.max(0.35, 1 / (s * s)));
+        // Must be EVEN. The base-fill wave is sin((x/N)*PI*f), whose period in x is
+        // 2N/f, so the strip [0,N] only holds whole periods - and therefore only tiles
+        // horizontally without a step at the wrap - when f/2 is an integer.
+        const waveFreq = Math.max(4, Math.round(10 / s / 2) * 2);
+        const baseLine = 442;
+
+        // Temel dolgu (daha aşağı uzanan dolgun alt kenar)
+        const baseGrad = dCtx.createLinearGradient(0, 0, 0, baseLine + 12);
+        baseGrad.addColorStop(0, '#eef4ef');
+        baseGrad.addColorStop(0.68, '#cfdcd3');
+        baseGrad.addColorStop(1, '#a7bbb0');
+        dCtx.fillStyle = baseGrad;
+        dCtx.beginPath();
+        dCtx.moveTo(0, 0);
+        dCtx.lineTo(domeSize, 0);
+        dCtx.lineTo(domeSize, baseLine);
+        for (let x = domeSize; x >= 0; x -= 8) {
+            const wave = Math.sin((x / domeSize) * Math.PI * waveFreq) * (9 * Math.min(1.5, s))
+                       + Math.cos((x / domeSize) * Math.PI * waveFreq * 2) * (4 * Math.min(1.5, s));
+            dCtx.lineTo(x, baseLine + wave);
+        }
+        dCtx.closePath();
+        dCtx.fill();
+
+        // 3 katmanlı boyama yaprakları (texScale ile ölçeklenen)
+        const layers = [
+            { count: Math.round(240 * densityMult), col: '#b3c4b9', wMin: 16 * s, wMax: 28 * s, hMin: 26 * s, hMax: 44 * s, yMax: baseLine - 8 },
+            { count: Math.round(280 * densityMult), col: '#d8e6dc', wMin: 14 * s, wMax: 24 * s, hMin: 22 * s, hMax: 38 * s, yMax: baseLine - 12 },
+            { count: Math.round(220 * densityMult), col: '#ffffff', wMin: 11 * s, wMax: 20 * s, hMin: 18 * s, hMax: 32 * s, yMax: baseLine - 22 }
+        ];
+        // Every pixel row of this texture is a line of latitude on the dome - so the row
+        // at y=0 is the one the sphere's UV collapses onto a SINGLE pole vertex (worst on
+        // the small 2nd-dome cap, where that row covers a much bigger share of its own
+        // tiny solid angle). A directional leaf shape placed there gets torn into a
+        // fan where the mesh narrows to a point, which reads as broken/distorted - so
+        // leaves are kept out of a margin near the top and that margin is left to the
+        // plain base gradient instead.
+        const poleMargin = Math.max(16, 22 * s);
+        layers.forEach(layer => {
+            for (let i = 0; i < layer.count; i++) {
+                const x = texRand() * domeSize;
+                const y = poleMargin + texRand() * (layer.yMax - poleMargin);
+                const w = layer.wMin + texRand() * (layer.wMax - layer.wMin);
+                const h = layer.hMin + texRand() * (layer.hMax - layer.hMin);
+                const rot = (texRand() - 0.5) * 2.2 * leafSpin;
+                drawSeamlessLeaf(dCtx, x, y, w, h, rot, layer.col, domeSize, shape);
+            }
+        });
+
+        // Alt etek: Ana kenara kesintisiz bağlı sarkan yaprak kümeleri
+        // fringeGap, oyadaki yaprakların arasındaki boşluğu açar (büyük = seyrek).
+        const skirtCount = Math.max(6, Math.min(160, Math.round(72 / (s * fringeGap))));
+        for (let i = 0; i < skirtCount; i++) {
+            const x = (i / skirtCount) * domeSize + (texRand() - 0.5) * 8 * s;
+            const waveY = baseLine + Math.sin((x / domeSize) * Math.PI * waveFreq) * (9 * Math.min(1.5, s));
+            const w = (15 + texRand() * 11) * s;
+            const h = Math.min(62, (28 + texRand() * 22) * s);
+            const y = waveY + h * 0.24;
+            // Needles hang tip-DOWN in the fringe: drawn upright their sharp ends point
+            // into the dome and the hem is left with the blunt bases.
+            const rot = fringeTilt + (texRand() - 0.5) * 0.6 * leafSpin + (shape === 'needle' ? Math.PI : 0);
+            const shade = i % 3 === 0 ? '#bdd0c3' : (i % 3 === 1 ? '#dce9df' : '#f4faf5');
+            drawSeamlessLeaf(dCtx, x, y, w, h, rot, shade, domeSize, shape);
+        }
+    }
+
+    // The small single-leaf card scattered over a dome's surface (the "leafCards"
+    // slider) - five leaves of ONE shape so it matches whatever that preset's dome
+    // and hanging leaves (willow) are already using.
+    function paintSprigTexture(canvas, shape) {
+        const N = canvas.width;
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, N, N);
+        const sprigLeaves = [
+            { x: N * 0.36, y: N * 0.62, w: 34, h: 66, rot: -0.78, col: '#bfd1c5' },
+            { x: N * 0.64, y: N * 0.60, w: 34, h: 66, rot: 0.75,  col: '#c5d6cb' },
+            { x: N * 0.33, y: N * 0.42, w: 36, h: 72, rot: -0.45, col: '#dce9e0' },
+            { x: N * 0.67, y: N * 0.41, w: 36, h: 72, rot: 0.48,  col: '#e2efe6' },
+            { x: N * 0.5,  y: N * 0.30, w: 40, h: 86, rot: 0.02,  col: '#ffffff' }
+        ];
+        sprigLeaves.forEach(lf => drawSeamlessLeaf(ctx, lf.x, lf.y, lf.w, lf.h, lf.rot, lf.col, N, shape));
+    }
+
+    // Willow's own leaf: a tall sheet with a whole CHAIN of small leaflets running down
+    // it, not one big leaf - this is the strand that hangs from the dome's rim and
+    // reads as the fringe (oya) continuing on down, so it needs the fringe's own
+    // "many small leaves" look rather than a single stretched shape.
+    function paintLongLeafTexture(canvas) {
+        const w = canvas.width, h = canvas.height;
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, w, h);
+        const r = mulberry32(8821);
+        const n = 10;
+        for (let i = 0; i < n; i++) {
+            const t = i / (n - 1);
+            const cy = h * (0.05 + t * 0.92);
+            const cx = w * 0.5 + (r() - 0.5) * w * 0.22 * (0.3 + t * 0.7);
+            const sc = 1 - t * 0.1;
+            const lw = w * 0.56 * sc;
+            const lh = (h / n) * 1.5 * sc;
+            const rot = (r() - 0.5) * 0.35;
+            const shade = i % 2 === 0 ? '#dce9e0' : '#cde3d2';
+            drawSeamlessLeaf(ctx, cx, cy, lw, lh, rot, shade, w, 'long');
+        }
+    }
+
+    // Trunk bark, one relief pattern per KIND - deliberately NEUTRAL toned (no hue of
+    // its own), the same trick the dome textures use: the actual colour comes from
+    // multiplying this against createBranchLimb's per-vertex trunk colour, so every
+    // preset's bark picks up its own colorTrunk for free, no per-preset repaint needed.
+    function paintBarkTexture(canvas, kind) {
+        const w = canvas.width, h = canvas.height;
+        const ctx = canvas.getContext('2d');
+        const r = mulberry32(kind.length * 977 + 613);
+
+        if (kind === 'scale') {
+            // Pine: overlapping rounded plate scales in staggered rows.
+            ctx.fillStyle = '#6b6b6b';
+            ctx.fillRect(0, 0, w, h);
+            const rows = 9;
+            for (let row = 0; row < rows; row++) {
+                const cy = (row + 0.5) * (h / rows);
+                const scaleW = w / (5 + (row % 2));
+                const offsetX = (row % 2) * scaleW * 0.5;
+                const n = Math.ceil(w / scaleW) + 2;
+                for (let i = -1; i <= n; i++) {
+                    const cx = i * scaleW + offsetX;
+                    const sw = scaleW * (0.94 + r() * 0.1);
+                    const sh = (h / rows) * (1.15 + r() * 0.15);
+                    const bright = Math.round(90 + r() * 50);
+                    ctx.fillStyle = `rgb(${bright},${bright},${bright})`;
+                    ctx.beginPath();
+                    ctx.ellipse(cx, cy, sw * 0.5, sh * 0.5, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.strokeStyle = 'rgba(40,40,40,0.55)';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                }
+            }
+        } else if (kind === 'ring') {
+            // Palm: horizontal frond-scar rings on a fibrous base, faint vertical fibers.
+            ctx.fillStyle = '#9a9a9a';
+            ctx.fillRect(0, 0, w, h);
+            for (let x = 0; x < w; x += 5) {
+                ctx.strokeStyle = `rgba(60,60,60,${0.08 + r() * 0.1})`;
+                ctx.lineWidth = 1 + r();
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x + (r() - 0.5) * 6, h);
+                ctx.stroke();
+            }
+            const ringCount = 14;
+            for (let i = 0; i < ringCount; i++) {
+                const y = (i + 0.5) * (h / ringCount) + (r() - 0.5) * 6;
+                ctx.strokeStyle = `rgba(55,55,55,${0.55 + r() * 0.25})`;
+                ctx.lineWidth = 3 + r() * 3;
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(w, y + (r() - 0.5) * 4);
+                ctx.stroke();
+            }
+        } else if (kind === 'smooth') {
+            // Sakura: smooth base, thin horizontal lenticel dashes.
+            ctx.fillStyle = '#a0a0a0';
+            ctx.fillRect(0, 0, w, h);
+            const n = 90;
+            for (let i = 0; i < n; i++) {
+                const x = r() * w, y = r() * h;
+                const lw = 10 + r() * 22;
+                ctx.strokeStyle = `rgba(40,40,40,${0.2 + r() * 0.28})`;
+                ctx.lineWidth = 1.5 + r();
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+                ctx.lineTo(x + lw, y + (r() - 0.5) * 4);
+                ctx.stroke();
+            }
+        } else if (kind === 'groove') {
+            // Willow: deep, closely-spaced wandering vertical grooves.
+            ctx.fillStyle = '#787878';
+            ctx.fillRect(0, 0, w, h);
+            const grooves = 24;
+            for (let i = 0; i < grooves; i++) {
+                const x0 = (i / grooves) * w + (r() - 0.5) * 6;
+                ctx.strokeStyle = `rgba(35,35,35,${0.4 + r() * 0.3})`;
+                ctx.lineWidth = 4 + r() * 5;
+                ctx.beginPath();
+                let cx = x0;
+                ctx.moveTo(cx, 0);
+                for (let y = 0; y <= h; y += h / 8) {
+                    cx += (r() - 0.5) * 10;
+                    ctx.lineTo(cx, y);
+                }
+                ctx.stroke();
+            }
+        } else {
+            // 'furrow' - oak/autumn: mottled base with irregular dark vertical cracks.
+            ctx.fillStyle = '#8a8a8a';
+            ctx.fillRect(0, 0, w, h);
+            for (let i = 0; i < 160; i++) {
+                const x = r() * w, y = r() * h;
+                const bright = Math.round(95 + r() * 50);
+                ctx.fillStyle = `rgba(${bright},${bright},${bright},${0.12 + r() * 0.1})`;
+                ctx.beginPath();
+                ctx.ellipse(x, y, 6 + r() * 14, 4 + r() * 10, r() * Math.PI, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            const cracks = 16;
+            for (let i = 0; i < cracks; i++) {
+                const x0 = (i / cracks) * w + (r() - 0.5) * 10;
+                ctx.strokeStyle = `rgba(32,32,32,${0.4 + r() * 0.3})`;
+                ctx.lineWidth = 2 + r() * 3;
+                ctx.beginPath();
+                let cx = x0;
+                ctx.moveTo(cx, 0);
+                for (let y = 0; y <= h; y += h / 10) {
+                    cx += (r() - 0.5) * 14;
+                    ctx.lineTo(cx, y);
+                }
+                ctx.stroke();
+            }
+        }
+    }
+
+    function createProceduralTextures() {
+        // One dome canvas/texture PER LEAF SHAPE, so a preset's canopy carries its own
+        // silhouette instead of the single oval every preset used to share.
+        // The second dome gets a set of its own, so its leaf size and fringe spacing can
+        // differ from the first dome's.
+        const domeTexByShape = {};
+        const dome2TexByShape = {};
+        const makeDomeTex = shape => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            paintDomeTexture(canvas, 1.0, 1.0, 1.0, shape);
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.ClampToEdgeWrapping;
+            return { canvas, tex };
+        };
+        LEAF_SHAPES.forEach(shape => {
+            domeTexByShape[shape] = makeDomeTex(shape);
+            dome2TexByShape[shape] = makeDomeTex(shape);
+        });
+
+        // Same split for the small single-leaf "leafCards" sprig.
+        const sprigTexByShape = {};
+        LEAF_SHAPES.forEach(shape => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 256;
+            paintSprigTexture(canvas, shape);
+            sprigTexByShape[shape] = { canvas, tex: new THREE.CanvasTexture(canvas) };
+        });
+
+        // Willow's hanging leaf - one long leaf per card, willow-only.
+        const longLeafCanvas = document.createElement('canvas');
+        longLeafCanvas.width = 160;
+        longLeafCanvas.height = 320;
+        paintLongLeafTexture(longLeafCanvas);
+        const longLeafTex = new THREE.CanvasTexture(longLeafCanvas);
+
+        // One neutral bark relief texture per KIND (5 total, shared across every preset
+        // that uses that kind) - see paintBarkTexture for why no colour is baked in.
+        const barkTexByKind = {};
+        BARK_KINDS.forEach(kind => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 256;
+            paintBarkTexture(canvas, kind);
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(3, 4);
+            barkTexByKind[kind] = { canvas, tex };
+        });
+
+        const frondCanvas = document.createElement('canvas');
+        frondCanvas.width = 256;
+        frondCanvas.height = 512;
+        const fCtx = frondCanvas.getContext('2d');
+        fCtx.clearRect(0, 0, 256, 512);
+
+        fCtx.strokeStyle = '#d4e8c1';
+        fCtx.lineWidth = 6;
+        fCtx.beginPath();
+        fCtx.moveTo(128, 508);
+        fCtx.lineTo(128, 16);
+        fCtx.stroke();
+
+        const pairs = 20;
+        for (let i = 0; i < pairs; i++) {
+            const t = i / (pairs - 1);
+            const y = 485 - t * 455;
+            const span = Math.sin(Math.pow(t, 0.72) * Math.PI) * 116 + 14;
+            const droop = (1 - t) * 28;
+            fCtx.fillStyle = i % 2 === 0 ? '#ffffff' : '#e6f5ea';
+
+            fCtx.beginPath();
+            fCtx.moveTo(128, y);
+            fCtx.quadraticCurveTo(128 - span * 0.55, y - 10, 128 - span, y + droop);
+            fCtx.quadraticCurveTo(128 - span * 0.55, y + 6, 128, y + 9);
+            fCtx.fill();
+
+            fCtx.beginPath();
+            fCtx.moveTo(128, y);
+            fCtx.quadraticCurveTo(128 + span * 0.55, y - 10, 128 + span, y + droop);
+            fCtx.quadraticCurveTo(128 + span * 0.55, y + 6, 128, y + 9);
+            fCtx.fill();
+        }
+        const frondTex = new THREE.CanvasTexture(frondCanvas);
+
+        const grassCanvas = document.createElement('canvas');
+        grassCanvas.width = 256;
+        grassCanvas.height = 256;
+        const gCtx = grassCanvas.getContext('2d');
+        gCtx.fillStyle = '#5a803f';
+        gCtx.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 2000; i++) {
+            gCtx.fillStyle = i % 2 === 0 ? 'rgba(122, 162, 78, 0.35)' : 'rgba(64, 96, 44, 0.38)';
+            gCtx.fillRect(Math.random() * 256, Math.random() * 256, 2, 6);
+        }
+        const grassTex = new THREE.CanvasTexture(grassCanvas);
+        grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping;
+        grassTex.repeat.set(16, 16);
+
+        return { domeTexByShape, dome2TexByShape, sprigTexByShape, longLeafCanvas, longLeafTex, frondTex, grassTex, barkTexByKind };
+    }
+
+    const state = {
+        preset: 'oak',
+        foliageMode: 'blob',
+        seed: 104,
+        height: 3.4,
+        radius: 0.42,
+        bend: 0.25,
+        branches: 3,
+        blobs: 4,
+        canopyScale: 1.85,
+        squash: 0.78,
+        domeDepth: 0.78,
+        domeLift: 0,
+        domeBottom: 0,
+        domeBranchPull: 0.65,
+        dome2Depth: 0,
+        dome2Bottom: 0.8,
+        dome2Scale: 1.06,
+        dome2Hollow: 0.9,
+        dome2TexScale: 1.0,
+        dome2FringeGap: 1.0,
+        dome2FringeTilt: 0.0,
+        dome2Shadow: true,
+        texScale: 1.0,
+        fringeGap: 1.0,
+        fringeTilt: 0.0,
+        leafRot: 1.0,
+        leafDistrib: 0.0,
+        leafCards: 55,
+        cardScale: 0.34,
+        twigCards: 0,
+        twigScale: 0.55,
+        detail: 1,
+        colorTop: '#5aa469',
+        colorBottom: '#245943',
+        colorTrunk: '#6b3e2e',
+        wind: 0.45,
+        wireframe: false,
+        forestMode: false,
+        clusterMode: false,
+        forestClumps: 1,
+        clusterCount: 6,
+        clusterMixedTypes: false
+    };
+
+    // Trunk base widens by this factor at ring 0 (see createBranchLimb's flare) - kept in
+    // sync with the ground-grass exclusion radius so tufts never spawn inside the trunk.
+    const TRUNK_BASE_FLARE = 1.38;
+    const GRASS_CLEARANCE_MARGIN = 0.4;
+
+    // twigScale 1 = a branch card this many units tall - deliberately small, a leaf
+    // cluster on a twig, not a leafy spray. Palm's fronds are a different kind of
+    // object (a whole frond blade) and keep their own, much larger, base size.
+    const TWIG_BASE_SIZE = 0.6;
+    const FROND_BASE_SIZE = 2.0;
+
+    // Every leaf-bearing surface (dome, surface sprig, willow's hanging leaf) is
+    // painted once per shape here, then picked per preset below - so a shape only
+    // ever needs painting once even though several presets could share it.
+    const LEAF_SHAPES = ['round', 'long', 'needle', 'maple'];
+    const LEAF_SHAPE_BY_PRESET = { oak: 'round', sakura: 'round', willow: 'long', pine: 'needle', autumn: 'maple' };
+
+    // Trunk bark: one neutral-toned relief texture per KIND, multiplied by the existing
+    // per-vertex trunk colour (createBranchLimb's cBase/cDark/cGrass, already keyed off
+    // cfg.colorTrunk) - same trick as the dome textures, so no per-preset repaint is
+    // needed even though every preset's bark ends up its own colour.
+    const BARK_KINDS = ['furrow', 'scale', 'smooth', 'ring', 'groove'];
+    const BARK_KIND_BY_PRESET = { oak: 'furrow', pine: 'scale', sakura: 'smooth', palm: 'ring', willow: 'groove', autumn: 'furrow' };
+
+    const PRESETS = {
+        oak:    { seed: 519, foliageMode: 'blob',   height: 3,   radius: 0.62, bend: 0.1,  branches: 0, blobs: 3, canopyScale: 2.00, squash: 0.74, domeDepth: 0.72, domeLift: 0,     domeBottom: 0,    domeBranchPull: 1,    dome2Depth: 0.22, dome2Bottom: 0,    dome2Scale: 1.02, dome2Hollow: 0.80, dome2TexScale: 2.3, dome2FringeGap: 3.3, dome2FringeTilt: 0.9,  dome2Shadow: false, texScale: 1.0, fringeGap: 3.0, fringeTilt: 0.0,  leafRot: 0.2, leafDistrib: 0.0, leafCards: 75,  cardScale: 0.67, twigCards: 0,  twigScale: 1.00, colorTop: '#5aa469', colorBottom: '#245943', colorTrunk: '#6b3e2e' },
+        pine:   { seed: 649, foliageMode: 'hybrid', height: 7.5, radius: 0.42, bend: 0.61, branches: 0, blobs: 1, canopyScale: 2.00, squash: 1.08, domeDepth: 0.58, domeLift: -0.7,  domeBottom: 0.2,  domeBranchPull: 0,    dome2Depth: 0.28, dome2Bottom: 0.25, dome2Scale: 1.03, dome2Hollow: 0.45, dome2TexScale: 1.4, dome2FringeGap: 1.4, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 2.0, fringeGap: 1.5, fringeTilt: 0.1,  leafRot: 0.7, leafDistrib: 1.0, leafCards: 40,  cardScale: 0.79, twigCards: 0,  twigScale: 0.52, colorTop: '#3d8259', colorBottom: '#193d2e', colorTrunk: '#523224' },
+        sakura: { seed: 455, foliageMode: 'blob',   height: 2.9, radius: 0.22, bend: 0.2,  branches: 5, blobs: 2, canopyScale: 1.43, squash: 0.54, domeDepth: 0.76, domeLift: -0.3,  domeBottom: 0.2,  domeBranchPull: 1,    dome2Depth: 0.54, dome2Bottom: 0.8,  dome2Scale: 1.04, dome2Hollow: 0.45, dome2TexScale: 3.0, dome2FringeGap: 4.4, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 1.0, fringeGap: 3.0, fringeTilt: -0.2, leafRot: 1.2, leafDistrib: 0.0, leafCards: 140, cardScale: 0.57, twigCards: 0,  twigScale: 0.60, colorTop: '#f48fb1', colorBottom: '#ad3b67', colorTrunk: '#4e3636' },
+        // Palm'ın branches:2'si foliageMode 'cards' olduğu için buildTree'de hep 0'a
+        // zorlanıyor (bkz. "cards trees are a bare trunk" yorumu) - ölü veri, zararsız.
+        palm:   { seed: 403, foliageMode: 'cards',  height: 7.5, radius: 0.30, bend: 0.55, branches: 2, blobs: 5, canopyScale: 1.55, squash: 0.65, domeDepth: 0.76, domeLift: 0,     domeBottom: 0,    domeBranchPull: 0.65, dome2Depth: 0,    dome2Bottom: 0.8,  dome2Scale: 1.06, dome2Hollow: 0.90, dome2TexScale: 1.0, dome2FringeGap: 1.0, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 1.0, fringeGap: 1.0, fringeTilt: 0.0,  leafRot: 0.9, leafDistrib: 0.0, leafCards: 15,  cardScale: 0.31, twigCards: 8,  twigScale: 0.78, colorTop: '#6ab04c', colorBottom: '#2d5a27', colorTrunk: '#7c583c' },
+        // Willow's "twigCards" are now long hanging leaves (willow-only), not a branch card.
+        willow: { seed: 969, foliageMode: 'hybrid', height: 5,   radius: 0.37, bend: 0.31, branches: 3, blobs: 6, canopyScale: 1.40, squash: 0.87, domeDepth: 0.92, domeLift: -0.6,  domeBottom: 0.65, domeBranchPull: 1,    dome2Depth: 0.92, dome2Bottom: 1.45, dome2Scale: 1.00, dome2Hollow: 0.60, dome2TexScale: 2.5, dome2FringeGap: 2.7, dome2FringeTilt: -0.1, dome2Shadow: true,  texScale: 1.2, fringeGap: 1.9, fringeTilt: 0.0,  leafRot: 2.5, leafDistrib: 0.0, leafCards: 50,  cardScale: 0.85, twigCards: 80, twigScale: 1.00, colorTop: '#78b159', colorBottom: '#356634', colorTrunk: '#5c4433' },
+        // Autumn moved off 'cards' mode onto a dome ('blob'), now that it gets its own
+        // maple-leaf shape there instead of the branch cards it used to lean on.
+        autumn: { seed: 107, foliageMode: 'blob',   height: 5,   radius: 0.32, bend: 0.34, branches: 5, blobs: 1, canopyScale: 1.75, squash: 1.11, domeDepth: 0.88, domeLift: -1.45, domeBottom: 0.55, domeBranchPull: 0.65, dome2Depth: 0.92, dome2Bottom: 1.3,  dome2Scale: 1.02, dome2Hollow: 0.30, dome2TexScale: 1.7, dome2FringeGap: 3.1, dome2FringeTilt: 0.0,  dome2Shadow: true,  texScale: 2.2, fringeGap: 1.6, fringeTilt: 1.5,  leafRot: 1.1, leafDistrib: 0.0, leafCards: 140, cardScale: 1.19, twigCards: 0,  twigScale: 0.51, colorTop: '#e67e22', colorBottom: '#8e2818', colorTrunk: '#593728' }
+    };
+
+    // Per-tree edits, kept as a DIFF against PRESETS and saved to localStorage, so
+    // switching trees (or reloading) never loses a tweak - and a key left untouched
+    // still follows PRESETS if the defaults in this file change later.
+    const TREE_KEYS = Object.keys(PRESETS.oak);
+    const EDITS_STORE = 'stylizedTreeGen.presetEdits.v1';
+    const LAST_PRESET_STORE = 'stylizedTreeGen.lastPreset.v1';
+    let presetEdits = {};
+    try { presetEdits = JSON.parse(localStorage.getItem(EDITS_STORE)) || {}; } catch (e) { presetEdits = {}; }
+
+    function effectivePreset(p) {
+        return Object.assign({}, PRESETS[p], presetEdits[p]);
+    }
+
+    // "Fine-tuning" keys that are a look/polish choice, not a species trait - when the
+    // forest or a mixed-type cluster builds some OTHER preset's tree, these are taken
+    // from the tree you're actually editing instead of from that preset's own (likely
+    // untouched) defaults, so fringe/2nd-dome tweaks show up across every tree, not
+    // just your current one.
+    const GLOBAL_STYLE_KEYS = ['fringeGap', 'fringeTilt', 'texScale', 'leafRot', 'leafDistrib',
+        'domeBranchPull', 'dome2Depth', 'dome2Bottom', 'dome2Scale', 'dome2Hollow',
+        'dome2TexScale', 'dome2FringeGap', 'dome2FringeTilt', 'dome2Shadow'];
+
+    // Öbek varyans aralıkları: preset'e bağlı değil, cluster görünümüne özgü.
+    const CLUSTER_RANGE_KEYS = ['height', 'radius', 'bend', 'canopyScale', 'squash', 'cardScale', 'leafCards'];
+    const CLUSTER_RANGE_CFG  = {
+        height:      { min: 1.5,  max: 7.5,  step: 0.1,  int: false },
+        radius:      { min: 0.12, max: 1.1,  step: 0.02, int: false },
+        bend:        { min: 0,    max: 1.2,  step: 0.05, int: false },
+        canopyScale: { min: 0.8,  max: 3.4,  step: 0.05, int: false },
+        squash:      { min: 0.4,  max: 1.6,  step: 0.02, int: false },
+        cardScale:   { min: 0.15, max: 1.4,  step: 0.02, int: false },
+        leafCards:   { min: 0,    max: 140,  step: 5,    int: true  }
+    };
+    const CLUSTER_RANGES_STORE = 'stylizedTreeGen.clusterRanges.v1';
+    let clusterRanges = { height: 0, radius: 0, bend: 0, canopyScale: 0, squash: 0, cardScale: 0, leafCards: 0 };
+    try { Object.assign(clusterRanges, JSON.parse(localStorage.getItem(CLUSTER_RANGES_STORE)) || {}); } catch (e) {}
+    function saveClusterRanges() {
+        try { localStorage.setItem(CLUSTER_RANGES_STORE, JSON.stringify(clusterRanges)); } catch (e) {}
+    }
+    // Every cluster member gets its OWN independent roll for a param, unless the user
+    // has set an explicit variance range for it (clusterRanges[k] > 0) - then that param
+    // is left alone here and applyClusterVariation perturbs it from the home tree's own
+    // value instead, so a configured slider keeps its "deviation from home" meaning.
+    // branches/blobs have no variance slider at all, so they always roll independently.
+    function randomizeMemberCfg(baseCfg, rng) {
+        const out = Object.assign({}, baseCfg);
+        if (clusterRanges.height === 0)      out.height      = +(2.2 + rng() * 3.8).toFixed(1);
+        if (clusterRanges.radius === 0)      out.radius      = +(0.22 + rng() * 0.45).toFixed(2);
+        if (clusterRanges.bend === 0)        out.bend        = +(rng() * 0.75).toFixed(2);
+        if (clusterRanges.canopyScale === 0) out.canopyScale = +(1.2 + rng() * 1.4).toFixed(2);
+        if (clusterRanges.squash === 0)      out.squash      = +(0.55 + rng() * 0.65).toFixed(2);
+        // Palm's trunk never grows side branches (see the Rastgele button handler's
+        // same guard) - a 'cards' member must keep branches at 0 even when picked
+        // as a random species for a mixed cluster, or its bare trunk sprouts limbs.
+        if (baseCfg.foliageMode !== 'cards') out.branches = Math.floor(rng() * 6);
+        out.blobs = Math.floor(1 + rng() * 6);
+        return out;
+    }
+
+    function applyClusterVariation(baseCfg, varRand) {
+        const result = Object.assign({}, baseCfg);
+        for (const k of CLUSTER_RANGE_KEYS) {
+            const v = clusterRanges[k];
+            if (v > 0) {
+                const cfg_k = CLUSTER_RANGE_CFG[k];
+                let newVal = baseCfg[k] + (varRand() - 0.5) * 2 * v;
+                newVal = Math.max(cfg_k.min, Math.min(cfg_k.max, newVal));
+                if (cfg_k.int) newVal = Math.round(newVal / cfg_k.step) * cfg_k.step;
+                result[k] = +newVal.toFixed(3);
+            }
+        }
+        return result;
+    }
+
+    function rememberEdits() {
+        const base = PRESETS[state.preset];
+        const diff = {};
+        TREE_KEYS.forEach(k => { if (state[k] !== base[k]) diff[k] = state[k]; });
+        if (Object.keys(diff).length) presetEdits[state.preset] = diff;
+        else delete presetEdits[state.preset];
+        try {
+            localStorage.setItem(EDITS_STORE, JSON.stringify(presetEdits));
+            localStorage.setItem(LAST_PRESET_STORE, state.preset);
+        } catch (e) { /* storage blocked: edits still survive switching within this session */ }
+    }
+
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#dbeafe');
+    scene.fog = new THREE.FogExp2('#dbeafe', 0.018);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 150);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(renderer.domElement);
+
+    const hemiLight = new THREE.HemisphereLight('#fffdf5', '#4b6e38', 0.66);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight('#fff4db', 0.94);
+    dirLight.position.set(8, 14, 7);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 1024;
+    dirLight.shadow.mapSize.height = 1024;
+    dirLight.shadow.camera.near = 1;
+    dirLight.shadow.camera.far = 40;
+    const d = 12;
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    dirLight.shadow.bias = -0.001;
+    scene.add(dirLight);
+
+    const rimLight = new THREE.DirectionalLight('#bae6fd', 0.22);
+    rimLight.position.set(-8, 6, -7);
+    scene.add(rimLight);
+
+    const textures = createProceduralTextures();
+
+    // which: 1 = first dome's set, 2 = second dome's set, anything else = both.
+    function repaintDomeTexture(which) {
+        LEAF_SHAPES.forEach(shape => {
+            if (which !== 2) {
+                const entry = textures.domeTexByShape[shape];
+                paintDomeTexture(entry.canvas, state.texScale, state.fringeGap, state.leafRot, shape, state.fringeTilt);
+                entry.tex.needsUpdate = true;
+            }
+            if (which !== 1) {
+                const entry2 = textures.dome2TexByShape[shape];
+                // dome2TexScale is a MULTIPLIER on the first dome's texScale, not an
+                // absolute size - so the cap's leaf grain always tracks the main dome's
+                // instead of needing its own absolute number re-tuned per preset.
+                paintDomeTexture(entry2.canvas, state.texScale * state.dome2TexScale, state.dome2FringeGap, state.leafRot, shape, state.dome2FringeTilt);
+                entry2.tex.needsUpdate = true;
+            }
+        });
+    }
+
+    const groundGeo = new THREE.CircleGeometry(35, 32);
+    groundGeo.rotateX(-Math.PI / 2);
+    const groundMat = new THREE.MeshLambertMaterial({ map: textures.grassTex, side: THREE.DoubleSide });
+    const ground = new THREE.Mesh(groundGeo, groundMat);
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // ---- The GAME's grass, not a stand-in ----
+    // Same construction as game_js.js' scattered tufts: a cross of two quads (looks the
+    // same from any angle, no per-frame billboarding), pivot at the root, and every
+    // normal forced straight up so both cards of a cross take identical light instead of
+    // one reading lit and the other backlit. Textures are the game's own grass2/grass3.
+    //
+    // Those PNGs sit one folder up, and over file:// a canvas tainted by them cannot be
+    // uploaded as a texture - so there is a hand-painted fallback and the real sheets
+    // replace it only once they actually load.
+    const GRASS_TEX_PATHS = ['../grass2.png', '../grass3.png'];
+
+    function makeFallbackGrassTexture(seed) {
+        const c = document.createElement('canvas');
+        c.width = c.height = 128;
+        const g = c.getContext('2d');
+        g.clearRect(0, 0, 128, 128);
+        const r = mulberry32(seed);
+        for (let i = 0; i < 7; i++) {
+            const baseX = 14 + r() * 100;
+            const w = 5 + r() * 6;
+            const tipX = baseX + (r() - 0.5) * 34;
+            const topY = 10 + r() * 38;
+            g.fillStyle = ['#4f7f36', '#5e9440', '#6ea84b'][i % 3];
+            g.beginPath();
+            g.moveTo(baseX - w, 126);
+            g.quadraticCurveTo(baseX - w * 0.5, (126 + topY) / 2, tipX, topY);
+            g.quadraticCurveTo(baseX + w * 0.5, (126 + topY) / 2, baseX + w, 126);
+            g.closePath();
+            g.fill();
+        }
+        return new THREE.CanvasTexture(c);
+    }
+
+    const grassMats = GRASS_TEX_PATHS.map((path, i) => {
+        const mat = new THREE.MeshLambertMaterial({
+            map: makeFallbackGrassTexture(311 + i * 97),
+            side: THREE.DoubleSide,
+            alphaTest: 0.5,
+            transparent: false
+        });
+        new THREE.TextureLoader().load(path, tex => {
+            mat.map = tex;
+            mat.alphaTest = 0.9; // the value the game runs these sheets at
+            mat.needsUpdate = true;
+        }, undefined, () => { /* keep the painted fallback */ });
+        return mat;
+    });
+
+    const grassCrossGeo = (() => {
+        const a = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
+        const b = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0).rotateY(Math.PI / 2);
+        const merged = mergeBufferGeometries([a, b]);
+        const n = merged.attributes.position.count;
+        const normals = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) normals[i * 3 + 1] = 1;
+        merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+        return merged;
+    })();
+
+    // exclusionZones: [{x, z, r}] - circles (tree trunk footprints) tufts must not spawn inside
+    const GRASS_SIZE = 1.4;      // game_js.js window.grassSize
+    const GRASS_HEIGHT = 0.95;   // game_js.js window.grassHeight
+    const GRASS_SINK = 0.12;     // fraction of own height sunk below the surface
+
+    function createGroundGrassTufts(exclusionZones = []) {
+        const group = new THREE.Group();
+        const count = 260;
+        const rand = mulberry32(91);
+        const dummy = new THREE.Object3D();
+
+        const perMat = grassMats.map(() => []);
+
+        let placed = 0;
+        let attempts = 0;
+        const maxAttempts = count * 25;
+        while (placed < count && attempts < maxAttempts) {
+            attempts++;
+            const ang = rand() * Math.PI * 2;
+            const r = 0.7 + rand() * 8.5;
+            const x = Math.cos(ang) * r;
+            const z = Math.sin(ang) * r;
+            if (exclusionZones.some(zone => {
+                const dx = x - zone.x, dz = z - zone.z;
+                return dx * dx + dz * dz < zone.r * zone.r;
+            })) continue;
+
+            const s = (0.6 + rand() * 0.7) * (0.5 + rand() * 0.35);
+            dummy.position.set(x, -GRASS_HEIGHT * s * GRASS_SINK, z);
+            dummy.rotation.set(0, rand() * Math.PI, 0);
+            dummy.scale.set(GRASS_SIZE * s, GRASS_HEIGHT * s, GRASS_SIZE * s);
+            dummy.updateMatrix();
+            perMat[perMat.length > 1 ? (rand() < 0.5 ? 0 : 1) : 0].push(dummy.matrix.clone());
+            placed++;
+        }
+
+        perMat.forEach((mats, i) => {
+            if (!mats.length) return;
+            const inst = new THREE.InstancedMesh(grassCrossGeo, grassMats[i], mats.length);
+            mats.forEach((m, k) => inst.setMatrixAt(k, m));
+            inst.instanceMatrix.needsUpdate = true;
+            inst.castShadow = false;
+            inst.receiveShadow = true;
+            group.add(inst);
+        });
+        return group;
+    }
+
+
+    // One trunk material PER BARK KIND - same reasoning as the foliage materials below:
+    // a shared material's .map can't differ per preset, so each kind gets its own,
+    // picked per tree by BARK_KIND_BY_PRESET.
+    const trunkMaterialByKind = {};
+    BARK_KINDS.forEach(kind => {
+        trunkMaterialByKind[kind] = new THREE.MeshLambertMaterial({
+            map: textures.barkTexByKind[kind].tex,
+            vertexColors: true,
+            wireframe: false
+        });
+    });
+    // One foliage material and one sprig material PER SHAPE - a shared material with
+    // a swapped-out .map would leak into every preset using it at once, so each shape
+    // needs its own material instance, picked per tree by LEAF_SHAPE_BY_PRESET.
+    const foliageMaterialByShape = {};
+    const foliage2MaterialByShape = {};
+    const sprigMaterialByShape = {};
+    LEAF_SHAPES.forEach(shape => {
+        foliageMaterialByShape[shape] = new THREE.MeshLambertMaterial({
+            map: textures.domeTexByShape[shape].tex,
+            vertexColors: true,
+            alphaTest: 0.45,
+            side: THREE.DoubleSide,
+            wireframe: false
+        });
+        foliage2MaterialByShape[shape] = new THREE.MeshLambertMaterial({
+            map: textures.dome2TexByShape[shape].tex,
+            vertexColors: true,
+            alphaTest: 0.45,
+            side: THREE.DoubleSide,
+            wireframe: false
+        });
+        sprigMaterialByShape[shape] = new THREE.MeshLambertMaterial({
+            map: textures.sprigTexByShape[shape].tex,
+            alphaTest: 0.45,
+            side: THREE.DoubleSide,
+            wireframe: false
+        });
+    });
+    const longLeafMaterial = new THREE.MeshLambertMaterial({
+        map: textures.longLeafTex,
+        alphaTest: 0.42,
+        side: THREE.DoubleSide,
+        wireframe: false
+    });
+    const palmFrondMaterial = new THREE.MeshLambertMaterial({
+        map: textures.frondTex,
+        alphaTest: 0.42,
+        side: THREE.DoubleSide,
+        wireframe: false
+    });
+    // Wireframe is an OVERLAY, not a replacement: opaque edge lines drawn on top of the
+    // solid trunk/canopy fill, so the leaves and texture stay visible underneath.
+    const wireOverlayMaterial = new THREE.LineBasicMaterial({ color: 0x14241a, transparent: false });
+
+    function createBranchLimb(points, radii, radialSegs, baseColor, grassColor, isMainTrunk) {
+        const rings = points.length;
+        const positions = [];
+        const uvs = [];
+        const colors = [];
+        const indices = [];
+
+        const cBase = new THREE.Color(baseColor);
+        const cDark = cBase.clone().multiplyScalar(0.75);
+        const cGrass = new THREE.Color(grassColor);
+
+        const up = new THREE.Vector3(0, 1, 0);
+
+        // Tangents first, then propagate the cross-section frame ring-to-ring
+        // (parallel transport) instead of rebuilding it from scratch via up x tangent
+        // each time - that naive method flips the normal/binormal sign whenever the
+        // tangent swings past vertical, which turns the tube's winding inside-out for
+        // whichever rings land on the wrong side of that flip.
+        const tangents = [];
+        for (let r = 0; r < rings; r++) {
+            const tan = new THREE.Vector3();
+            if (r < rings - 1) tan.subVectors(points[r + 1], points[r]).normalize();
+            else tan.subVectors(points[r], points[r - 1]).normalize();
+            tangents.push(tan);
+        }
+
+        let normal = new THREE.Vector3().crossVectors(tangents[0], up);
+        if (normal.lengthSq() < 0.001) normal.set(1, 0, 0);
+        normal.normalize();
+        let binormal = new THREE.Vector3().crossVectors(tangents[0], normal).normalize();
+
+        for (let r = 0; r < rings; r++) {
+            if (r > 0) {
+                const axis = new THREE.Vector3().crossVectors(tangents[r - 1], tangents[r]);
+                if (axis.lengthSq() > 1e-10) {
+                    const angle = Math.acos(THREE.MathUtils.clamp(tangents[r - 1].dot(tangents[r]), -1, 1));
+                    const q = new THREE.Quaternion().setFromAxisAngle(axis.normalize(), angle);
+                    normal.applyQuaternion(q);
+                    binormal.applyQuaternion(q);
+                }
+            }
+
+            const p = points[r];
+            const rad = radii[r];
+            const t = r / (rings - 1);
+
+            for (let s = 0; s <= radialSegs; s++) {
+                const u = s / radialSegs;
+                const theta = u * Math.PI * 2;
+                const flute = isMainTrunk ? (1 + Math.sin(theta * 5) * 0.08 * (1 - t)) : 1;
+                const cos = Math.cos(theta) * rad * flute;
+                const sin = Math.sin(theta) * rad * flute;
+
+                const vx = p.x + normal.x * cos + binormal.x * sin;
+                const vy = p.y + normal.y * cos + binormal.y * sin;
+                const vz = p.z + normal.z * cos + binormal.z * sin;
+
+                positions.push(vx, vy, vz);
+                uvs.push(u, t);
+
+                const vCol = cBase.clone();
+                if (isMainTrunk && t < 0.22) {
+                    const blend = 1 - (t / 0.22);
+                    vCol.lerp(cGrass, blend * 0.72);
+                } else {
+                    vCol.lerp(cDark, t * 0.35);
+                }
+                colors.push(vCol.r, vCol.g, vCol.b);
+            }
+        }
+
+        // Winding must put the front face OUTWARD. The ring runs counter-clockwise seen
+        // from +Y (normal x binormal is a left-handed pair here), so (a, b, c) order puts
+        // the face normal on the axis side - the trunk then lights as if lit from inside.
+        const stride = radialSegs + 1;
+        for (let r = 0; r < rings - 1; r++) {
+            for (let s = 0; s < radialSegs; s++) {
+                const a = r * stride + s;
+                const b = a + stride;
+                const c = a + 1;
+                const d = b + 1;
+                indices.push(a, c, b);
+                indices.push(c, d, b);
+            }
+        }
+
+        const topPt = points[rings - 1];
+        const topCenterIdx = positions.length / 3;
+        positions.push(topPt.x, topPt.y, topPt.z);
+        uvs.push(0.5, 1.0);
+        colors.push(cDark.r, cDark.g, cDark.b);
+        const lastRingStart = (rings - 1) * stride;
+        for (let s = 0; s < radialSegs; s++) {
+            indices.push(lastRingStart + s, lastRingStart + s + 1, topCenterIdx);
+        }
+
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        geo.setIndex(indices);
+        geo.computeVertexNormals();
+        return geo;
+    }
+
+    // A low-poly dome's flat facets sit INSIDE the ideal sphere by the sagitta of its
+    // widest facet (longitude or latitude, whichever is coarser) - a leaf anchored at
+    // the sphere's own radius floats visibly above that facet once segment counts drop.
+    // Returns a radius multiplier that pushes the anchor back down onto the real surface.
+    function facetSurfaceOutset(wSeg, hSeg, depthFrac) {
+        const halfLong = Math.PI / Math.max(3, wSeg);
+        const halfLat = (depthFrac * Math.PI) / (2 * Math.max(3, hSeg));
+        const sagitta = Math.max(1 - Math.cos(halfLong), 1 - Math.cos(halfLat));
+        return 1.01 + sagitta * 1.15;
+    }
+
+    // holeFrac cuts the crown away (rows from the pole down to PI*holeFrac) - where the
+    // second dome covers this one. v, ny and colours stay measured against the WHOLE
+    // dome, so what is left looks exactly as it did before the hole was cut.
+    function createStylizedDome(radius, squashY, depthFrac, wSeg, hSeg, colTop, colBot, rand, skirt = true, holeFrac = 0, uRepeat = 3.0) {
+        const phiLen = Math.PI * depthFrac;
+        const phiStart = Math.PI * Math.min(holeFrac, depthFrac * 0.98);
+        const rows = Math.max(2, Math.round(hSeg * (1 - phiStart / phiLen)));
+        const geo = new THREE.SphereGeometry(radius, wSeg, rows, 0, Math.PI * 2, phiStart, phiLen - phiStart);
+        const pos = geo.attributes.position;
+        const uv = geo.attributes.uv;
+        const colors = new Float32Array(pos.count * 3);
+
+        const cTop = new THREE.Color(colTop);
+        const cBot = new THREE.Color(colBot);
+        const tmp = new THREE.Color();
+
+        const minY = radius * Math.cos(phiLen);
+        const maxY = radius;
+
+        // ONE phase for the whole dome, drawn before the loop. Called per vertex it was
+        // not noise at all but per-vertex jitter, and the sphere's uv seam carries two
+        // COINCIDENT vertices - they drew different phases, got displaced apart, and
+        // split the dome open along that edge.
+        const noisePhase = rand() * 6;
+
+        for (let i = 0; i < pos.count; i++) {
+            let x = pos.getX(i);
+            let y = pos.getY(i);
+            let z = pos.getZ(i);
+
+            const ny = Math.max(0, Math.min(1, (y - minY) / (maxY - minY)));
+            // v runs on ARC LENGTH (phi), not on height. Height saturates towards the
+            // pole - dy/dphi goes to zero - so the top fifth of the dome was being given
+            // about a twentieth of the texture and smeared it over the whole cap. phi is
+            // linear in arc length, and the rim still lands on v=0, so the lace stays put.
+            const nv = 1 - Math.acos(Math.max(-1, Math.min(1, y / radius))) / phiLen;
+            const noise = 1 + (Math.sin(x * 3.1 + noisePhase) * Math.cos(z * 3.1) * 0.08 * (1 - ny * 0.5));
+            x *= noise;
+            z *= noise;
+
+            // Alt etek kısmının içe aşırı büzülmesini önleyip hafif dikey sarkma ver
+            if (skirt && ny < 0.32) {
+                const skirtT = (0.32 - ny) / 0.32;
+                const flare = 1 + skirtT * 0.24;
+                x *= flare;
+                z *= flare;
+            }
+
+            y *= squashY;
+
+            if (skirt && ny < 0.16) {
+                y -= Math.sin(Math.atan2(z, x) * 6) * 0.07 * radius;
+            }
+
+            pos.setXYZ(i, x, y, z);
+
+            const u = uv.getX(i);
+            uv.setXY(i, u * uRepeat, nv);
+
+            const shade = Math.pow(ny, 0.72);
+            tmp.copy(cBot).lerp(cTop, shade);
+            colors[i * 3] = tmp.r;
+            colors[i * 3 + 1] = tmp.g;
+            colors[i * 3 + 2] = tmp.b;
+        }
+
+        geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        geo.computeVertexNormals();
+        return geo;
+    }
+
+    // Willow's hanging leaf: ONE thin plane, narrower than it is tall to match the
+    // long-leaf texture, pivoted at the stem end so it hangs from where it attaches.
+    function createLongLeafGeometry() {
+        // Much taller than before (1 -> 2.4) so the strand reads as "upuzun" and keeps
+        // going well past the dome's rim once it's anchored there.
+        const geo = new THREE.PlaneGeometry(0.4, 2.4);
+        geo.translate(0, 1.08, 0);
+        return geo;
+    }
+
+    function createPalmFrondGeometry() {
+        const segsY = 7;
+        const geo = new THREE.PlaneGeometry(0.95, 1.8, 2, segsY);
+        geo.translate(0, 0.9, 0);
+        const pos = geo.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+            const x = pos.getX(i);
+            const y = pos.getY(i);
+            const t = y / 1.8;
+            const archZ = t * 1.15;
+            const droopY = y - Math.pow(t, 2.2) * 0.75;
+            const vFoldZ = -Math.abs(x) * 0.18;
+            pos.setXYZ(i, x, droopY, archZ + vFoldZ);
+        }
+        geo.computeVertexNormals();
+        return geo;
+    }
+
+    const longLeafGeo = createLongLeafGeometry();
+    const palmFrondGeo = createPalmFrondGeometry();
+    const surfaceLeafGeo = new THREE.PlaneGeometry(1, 1);
+
+    let lastExportData = null;
+
+    function buildTree(seedOffset = 0, cfg = state) {
+        const rand = mulberry32(cfg.seed + seedOffset);
+        const group = new THREE.Group();
+
+        const radialSegs = cfg.detail === 0 ? 6 : (cfg.detail === 1 ? 8 : 12);
+        const domeW = cfg.detail === 0 ? 8 : (cfg.detail === 1 ? 12 : 16);
+        const domeH = cfg.detail === 0 ? 6 : (cfg.detail === 1 ? 9 : 13);
+
+        const trunkGeos = [];
+        const mainRings = 9;
+        const mainPts = [];
+        const mainRadii = [];
+        const bendX = (rand() - 0.5) * cfg.bend * 1.6;
+        const bendZ = (rand() - 0.5) * cfg.bend * 1.6;
+
+        // Root flare: a CONTINUOUS taper that fades out by ~22% of the trunk's height,
+        // not a single oversized ring - one wide ring followed by an abrupt drop back to
+        // the normal profile reads as a separate collar glued onto the trunk rather than
+        // a root flaring out of it. Also sink ring 0 slightly below y=0 so its wide,
+        // open edge sits under the ground plane instead of poking out as a raw rim.
+        const rootFlareAmount = cfg.radius * (TRUNK_BASE_FLARE - 1);
+
+        for (let i = 0; i < mainRings; i++) {
+            const t = i / (mainRings - 1);
+            const curve = Math.pow(t, 1.6);
+            const sinkY = i === 0 ? -cfg.radius * 0.15 : 0;
+            mainPts.push(new THREE.Vector3(bendX * curve, t * cfg.height + sinkY, bendZ * curve));
+            const flareT = Math.pow(Math.max(0, 1 - t / 0.22), 2);
+            mainRadii.push(Math.max(0.05, cfg.radius * (1 - t * 0.62) + rootFlareAmount * flareT));
+        }
+        trunkGeos.push(createBranchLimb(mainPts, mainRadii, radialSegs, cfg.colorTrunk, '#6d9452', true));
+
+        const topTrunk = mainPts[mainPts.length - 1];
+        const branchTips = [{ pos: topTrunk.clone(), dir: new THREE.Vector3(bendX * 0.25, 1, bendZ * 0.25).normalize() }];
+        const twigAnchors = [{ pos: topTrunk.clone() }];
+
+        const maxBranchSpread = cfg.blobs === 1 ? cfg.canopyScale * 0.34 : cfg.canopyScale * 0.72;
+        const branchHeightFactor = cfg.blobs === 1 ? 0.40 : 0.58;
+
+        // 'cards' trees (palm) are a bare trunk topped with frond cards, not a branch
+        // structure - cfg.branches is guarded at the randomizers too, but a stale
+        // presetEdits value or a manual slider drag left on a 'cards' tree must not
+        // grow real branch limbs with nothing at their tips to carry.
+        const branchCount = cfg.foliageMode === 'cards' ? 0 : cfg.branches;
+        for (let b = 0; b < branchCount; b++) {
+            const startT = 0.46 + (b / Math.max(1, cfg.branches)) * 0.34;
+            const idx = Math.min(mainRings - 2, Math.floor(startT * (mainRings - 1)));
+            const startPt = mainPts[idx].clone().lerp(mainPts[idx + 1], 0.5);
+
+            const angle = (b / Math.max(1, cfg.branches)) * Math.PI * 2 + (rand() - 0.5) * 0.65;
+            const rawLen = cfg.height * (0.34 + rand() * 0.16) * branchHeightFactor;
+            const dir = new THREE.Vector3(
+                Math.cos(angle) * (cfg.blobs === 1 ? 0.52 : 0.85),
+                cfg.preset === 'willow' ? 0.45 : (cfg.blobs === 1 ? 1.15 : 0.72 + rand() * 0.3),
+                Math.sin(angle) * (cfg.blobs === 1 ? 0.52 : 0.85)
+            ).normalize();
+
+            const midPt = startPt.clone().addScaledVector(dir, rawLen * 0.52);
+            const endPt = startPt.clone().addScaledVector(dir, rawLen);
+
+            const horizDist = Math.hypot(endPt.x - topTrunk.x, endPt.z - topTrunk.z);
+            if (horizDist > maxBranchSpread) {
+                const ratio = maxBranchSpread / horizDist;
+                endPt.x = topTrunk.x + (endPt.x - topTrunk.x) * ratio;
+                endPt.z = topTrunk.z + (endPt.z - topTrunk.z) * ratio;
+                midPt.lerpVectors(startPt, endPt, 0.5);
+            }
+
+            const bRad = cfg.radius * 0.42;
+            trunkGeos.push(createBranchLimb(
+                [startPt, midPt, endPt],
+                [bRad, bRad * 0.65, bRad * 0.30],
+                Math.max(5, radialSegs - 2),
+                cfg.colorTrunk,
+                '#6d9452',
+                false
+            ));
+
+            branchTips.push({ pos: endPt.clone(), dir: dir.clone() });
+            twigAnchors.push({ pos: midPt.clone() });
+            twigAnchors.push({ pos: endPt.clone() });
+        }
+
+        const rawTrunkGeo = mergeBufferGeometries(trunkGeos);
+        const mergedTrunkGeo = computeStylizedSmoothNormals(rawTrunkGeo, 55, 0);
+        const barkKind = BARK_KIND_BY_PRESET[cfg.preset] || 'furrow';
+        const trunkMesh = new THREE.Mesh(mergedTrunkGeo, trunkMaterialByKind[barkKind]);
+        trunkMesh.castShadow = true;
+        trunkMesh.receiveShadow = true;
+        group.add(trunkMesh);
+        if (cfg.wireframe) {
+            group.add(new THREE.LineSegments(new THREE.WireframeGeometry(mergedTrunkGeo), wireOverlayMaterial));
+        }
+
+        const useDomes = cfg.foliageMode !== 'cards';
+        const domeGeos = [];
+        const domeData = [];
+
+        // Two independent controls, deliberately not coupled: domeLift only MOVES the
+        // canopy up or down, domeBottom only decides how far down the shell reaches.
+        // Trimming drops whole ROWS (phi range and row count shrink together) instead of
+        // squashing the same rows into a shallower arc.
+        const domeLift = cfg.domeLift || 0;
+        const domeBottom = cfg.domeBottom || 0;
+        // The slider reaches 1.6, so at the top only 12% of the depth is left - just a
+        // cap over the crown. The floor only keeps the shell from collapsing to a point.
+        const domeDepthEff = Math.max(0.08, cfg.domeDepth * (1 - domeBottom * 0.55));
+        const domeHEff = Math.max(3, Math.round(domeH * (domeDepthEff / cfg.domeDepth)));
+
+        // Second shell per dome: a cap with its own depth/bottom trim and size. dome2Scale
+        // above 1 lays it OVER the main dome as a second tier, below 1 tucks it inside to
+        // plug the lace holes. Keep it clear of 1.0 - the two shells z-fight there. No
+        // skirt flare on the cap. Its bottom colour is the main dome's shade at the cap's
+        // rim height, so the two read as one canopy.
+        const useDome2 = (cfg.dome2Depth || 0) > 0;
+        const dome2DepthEff = useDome2 ? Math.max(0.08, cfg.dome2Depth * (1 - (cfg.dome2Bottom || 0) * 0.55)) : 0;
+        const dome2HEff = Math.max(3, Math.round(domeH * (dome2DepthEff / cfg.domeDepth)));
+        let dome2BotCol = null;
+        if (useDome2) {
+            const cosMain = Math.cos(Math.PI * domeDepthEff);
+            const nyRim = Math.max(0, Math.min(1, (Math.cos(Math.PI * dome2DepthEff) - cosMain) / (1 - cosMain)));
+            dome2BotCol = new THREE.Color(cfg.colorBottom).lerp(new THREE.Color(cfg.colorTop), Math.pow(nyRim, 0.72));
+        }
+        const dome2Geos = [];
+
+        // The part of the first dome under the second one is cut out - a little less than
+        // the cap covers (dome2Hollow < 1) so the two still overlap at the seam. All in
+        // fractions of PI, measured from the crown; the shells share a centre, so the
+        // same angle is the same direction on both.
+        const dome1HoleFrac = useDome2 ? dome2DepthEff * (cfg.dome2Hollow || 0) : 0;
+        const dome1Covered = dome1HoleFrac >= domeDepthEff * 0.98;
+
+        if (useDomes) {
+            for (let i = 0; i < cfg.blobs; i++) {
+                let cx, cy, cz, r;
+                if (cfg.preset === 'pine') {
+                    const t = i / Math.max(1, cfg.blobs - 1);
+                    r = cfg.canopyScale * (1.12 - t * 0.72);
+                    const trIdx = Math.min(mainPts.length - 1, Math.floor((0.35 + t * 0.65) * (mainPts.length - 1)));
+                    const refPt = mainPts[trIdx];
+                    // Pine's whorls sit on the trunk centerline by default (domeBranchPull
+                    // 0, the historical look); raising the slider pulls each whorl toward
+                    // the nearest side branch tip instead, same knob as the other presets.
+                    // The pull now carries the whorl's HEIGHT too, not just X/Z - otherwise
+                    // a fully pulled-over whorl still floats at its old trunk-formula height,
+                    // visibly detached from the branch tip it's supposed to sit on.
+                    let pullX = refPt.x, pullZ = refPt.z, pullY = null;
+                    const pull = cfg.domeBranchPull || 0;
+                    if (pull > 0 && branchTips.length > 1) {
+                        const tip = branchTips[1 + (i % (branchTips.length - 1))];
+                        pullX = refPt.x * (1 - pull) + tip.pos.x * pull;
+                        pullZ = refPt.z * (1 - pull) + tip.pos.z * pull;
+                        pullY = tip.pos.y;
+                    }
+                    cx = pullX + (rand() - 0.5) * 0.14;
+                    cy = cfg.height * (0.36 + t * 0.68);
+                    if (pullY !== null) cy = cy * (1 - pull) + pullY * pull;
+                    cz = pullZ + (rand() - 0.5) * 0.14;
+                } else if (i === 0) {
+                    r = cfg.canopyScale * (cfg.blobs === 1 ? 1.15 : 0.92);
+                    cx = topTrunk.x;
+                    cy = topTrunk.y + r * 0.25 * cfg.squash;
+                    cz = topTrunk.z;
+                } else {
+                    const tip = branchTips.length > 1
+                        ? branchTips[1 + ((i - 1) % (branchTips.length - 1))]
+                        : branchTips[0];
+                    const ang = ((i - 1) / Math.max(1, cfg.blobs - 1)) * Math.PI * 2 + rand() * 0.5;
+                    const dist = cfg.canopyScale * (0.38 + rand() * 0.22);
+                    r = cfg.canopyScale * (0.64 + rand() * 0.22);
+                    const pull = cfg.domeBranchPull;
+                    cx = tip.pos.x * pull + topTrunk.x * (1 - pull) + Math.cos(ang) * dist * 0.55;
+                    cy = Math.max(topTrunk.y - 0.1, tip.pos.y + (rand() - 0.3) * 0.25);
+                    cz = tip.pos.z * pull + topTrunk.z * (1 - pull) + Math.sin(ang) * dist * 0.55;
+                }
+
+                cy += domeLift;
+
+                // One rand() draw for the dome's noise phase, shared by both shells so their
+                // outlines match - and the draw count is unchanged whether the cap is on or off.
+                const phaseDraw = rand();
+                const domePhase = () => phaseDraw;
+                // The texture repeats a FIXED number of times around the full circumference,
+                // so a blob with a smaller radius than the tree's "normal" one (pine's
+                // shrinking top whorls especially) packs the same leaf pattern into a much
+                // smaller circumference - every leaf on it reads as tiny. Scaling the
+                // repeat count WITH the blob's own radius keeps leaf size roughly constant
+                // across differently-sized blobs on the same tree.
+                const blobURepeat = Math.max(1.0, Math.min(5.0, 3.0 * (r / Math.max(0.3, cfg.canopyScale))));
+                if (!dome1Covered) {
+                    const dGeo = createStylizedDome(r, cfg.squash, domeDepthEff, domeW, domeHEff, cfg.colorTop, cfg.colorBottom, domePhase, true, dome1HoleFrac, blobURepeat);
+                    dGeo.translate(cx, cy, cz);
+                    domeGeos.push(dGeo);
+                }
+                if (useDome2) {
+                    // Extra width segments just for the cap: its small solid angle makes
+                    // the pole's triangle fan proportionally wider per wedge than on the
+                    // full dome, so the same segment count looks more faceted there.
+                    const capGeo = createStylizedDome(r * cfg.dome2Scale, cfg.squash, dome2DepthEff, Math.round(domeW * 1.5), dome2HEff, cfg.colorTop, dome2BotCol, domePhase, false, 0, blobURepeat);
+                    capGeo.translate(cx, cy, cz);
+                    dome2Geos.push(capGeo);
+                }
+                domeData.push({ cx, cy, cz, r, squash: cfg.squash });
+            }
+        }
+
+        const leafShape = LEAF_SHAPE_BY_PRESET[cfg.preset] || 'round';
+
+        let mergedDomeGeo = null;
+        if (domeGeos.length > 0) {
+            const rawDomeGeo = mergeBufferGeometries(domeGeos);
+            mergedDomeGeo = computeStylizedSmoothNormals(rawDomeGeo, 55, 0.22, topTrunk.y);
+            const foliageMesh = new THREE.Mesh(mergedDomeGeo, foliageMaterialByShape[leafShape]);
+            foliageMesh.castShadow = true;
+            foliageMesh.receiveShadow = true;
+            group.add(foliageMesh);
+            if (cfg.wireframe) {
+                group.add(new THREE.LineSegments(new THREE.WireframeGeometry(mergedDomeGeo), wireOverlayMaterial));
+            }
+        }
+
+        // Separate mesh: the second dome has its own texture set (leaf size, fringe gap).
+        let mergedDome2Geo = null;
+        if (dome2Geos.length > 0) {
+            mergedDome2Geo = computeStylizedSmoothNormals(mergeBufferGeometries(dome2Geos), 55, 0.22, topTrunk.y);
+            const foliage2Mesh = new THREE.Mesh(mergedDome2Geo, foliage2MaterialByShape[leafShape]);
+            foliage2Mesh.castShadow = cfg.dome2Shadow !== false;
+            foliage2Mesh.receiveShadow = true;
+            group.add(foliage2Mesh);
+            if (cfg.wireframe) {
+                group.add(new THREE.LineSegments(new THREE.WireframeGeometry(mergedDome2Geo), wireOverlayMaterial));
+            }
+        }
+
+        // Surface leaves only go where they can be SEEN - bands in fractions of PI from
+        // the crown. With the cap on the outside, the first dome is hidden down to the
+        // cap's rim; with it inside, the cap only shows through the hole cut above it.
+        const capOutside = (cfg.dome2Scale || 1) >= 1;
+        const leafHi1 = Math.min(0.68, domeDepthEff * 0.85);
+        const leafLo1 = !useDome2 ? 0 : (capOutside ? dome2DepthEff : dome1HoleFrac);
+        const leafHi2 = capOutside ? Math.min(0.68, dome2DepthEff * 0.85)
+                                   : Math.min(0.68, dome2DepthEff * 0.85, dome1HoleFrac);
+        const dome1LeavesShow = !dome1Covered && leafHi1 > leafLo1;
+
+        let surfaceInstanced = null;
+        const surfaceRequested = useDomes ? cfg.leafCards : 0;
+        const surfaceCount1 = dome1LeavesShow ? surfaceRequested : 0;
+        const surfaceCount2 = useDome2 && leafHi2 > 0 ? surfaceRequested : 0;
+        const surfaceCount = surfaceCount1 + surfaceCount2;
+        // A hidden first dome still spends its usual draws, so hiding it never moves
+        // anything placed after it (willow leaves, wind phase).
+        if (!dome1LeavesShow) for (let i = 0; i < surfaceRequested * 4; i++) rand();
+        if (surfaceCount > 0 && domeData.length > 0) {
+            surfaceInstanced = new THREE.InstancedMesh(surfaceLeafGeo, sprigMaterialByShape[leafShape], surfaceCount);
+            const dummy = new THREE.Object3D();
+            const cTop = new THREE.Color(cfg.colorTop);
+            const cBot = new THREE.Color(cfg.colorBottom);
+            const leafColor = new THREE.Color();
+
+            const dome1SurfaceOutset = facetSurfaceOutset(domeW, domeHEff, domeDepthEff);
+            const dome2SurfaceOutset = facetSurfaceOutset(Math.round(domeW * 1.5), dome2HEff, dome2DepthEff);
+            const placeSurfaceLeaf = (idx, dome, radiusMul, lo, hi, rng, outset) => {
+                const theta = rng() * Math.PI * 2;
+                const r_phi = rng();
+                const phi_lo = Math.PI * lo, phi_hi = Math.PI * hi;
+                const phi_u = phi_lo + r_phi * (phi_hi - phi_lo);
+                const cosLo = Math.cos(phi_lo), cosHi = Math.cos(phi_hi);
+                const phi_a = Math.acos(Math.max(-1, Math.min(1, cosLo + r_phi * (cosHi - cosLo))));
+                const phi = phi_u + (phi_a - phi_u) * (cfg.leafDistrib || 0);
+
+                const nx = Math.sin(phi) * Math.cos(theta);
+                const ny = Math.cos(phi);
+                const nz = Math.sin(phi) * Math.sin(theta);
+
+                const rr = dome.r * radiusMul * outset;
+                const px = dome.cx + nx * rr;
+                const py = dome.cy + ny * rr * dome.squash;
+                const pz = dome.cz + nz * rr;
+
+                dummy.position.set(px, py, pz);
+                dummy.lookAt(px + nx, py + ny * 0.65, pz + nz);
+                dummy.rotateZ(rng() * Math.PI);
+                dummy.rotateX(0.35);
+
+                const s = cfg.cardScale * (0.75 + rng() * 0.6);
+                dummy.scale.set(s, s * 1.25, s);
+                dummy.updateMatrix();
+                surfaceInstanced.setMatrixAt(idx, dummy.matrix);
+
+                leafColor.copy(cBot).lerp(cTop, Math.max(0.25, 0.55 + ny * 0.45));
+                surfaceInstanced.setColorAt(idx, leafColor);
+            };
+
+            for (let i = 0; i < surfaceCount1; i++) {
+                placeSurfaceLeaf(i, domeData[i % domeData.length], 1, leafLo1, leafHi1, rand, dome1SurfaceOutset);
+            }
+            // The cap's leaves draw from their OWN stream, so turning the second dome on
+            // or off never moves a single leaf, branch or hanging leaf of the first.
+            const capRand = mulberry32(cfg.seed + seedOffset + 7919);
+            for (let i = 0; i < surfaceCount2; i++) {
+                placeSurfaceLeaf(surfaceCount1 + i, domeData[i % domeData.length], cfg.dome2Scale, 0, leafHi2, capRand, dome2SurfaceOutset);
+            }
+            surfaceInstanced.instanceMatrix.needsUpdate = true;
+            if (surfaceInstanced.instanceColor) surfaceInstanced.instanceColor.needsUpdate = true;
+            group.add(surfaceInstanced);
+        }
+
+        let twigInstanced = null;     // palm fronds only
+        let longLeafInstanced = null; // willow's long hanging leaves only
+        const isPalm = cfg.preset === 'palm';
+        const isWillow = cfg.preset === 'willow';
+        const effectiveTwigCount = cfg.foliageMode === 'blob' ? 0 : cfg.twigCards;
+
+        const UP = new THREE.Vector3(0, 1, 0);
+        const cTopC = new THREE.Color(cfg.colorTop);
+        const cBotC = new THREE.Color(cfg.colorBottom);
+
+        // Willow-only: a long hanging leaf mesh, pivoted either off the canopy dome's
+        // rim (so it hangs down past the edge, the willow look) or off a twig anchor
+        // when there is no dome yet to hang from.
+        function placeLongLeaf(inst, i, dummy, cardColor) {
+            const dome = domeData.length > 0 ? domeData[i % domeData.length] : null;
+            const theta = rand() * Math.PI * 2;
+            const target = new THREE.Vector3();
+            if (dome) {
+                const rimR = dome.r * (0.62 + rand() * 0.36);
+                // Anchored right at the dome's own rim (where the painted fringe ends),
+                // not partway up inside the canopy - so the long leaf reads as the
+                // fringe continuing on down instead of a separate strand floating above it.
+                const rimYFrac = Math.cos(Math.PI * domeDepthEff) * 0.93;
+                target.set(dome.cx + Math.cos(theta) * rimR,
+                           dome.cy + dome.r * dome.squash * rimYFrac + (rand() - 0.5) * 0.15,
+                           dome.cz + Math.sin(theta) * rimR);
+            } else {
+                const anchor = twigAnchors[i % twigAnchors.length];
+                const radOffset = (0.35 + rand() * 0.75) * cfg.canopyScale;
+                target.set(anchor.pos.x + Math.cos(theta) * radOffset, anchor.pos.y - 0.1, anchor.pos.z + Math.sin(theta) * radOffset);
+            }
+
+            const s = cfg.twigScale * TWIG_BASE_SIZE * (0.85 + rand() * 0.4);
+            dummy.position.copy(target);
+            dummy.rotation.set(Math.PI + (rand() - 0.5) * 0.14, rand() * Math.PI * 2, (rand() - 0.5) * 0.14);
+            dummy.scale.set(s, s * 1.4, s);
+            dummy.updateMatrix();
+            inst.setMatrixAt(i, dummy.matrix);
+            cardColor.copy(cBotC).lerp(cTopC, 0.45 + rand() * 0.5);
+            inst.setColorAt(i, cardColor);
+        }
+
+        if (isPalm) {
+            if (effectiveTwigCount > 0) {
+                twigInstanced = new THREE.InstancedMesh(palmFrondGeo, palmFrondMaterial, effectiveTwigCount);
+                const dummy = new THREE.Object3D();
+                const cardColor = new THREE.Color();
+                for (let i = 0; i < effectiveTwigCount; i++) {
+                    const ring = i < effectiveTwigCount * 0.6 ? 0 : 1;
+                    const idxInRing = ring === 0 ? i : i - Math.floor(effectiveTwigCount * 0.6);
+                    const totalInRing = ring === 0 ? Math.ceil(effectiveTwigCount * 0.6) : Math.floor(effectiveTwigCount * 0.4);
+                    const theta = (idxInRing / Math.max(1, totalInRing)) * Math.PI * 2 + ring * 0.45 + (rand() - 0.5) * 0.2;
+
+                    dummy.position.set(topTrunk.x, topTrunk.y - 0.05, topTrunk.z);
+                    dummy.rotation.set(0, theta, 0);
+                    dummy.rotateX(ring === 0 ? (0.35 + rand() * 0.2) : (-0.15 + rand() * 0.2));
+
+                    const s = cfg.twigScale * FROND_BASE_SIZE * (0.85 + rand() * 0.35);
+                    dummy.scale.set(s, s, s);
+                    dummy.updateMatrix();
+                    twigInstanced.setMatrixAt(i, dummy.matrix);
+                    cardColor.copy(cBotC).lerp(cTopC, ring === 0 ? 0.65 : 0.92);
+                    twigInstanced.setColorAt(i, cardColor);
+                }
+                twigInstanced.instanceMatrix.needsUpdate = true;
+                if (twigInstanced.instanceColor) twigInstanced.instanceColor.needsUpdate = true;
+                group.add(twigInstanced);
+            }
+        } else if (isWillow && effectiveTwigCount > 0) {
+            longLeafInstanced = new THREE.InstancedMesh(longLeafGeo, longLeafMaterial, effectiveTwigCount);
+            const dummy = new THREE.Object3D();
+            const cardColor = new THREE.Color();
+            for (let i = 0; i < effectiveTwigCount; i++) placeLongLeaf(longLeafInstanced, i, dummy, cardColor);
+            longLeafInstanced.instanceMatrix.needsUpdate = true;
+            if (longLeafInstanced.instanceColor) longLeafInstanced.instanceColor.needsUpdate = true;
+            group.add(longLeafInstanced);
+        }
+
+        const trunkTris = (mergedTrunkGeo.index ? mergedTrunkGeo.index.count : mergedTrunkGeo.attributes.position.count) / 3;
+        const geoTris = g => g ? (g.index ? g.index.count : g.attributes.position.count) / 3 : 0;
+        const domeTris = geoTris(mergedDomeGeo) + geoTris(mergedDome2Geo);
+        const surfTris = surfaceCount * 2;
+        const twigTris = isPalm ? effectiveTwigCount * (palmFrondGeo.index.count / 3)
+            : isWillow ? effectiveTwigCount * (longLeafGeo.index.count / 3)
+            : 0;
+        const totalTris = Math.round(trunkTris + domeTris + surfTris + twigTris);
+
+        if (seedOffset === 0) {
+            lastExportData = { mergedTrunkGeo, mergedDomeGeo, mergedDome2Geo, surfaceInstanced, twigInstanced, longLeafInstanced };
+        }
+
+        return {
+            group,
+            tris: totalTris,
+            windPhase: rand() * Math.PI * 2
+        };
+    }
+
+    let forestRoot = new THREE.Group();
+    scene.add(forestRoot);
+    let activeTrees = [];
+    let grassTuftsMesh = null;
+
+    function trunkFootprintRadius(cfg) {
+        return cfg.radius * TRUNK_BASE_FLARE + GRASS_CLEARANCE_MARGIN;
+    }
+
+    function rebuildGroundGrass(exclusionZones) {
+        if (grassTuftsMesh) {
+            scene.remove(grassTuftsMesh);
+        }
+        grassTuftsMesh = createGroundGrassTufts(exclusionZones);
+        scene.add(grassTuftsMesh);
+    }
+
+    function regenerateScene() {
+        while (forestRoot.children.length > 0) {
+            const child = forestRoot.children[0];
+            forestRoot.remove(child);
+        }
+        activeTrees = [];
+
+        // Wireframe is drawn as an overlay inside buildTree (see wireOverlayMaterial),
+        // on top of the solid fill - the fill materials themselves always stay
+        // wireframe:false so leaves and texture never disappear when it's toggled on.
+
+        const grassZones = [];
+
+        if (state.clusterMode && !state.forestMode) {
+            // Öbek: merkez ağaç tam ayarlarla, çevre ağaçlar clusterRanges kadar sapıyor.
+            // clusterMixedTypes açıksa her çevre ağaç farklı bir türe atanıyor, ama
+            // GLOBAL_STYLE_KEYS (oya/2. kubbe gibi ince ayarlar) hep aktif ağaçtan gelir.
+            const n = Math.max(4, Math.min(15, state.clusterCount || 6));
+            const cols = Math.ceil(Math.sqrt(n));
+            const rowsN = Math.ceil(n / cols);
+            const spacing = Math.max(3.4, state.canopyScale * 2.5);
+            let sumTris = 0;
+            let sumDraws = 0;
+            let typeOrder = null;
+            let podAnchors = null;
+            if (state.clusterMixedTypes) {
+                const presetKeys = Object.keys(PRESETS);
+                const shuffleRand = mulberry32(state.seed + 24601);
+                typeOrder = presetKeys.slice();
+                for (let i = typeOrder.length - 1; i > 0; i--) {
+                    const j = Math.floor(shuffleRand() * (i + 1));
+                    [typeOrder[i], typeOrder[j]] = [typeOrder[j], typeOrder[i]];
+                }
+                // Mixed types scatter instead of sitting on a grid - but members of the
+                // SAME species still read as one group, because each species gets one
+                // "pod" anchor and every member of it jitters around that same point
+                // rather than landing wherever its index falls in the grid. The home
+                // tree's own species pods at the centre, so its look-alikes scatter
+                // around IT too, not off in some unrelated corner.
+                const podRand = mulberry32(state.seed + 5151);
+                const podRadius = spacing * Math.max(1.4, Math.sqrt(n) * 0.6);
+                podAnchors = {};
+                typeOrder.forEach(pk => {
+                    if (pk === state.preset) { podAnchors[pk] = { x: 0, z: 0 }; return; }
+                    const ang = podRand() * Math.PI * 2;
+                    const dist = podRadius * (0.45 + podRand() * 0.65);
+                    podAnchors[pk] = { x: Math.cos(ang) * dist, z: Math.sin(ang) * dist };
+                });
+            }
+            for (let i = 0; i < n; i++) {
+                const seedOff = i * 131;
+                const varRand = mulberry32(state.seed + seedOff + 9999);
+                const memberRand = mulberry32(state.seed + seedOff + 55555);
+                const jitterRand = mulberry32(state.seed + seedOff + 31337);
+                let cfg, gx, gz;
+                if (i === 0) {
+                    cfg = state;
+                    gx = 0; gz = 0;
+                } else if (typeOrder) {
+                    const pKey = typeOrder[i % typeOrder.length];
+                    const basePreset = effectivePreset(pKey);
+                    cfg = Object.assign({}, state, basePreset, { preset: pKey });
+                    GLOBAL_STYLE_KEYS.forEach(k => { cfg[k] = state[k]; });
+                    cfg = randomizeMemberCfg(cfg, memberRand);
+                    cfg = applyClusterVariation(cfg, varRand);
+                    const anchor = podAnchors[pKey];
+                    const jAng = jitterRand() * Math.PI * 2;
+                    const jDist = spacing * (0.35 + jitterRand() * 0.85);
+                    gx = anchor.x + Math.cos(jAng) * jDist;
+                    gz = anchor.z + Math.sin(jAng) * jDist;
+                } else {
+                    cfg = randomizeMemberCfg(state, memberRand);
+                    cfg = applyClusterVariation(cfg, varRand);
+                    gx = ((i % cols) - (cols - 1) / 2) * spacing;
+                    gz = (Math.floor(i / cols) - (rowsN - 1) / 2) * spacing;
+                }
+                const t = buildTree(seedOff, cfg);
+                t.group.position.set(gx, 0, gz);
+                forestRoot.add(t.group);
+                activeTrees.push(t);
+                sumTris += t.tris;
+                sumDraws += t.group.children.length;
+                grassZones.push({ x: gx, z: gz, r: trunkFootprintRadius(cfg) });
+            }
+            document.getElementById('stat-tris').textContent = sumTris.toLocaleString();
+            document.getElementById('stat-calls').textContent = sumDraws;
+        } else if (!state.forestMode) {
+            const t = buildTree(0, state);
+            forestRoot.add(t.group);
+            activeTrees.push(t);
+            document.getElementById('stat-tris').textContent = t.tris.toLocaleString();
+            const draws = 1 + (t.group.children.length - 1);
+            document.getElementById('stat-calls').textContent = draws;
+            grassZones.push({ x: 0, z: 0, r: trunkFootprintRadius(state) });
+        } else {
+            // Orman = tekrarlanan "öbek" birimleri. İlk öbek senin aktif ağacını da
+            // taşır (eski davranış, forestClumps=1 ile birebir aynı); ek öbekler
+            // tamamen çeşitlenmiş ağaçlardan oluşup ormanı büyütür.
+            const CLUMP_PATTERN = [
+                { x: 0, z: 0, s: 1.0, off: 0 },
+                { x: -5.2, z: -2.8, s: 0.92, off: 17 },
+                { x: 5.0, z: -3.2, s: 1.06, off: 43 },
+                { x: -3.8, z: 4.3, s: 0.88, off: 79 },
+                { x: 4.5, z: 4.0, s: 0.96, off: 113 }
+            ];
+            const CLUMP_ORIGINS = [
+                { x: 0, z: 0 },
+                { x: 19, z: -7 },
+                { x: -19, z: 9 },
+                { x: 9, z: 21 }
+            ];
+            const clumpCount = Math.max(1, Math.min(CLUMP_ORIGINS.length, state.forestClumps || 1));
+            let sumTris = 0;
+            let sumDraws = 0;
+            for (let clumpIdx = 0; clumpIdx < clumpCount; clumpIdx++) {
+                const origin = CLUMP_ORIGINS[clumpIdx];
+                const clumpSeed = state.seed + clumpIdx * 9973;
+                const isHomeClump = clumpIdx === 0;
+                const otherPresets = Object.keys(PRESETS).filter(k => !isHomeClump || k !== state.preset);
+                const shuffleRand = mulberry32(clumpSeed + 77);
+                for (let i = otherPresets.length - 1; i > 0; i--) {
+                    const j = Math.floor(shuffleRand() * (i + 1));
+                    [otherPresets[i], otherPresets[j]] = [otherPresets[j], otherPresets[i]];
+                }
+                CLUMP_PATTERN.forEach((item, idx) => {
+                    let cfg;
+                    if (isHomeClump && idx === 0) {
+                        cfg = state;
+                    } else {
+                        const r = mulberry32(clumpSeed + item.off * 19);
+                        const slot = isHomeClump ? idx - 1 : idx;
+                        const pKey = otherPresets[slot % otherPresets.length];
+                        const basePreset = effectivePreset(pKey);
+                        cfg = Object.assign({}, state, basePreset, {
+                            preset: pKey,
+                            height: +(basePreset.height * (0.88 + r() * 0.24)).toFixed(1),
+                            canopyScale: +(basePreset.canopyScale * (0.88 + r() * 0.24)).toFixed(2),
+                            bend: +(basePreset.bend + (r() - 0.5) * 0.22).toFixed(2)
+                        });
+                        // Fine-tuning (fringes, 2nd dome, ...) tracks the tree you're
+                        // editing across the whole forest, not each preset's own defaults.
+                        GLOBAL_STYLE_KEYS.forEach(k => { cfg[k] = state[k]; });
+                        if (state.clusterMode) {
+                            const varRand = mulberry32(clumpSeed + item.off * 19 + 1337);
+                            cfg = applyClusterVariation(cfg, varRand);
+                        }
+                    }
+                    const seedOffset = clumpIdx * 10007 + item.off;
+                    const t = buildTree(seedOffset, cfg);
+                    t.group.position.set(origin.x + item.x, 0, origin.z + item.z);
+                    t.group.scale.setScalar(item.s);
+                    t.group.rotation.y = item.off + clumpIdx;
+                    forestRoot.add(t.group);
+                    activeTrees.push(t);
+                    sumTris += t.tris;
+                    sumDraws += t.group.children.length;
+                    grassZones.push({ x: origin.x + item.x, z: origin.z + item.z, r: trunkFootprintRadius(cfg) * item.s });
+                });
+            }
+            document.getElementById('stat-tris').textContent = sumTris.toLocaleString();
+            document.getElementById('stat-calls').textContent = sumDraws;
+        }
+
+        rebuildGroundGrass(grassZones);
+    }
+
+    // Kamera Kontrolü (Orbit + Zoom + Pan)
+    let dragMode = null;
+    let prevX = 0, prevY = 0;
+    let theta = 0.65;
+    let phi = 1.22;
+    let camDist = 9.5;
+    const target = new THREE.Vector3(0, 2.3, 0);
+    const panRight = new THREE.Vector3();
+    const panUp = new THREE.Vector3();
+
+    function updateCamera() {
+        phi = Math.max(0.08, Math.min(Math.PI - 0.08, phi));
+        camDist = Math.max(2.5, Math.min(28, camDist));
+        camera.position.x = target.x + camDist * Math.sin(phi) * Math.sin(theta);
+        camera.position.y = target.y + camDist * Math.cos(phi);
+        camera.position.z = target.z + camDist * Math.sin(phi) * Math.cos(theta);
+        camera.lookAt(target);
+        camera.updateMatrixWorld();
+    }
+
+    function panCamera(dx, dy) {
+        const panSpeed = camDist * 0.0014;
+        panRight.setFromMatrixColumn(camera.matrix, 0);
+        panUp.setFromMatrixColumn(camera.matrix, 1);
+        target.addScaledVector(panRight, -dx * panSpeed);
+        target.addScaledVector(panUp, dy * panSpeed);
+        updateCamera();
+    }
+    updateCamera();
+
+    const domEl = renderer.domElement;
+    domEl.addEventListener('contextmenu', e => e.preventDefault());
+    domEl.addEventListener('mousedown', e => {
+        if (e.button === 2 || e.button === 1 || (e.button === 0 && e.shiftKey)) {
+            dragMode = 'pan';
+        } else if (e.button === 0) {
+            dragMode = 'orbit';
+        }
+        prevX = e.clientX;
+        prevY = e.clientY;
+    });
+    window.addEventListener('mouseup', () => { dragMode = null; });
+    window.addEventListener('mousemove', e => {
+        if (!dragMode) return;
+        const dx = e.clientX - prevX;
+        const dy = e.clientY - prevY;
+        prevX = e.clientX;
+        prevY = e.clientY;
+        if (dragMode === 'orbit') {
+            theta -= dx * 0.008;
+            phi -= dy * 0.008;
+            updateCamera();
+        } else if (dragMode === 'pan') {
+            panCamera(dx, dy);
+        }
+    });
+    domEl.addEventListener('wheel', e => {
+        camDist += e.deltaY * 0.008;
+        updateCamera();
+    }, { passive: true });
+
+    let lastPinchDist = 0;
+    let lastMidX = 0, lastMidY = 0;
+    domEl.addEventListener('touchstart', e => {
+        if (e.touches.length === 1) {
+            dragMode = 'orbit';
+            prevX = e.touches[0].clientX;
+            prevY = e.touches[0].clientY;
+        } else if (e.touches.length === 2) {
+            dragMode = 'pinchpan';
+            lastPinchDist = Math.hypot(
+                e.touches[0].clientX - e.touches[1].clientX,
+                e.touches[0].clientY - e.touches[1].clientY
+            );
+            lastMidX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+            lastMidY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+        }
+    }, { passive: true });
+    domEl.addEventListener('touchend', e => {
+        if (e.touches.length === 1) {
+            dragMode = 'orbit';
+            prevX = e.touches[0].clientX;
+            prevY = e.touches[0].clientY;
+        } else {
+            dragMode = null;
+        }
+    });
+    domEl.addEventListener('touchmove', e => {
+        if (e.touches.length === 1 && dragMode === 'orbit') {
+            theta -= (e.touches[0].clientX - prevX) * 0.01;
+            phi -= (e.touches[0].clientY - prevY) * 0.01;
+            prevX = e.touches[0].clientX;
+            prevY = e.touches[0].clientY;
+            updateCamera();
+        } else if (e.touches.length === 2) {
+            const dist = Math.hypot(
+                e.touches[0].clientX - e.touches[1].clientX,
+                e.touches[0].clientY - e.touches[1].clientY
+            );
+            const midX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+            const midY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+
+            camDist -= (dist - lastPinchDist) * 0.03;
+            panCamera(midX - lastMidX, midY - lastMidY);
+
+            lastPinchDist = dist;
+            lastMidX = midX;
+            lastMidY = midY;
+        }
+    }, { passive: true });
+
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function showToast(msg) {
+        const toast = document.getElementById('toast');
+        toast.textContent = msg;
+        toast.classList.remove('opacity-0');
+        setTimeout(() => toast.classList.add('opacity-0'), 2200);
+    }
+
+    function exportToOBJ() {
+        if (!lastExportData) return;
+        let obj = '# Stylized Procedural Tree OBJ\n';
+        let vertOffset = 1;
+
+        function appendGeometry(geo, name, matrix = null) {
+            if (!geo) return;
+            obj += `\no ${name}\n`;
+            const pos = geo.attributes.position;
+            const norm = geo.attributes.normal;
+            const uv = geo.attributes.uv;
+            const v = new THREE.Vector3();
+            const n = new THREE.Vector3();
+            const normalMatrix = matrix ? new THREE.Matrix3().getNormalMatrix(matrix) : null;
+
+            for (let i = 0; i < pos.count; i++) {
+                v.fromBufferAttribute(pos, i);
+                if (matrix) v.applyMatrix4(matrix);
+                obj += `v ${v.x.toFixed(4)} ${v.y.toFixed(4)} ${v.z.toFixed(4)}\n`;
+            }
+            if (uv) {
+                for (let i = 0; i < uv.count; i++) {
+                    obj += `vt ${uv.getX(i).toFixed(4)} ${uv.getY(i).toFixed(4)}\n`;
+                }
+            }
+            if (norm) {
+                for (let i = 0; i < norm.count; i++) {
+                    n.fromBufferAttribute(norm, i);
+                    if (normalMatrix) n.applyMatrix3(normalMatrix).normalize();
+                    obj += `vn ${n.x.toFixed(4)} ${n.y.toFixed(4)} ${n.z.toFixed(4)}\n`;
+                }
+            }
+
+            if (geo.index) {
+                const idx = geo.index.array;
+                for (let i = 0; i < idx.length; i += 3) {
+                    const a = idx[i] + vertOffset;
+                    const b = idx[i + 1] + vertOffset;
+                    const c = idx[i + 2] + vertOffset;
+                    obj += `f ${a}/${a}/${a} ${b}/${b}/${b} ${c}/${c}/${c}\n`;
+                }
+            } else {
+                for (let i = 0; i < pos.count; i += 3) {
+                    const a = i + vertOffset;
+                    const b = i + 1 + vertOffset;
+                    const c = i + 2 + vertOffset;
+                    obj += `f ${a}/${a}/${a} ${b}/${b}/${b} ${c}/${c}/${c}\n`;
+                }
+            }
+            vertOffset += pos.count;
+        }
+
+        appendGeometry(lastExportData.mergedTrunkGeo, 'TrunkAndBranches');
+        appendGeometry(lastExportData.mergedDomeGeo, 'CanopyDomes');
+        appendGeometry(lastExportData.mergedDome2Geo, 'CanopyDomes2');
+
+        const m = new THREE.Matrix4();
+        if (lastExportData.surfaceInstanced) {
+            const inst = lastExportData.surfaceInstanced;
+            for (let i = 0; i < inst.count; i++) {
+                inst.getMatrixAt(i, m);
+                appendGeometry(inst.geometry, `SurfaceLeaf_${i}`, m);
+            }
+        }
+        if (lastExportData.twigInstanced) {
+            const inst = lastExportData.twigInstanced;
+            for (let i = 0; i < inst.count; i++) {
+                inst.getMatrixAt(i, m);
+                appendGeometry(inst.geometry, `Frond_${i}`, m);
+            }
+        }
+        if (lastExportData.longLeafInstanced) {
+            const inst = lastExportData.longLeafInstanced;
+            for (let i = 0; i < inst.count; i++) {
+                inst.getMatrixAt(i, m);
+                appendGeometry(inst.geometry, `WillowLeaf_${i}`, m);
+            }
+        }
+
+        const blob = new Blob([obj], { type: 'text/plain' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `stylized_tree_${state.preset}_${state.seed}.obj`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('OBJ dosyası indirildi!');
+    }
+
+    function syncClusterVarSliders() {
+        document.querySelectorAll('.cluster-var').forEach(el => {
+            el.style.display = state.clusterMode ? 'block' : 'none';
+        });
+        if (state.clusterMode) {
+            for (const k of CLUSTER_RANGE_KEYS) {
+                const inp = document.getElementById('inp-' + k + 'Var');
+                const val = document.getElementById('val-' + k + 'Var');
+                if (inp) inp.value = clusterRanges[k];
+                if (val) val.textContent = clusterRanges[k];
+            }
+        }
+        document.querySelectorAll('.forest-mode-only').forEach(el => {
+            el.style.display = state.forestMode ? 'block' : 'none';
+        });
+        document.querySelectorAll('.cluster-mode-only').forEach(el => {
+            el.style.display = state.clusterMode ? 'block' : 'none';
+        });
+        document.getElementById('inp-forestClumps').value = state.forestClumps;
+        document.getElementById('val-forestClumps').textContent = state.forestClumps;
+        document.getElementById('inp-clusterCount').value = state.clusterCount;
+        document.getElementById('val-clusterCount').textContent = state.clusterCount;
+        document.getElementById('chk-clusterMixedTypes').checked = state.clusterMixedTypes;
+    }
+
+    function syncInputsFromState() {
+        const keys = ['seed', 'height', 'radius', 'bend', 'branches', 'blobs', 'canopyScale', 'squash', 'domeDepth', 'domeLift', 'domeBottom', 'domeBranchPull', 'dome2Depth', 'dome2Bottom', 'dome2Scale', 'dome2Hollow', 'dome2TexScale', 'dome2FringeGap', 'dome2FringeTilt', 'texScale', 'fringeGap', 'fringeTilt', 'leafRot', 'leafDistrib', 'leafCards', 'cardScale', 'twigCards', 'twigScale', 'detail', 'wind'];
+        keys.forEach(k => {
+            const inp = document.getElementById('inp-' + k);
+            const val = document.getElementById('val-' + k);
+            if (inp) inp.value = state[k];
+            if (val) val.textContent = state[k];
+        });
+        document.getElementById('color-top').value = state.colorTop;
+        document.getElementById('color-bottom').value = state.colorBottom;
+        document.getElementById('color-trunk').value = state.colorTrunk;
+        document.getElementById('chk-dome2Shadow').checked = state.dome2Shadow;
+
+        document.querySelectorAll('.fmode-btn').forEach(btn => {
+            if (btn.dataset.foliagemode === state.foliageMode) {
+                btn.classList.remove('bg-slate-800', 'text-slate-300');
+                btn.classList.add('bg-emerald-600', 'text-white');
+            } else {
+                btn.classList.remove('bg-emerald-600', 'text-white');
+                btn.classList.add('bg-slate-800', 'text-slate-300');
+            }
+        });
+    }
+
+    function applyPreset(p) {
+        state.preset = p;
+        Object.assign(state, effectivePreset(p));
+        document.querySelectorAll('.preset-btn').forEach(b => {
+            const on = b.dataset.preset === p;
+            b.classList.toggle('bg-emerald-600', on);
+            b.classList.toggle('text-white', on);
+            b.classList.toggle('bg-slate-800', !on);
+            b.classList.toggle('text-slate-300', !on);
+        });
+        syncInputsFromState();
+    }
+
+    function setupUI() {
+        const rangeKeys = ['seed', 'height', 'radius', 'bend', 'branches', 'blobs', 'canopyScale', 'squash', 'domeDepth', 'domeLift', 'domeBottom', 'domeBranchPull', 'dome2Depth', 'dome2Bottom', 'dome2Scale', 'dome2Hollow', 'dome2TexScale', 'dome2FringeGap', 'dome2FringeTilt', 'texScale', 'fringeGap', 'fringeTilt', 'leafRot', 'leafDistrib', 'leafCards', 'cardScale', 'twigCards', 'twigScale', 'detail', 'wind'];
+        const textureKeys = ['texScale', 'fringeGap', 'fringeTilt', 'leafRot', 'dome2TexScale', 'dome2FringeGap', 'dome2FringeTilt'];
+        rangeKeys.forEach(k => {
+            const inp = document.getElementById('inp-' + k);
+            inp.addEventListener('input', e => {
+                state[k] = parseFloat(e.target.value);
+                document.getElementById('val-' + k).textContent = state[k];
+                rememberEdits();
+                if (textureKeys.includes(k)) {
+                    // texScale now also feeds dome2's multiplier, so it has to repaint both.
+                    repaintDomeTexture((k === 'leafRot' || k === 'fringeTilt' || k === 'texScale') ? 0 : (k.startsWith('dome2') ? 2 : 1));
+                } else if (k !== 'wind') {
+                    regenerateScene();
+                }
+            });
+        });
+
+        ['top', 'bottom', 'trunk'].forEach(cKey => {
+            const mapKey = cKey === 'top' ? 'colorTop' : (cKey === 'bottom' ? 'colorBottom' : 'colorTrunk');
+            document.getElementById('color-' + cKey).addEventListener('input', e => {
+                state[mapKey] = e.target.value;
+                rememberEdits();
+                regenerateScene();
+            });
+        });
+
+        document.getElementById('chk-dome2Shadow').addEventListener('change', e => {
+            state.dome2Shadow = e.target.checked;
+            rememberEdits();
+            regenerateScene();
+        });
+
+        document.querySelectorAll('.preset-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                rememberEdits();
+                applyPreset(btn.dataset.preset);
+                rememberEdits();
+                repaintDomeTexture();
+                regenerateScene();
+            });
+        });
+
+        document.getElementById('btn-reset-preset').addEventListener('click', () => {
+            delete presetEdits[state.preset];
+            applyPreset(state.preset);
+            rememberEdits();
+            repaintDomeTexture();
+            regenerateScene();
+            showToast('Bu ağaç varsayılana döndü');
+        });
+
+        document.querySelectorAll('.fmode-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.foliageMode = btn.dataset.foliagemode;
+                rememberEdits();
+                syncInputsFromState();
+                regenerateScene();
+            });
+        });
+
+        document.getElementById('btn-wireframe').addEventListener('click', e => {
+            state.wireframe = !state.wireframe;
+            e.currentTarget.classList.toggle('border-emerald-400', state.wireframe);
+            e.currentTarget.classList.toggle('text-emerald-300', state.wireframe);
+            regenerateScene();
+        });
+
+        const forestBtn = document.getElementById('btn-forest');
+        const clusterBtn = document.getElementById('btn-cluster');
+        function syncModeButtons() {
+            forestBtn.classList.toggle('border-emerald-400', state.forestMode);
+            forestBtn.classList.toggle('text-emerald-300', state.forestMode);
+            clusterBtn.classList.toggle('border-emerald-400', state.clusterMode);
+            clusterBtn.classList.toggle('text-emerald-300', state.clusterMode);
+            camDist = (state.forestMode || state.clusterMode) ? 15.5 : 9.5;
+            updateCamera();
+            syncClusterVarSliders();
+        }
+
+        forestBtn.addEventListener('click', () => {
+            state.forestMode = !state.forestMode;
+            syncModeButtons();
+            regenerateScene();
+        });
+
+        clusterBtn.addEventListener('click', () => {
+            state.clusterMode = !state.clusterMode;
+            syncModeButtons();
+            regenerateScene();
+        });
+
+        document.getElementById('btn-random').addEventListener('click', () => {
+            const cr = state.clusterMode;
+            // Everything this click rolls comes from ONE seed, drawn with its own stream
+            // (offset +55555, clear of the tree's own shape/texture noise) - so the same
+            // seed always reproduces the same "random" base tree, not just the same seed.
+            const seed = Math.floor(Math.random() * 999) + 1;
+            const r = mulberry32(seed + 55555);
+            state.seed = seed;
+            if (!cr || clusterRanges.height === 0)      state.height      = +(2.2 + r() * 3.8).toFixed(1);
+            if (!cr || clusterRanges.radius === 0)      state.radius      = +(0.22 + r() * 0.45).toFixed(2);
+            if (!cr || clusterRanges.bend === 0)        state.bend        = +(r() * 0.75).toFixed(2);
+            if (!cr || clusterRanges.canopyScale === 0) state.canopyScale = +(1.2 + r() * 1.4).toFixed(2);
+            if (!cr || clusterRanges.squash === 0)      state.squash      = +(0.55 + r() * 0.65).toFixed(2);
+            // Palm's trunk never grows side branches - foliageMode 'cards' means the
+            // crown is fronds, not a dome, so a random branch count here would stick
+            // real branch limbs out of its trunk with nothing at their tips to show for it.
+            if (state.foliageMode !== 'cards') state.branches = Math.floor(r() * 6);
+            state.blobs = Math.floor(1 + r() * 6);
+            rememberEdits();
+            syncInputsFromState();
+            regenerateScene();
+        });
+
+        // Öbek varyans slider'ları — clusterRanges'e yazar, localStorage'a saklar.
+        for (const k of CLUSTER_RANGE_KEYS) {
+            const inp = document.getElementById('inp-' + k + 'Var');
+            const val = document.getElementById('val-' + k + 'Var');
+            if (!inp) continue;
+            inp.addEventListener('input', e => {
+                clusterRanges[k] = parseFloat(e.target.value);
+                if (val) val.textContent = clusterRanges[k];
+                saveClusterRanges();
+                if (state.clusterMode) regenerateScene();
+            });
+        }
+
+        document.getElementById('inp-forestClumps').addEventListener('input', e => {
+            state.forestClumps = parseInt(e.target.value, 10);
+            document.getElementById('val-forestClumps').textContent = state.forestClumps;
+            if (state.forestMode) regenerateScene();
+        });
+        document.getElementById('inp-clusterCount').addEventListener('input', e => {
+            state.clusterCount = parseInt(e.target.value, 10);
+            document.getElementById('val-clusterCount').textContent = state.clusterCount;
+            if (state.clusterMode) regenerateScene();
+        });
+        document.getElementById('chk-clusterMixedTypes').addEventListener('change', e => {
+            state.clusterMixedTypes = e.target.checked;
+            if (state.clusterMode) regenerateScene();
+        });
+
+        const panel = document.getElementById('control-panel');
+        const openBtn = document.getElementById('open-panel');
+        document.getElementById('toggle-panel').addEventListener('click', () => {
+            panel.classList.add('hidden');
+            openBtn.classList.remove('hidden');
+        });
+        openBtn.addEventListener('click', () => {
+            panel.classList.remove('hidden');
+            openBtn.classList.add('hidden');
+        });
+
+        document.getElementById('btn-export-obj').addEventListener('click', exportToOBJ);
+
+        // Every tree's full current settings (defaults + edits), one line per tree -
+        // ready to paste straight back into PRESETS as the new defaults.
+        document.getElementById('btn-export-json').addEventListener('click', () => {
+            rememberEdits();
+            const lines = Object.keys(PRESETS).map(p => `  "${p}": ${JSON.stringify(effectivePreset(p))}`);
+            const jsonStr = `{\n${lines.join(',\n')}\n}`;
+            const ta = document.createElement('textarea');
+            ta.value = jsonStr;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+            showToast('6 ağacın JSON ayarları kopyalandı!');
+        });
+    }
+
+    function sampleWindField(worldX, worldZ, time, windStrength) {
+        const wave1 = Math.sin(time * 1.65 + worldX * 0.42 + worldZ * 0.31);
+        const wave2 = Math.cos(time * 2.35 - worldX * 0.28 + worldZ * 0.47) * 0.45;
+        const gust = (Math.sin(time * 0.7 + (worldX + worldZ) * 0.18) + 1.0) * 0.5;
+        const amp = windStrength * 0.032 * (0.65 + gust * 0.7);
+        return {
+            rotZ: (wave1 + wave2) * amp,
+            rotX: Math.cos(time * 1.45 + worldZ * 0.44 + worldX * 0.25) * amp * 0.85
+        };
+    }
+
+    let lastTime = performance.now();
+    let frameCount = 0;
+
+    function animate() {
+        requestAnimationFrame(animate);
+        const now = performance.now();
+        frameCount++;
+        if (now - lastTime >= 500) {
+            const fps = Math.round((frameCount * 1000) / (now - lastTime));
+            document.getElementById('stat-fps').textContent = fps;
+            frameCount = 0;
+            lastTime = now;
+        }
+
+        const t = now * 0.001;
+        if (state.wind > 0) {
+            for (let i = 0; i < activeTrees.length; i++) {
+                const treeObj = activeTrees[i];
+                const wx = treeObj.group.position.x;
+                const wz = treeObj.group.position.z;
+                const w = sampleWindField(wx, wz, t, state.wind);
+                treeObj.group.rotation.z = w.rotZ;
+                treeObj.group.rotation.x = w.rotX;
+            }
+        } else {
+            for (let i = 0; i < activeTrees.length; i++) {
+                activeTrees[i].group.rotation.z = 0;
+                activeTrees[i].group.rotation.x = 0;
+            }
+        }
+
+        renderer.render(scene, camera);
+    }
+
+    window.onload = function() {
+        setupUI();
+        let lastPreset = null;
+        try { lastPreset = localStorage.getItem(LAST_PRESET_STORE); } catch (e) { lastPreset = null; }
+        applyPreset(PRESETS[lastPreset] ? lastPreset : state.preset);
+        syncClusterVarSliders();
+        repaintDomeTexture();
+        regenerateScene();
+        animate();
+    };
+</script>
+</body>
+</html>

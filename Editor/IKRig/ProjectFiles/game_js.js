@@ -21,6 +21,7 @@ import { drawVoxelMap } from './voxel_map.js';
 import { createVoxelClouds } from './voxel_clouds.js';
 import { buildIslandCaveVoxelLevel } from './island_cave_voxel_level.js';
 import { buildForestLinearVoxelLevel } from './forest_linear_voxel_level.js';
+import { buildProceduralTree, TREE_PRESETS, updateProceduralTreeWind } from './procedural_tree.js';
 
 // ---- Accelerated raycasting ----
 // Measured, not assumed: the readout showed a 144fps spot and an 85fps spot
@@ -16924,6 +16925,92 @@ export function startGame(CharacterClass) {
         scatterVoxelTrees(mesh, window.forestVoxelTreeBudget, avoid);
     }
 
+    // ---- Procedural tree visual experiment (Trees/stylized_procedural_tree_generator.html) ----
+    // Kaan asked to try that generator's trees in the actual game, forest linear
+    // voxel specifically. Scope agreed: VISUAL ONLY - these are not pushed to
+    // collidables, get no isTreeCollider/isTreeTrunk/dig-stump wiring, and don't
+    // touch the real Tree.glb forest at all (scatterForestLinearVoxelTrees above
+    // is untouched). Toggle off with window.proceduralTreeExperiment = false.
+    window.proceduralTreeExperiment = true;
+    window.proceduralTreeExperimentCount = 14;
+    // Kaan: "daha pastel renklerde olması lazım, gövdeler çok koyu" - the generator's
+    // own PRESETS colors stay untouched (that's Kaan's own tuned default, used by the
+    // standalone tool), this washes them out just for the in-game decorative copies.
+    // Trunk gets an extra lightness boost since that was called out specifically.
+    function pastelizeTreeColor(hex, satMul, lightBoost) {
+        const c = new THREE.Color(hex);
+        const hsl = { h: 0, s: 0, l: 0 };
+        c.getHSL(hsl);
+        c.setHSL(hsl.h, THREE.MathUtils.clamp(hsl.s * satMul, 0, 1), THREE.MathUtils.clamp(hsl.l + lightBoost, 0, 1));
+        return '#' + c.getHexString();
+    }
+    let _proceduralTreeDecor = [];
+    function clearProceduralTreeExperiment() {
+        _proceduralTreeDecor.forEach(g => { levelGroup.remove(g); g.traverse(o => { if (o.geometry) o.geometry.dispose(); }); });
+        _proceduralTreeDecor = [];
+    }
+    function spawnProceduralTreeExperiment(tries = 0) {
+        if (!window.proceduralTreeExperiment) return;
+        if (currentLevel !== 'local_forest_linear_voxel') return;
+        const mesh = voxelMeshBuilder.getMesh();
+        if (!mesh) { if (tries < 40) setTimeout(() => spawnProceduralTreeExperiment(tries + 1), 500); return; }
+        clearProceduralTreeExperiment();
+
+        const box = new THREE.Box3().setFromObject(mesh);
+        const presetNames = Object.keys(TREE_PRESETS);
+        const budget = window.proceduralTreeExperimentCount || 14;
+        const avoidGap = 6; // keep clear of the spawn point, same idea as VOXEL_TREE_MIN_GAP
+        const px0 = char.group.position.x, pz0 = char.group.position.z;
+        let placed = 0, attempts = 0;
+        const placedPts = [];
+        while (placed < budget && attempts < budget * 25) {
+            attempts++;
+            // Scattered to either side of the walking lane (scatterVoxelTrees' own
+            // avoid box keeps the Tree.glb forest off a ~7.2-wide centre strip),
+            // not down the middle where the player actually walks.
+            const side = Math.random() < 0.5 ? -1 : 1;
+            const x = side * (4.2 + Math.random() * 3.2);
+            const z = THREE.MathUtils.lerp(box.min.z + 6, box.max.z - 6, Math.random());
+            if (Math.hypot(x - px0, z - pz0) < avoidGap) continue;
+            let tooClose = false;
+            for (const p of placedPts) if (Math.hypot(p.x - x, p.z - z) < 5) { tooClose = true; break; }
+            if (tooClose) continue;
+
+            rayDown.set(_tempVec1.set(x, box.max.y + 5, z), _downVec);
+            const hits = rayDown.intersectObject(mesh, true);
+            if (!hits.length || !hits[0].face) continue;
+            _voxelTreeNormal.copy(hits[0].face.normal).transformDirection(hits[0].object.matrixWorld);
+            if (_voxelTreeNormal.y < 0.5) continue;
+            const y = hits[0].point.y;
+
+            const presetName = presetNames[Math.floor(Math.random() * presetNames.length)];
+            const seed = Math.floor(Math.random() * 9999) + 1;
+            // Kaan: "ağaçlar çok küçük 1.5 2 kat falan daha büyük olmalı" - same random
+            // spread as before, just scaled up ~1.7x on average (range lands ~1.45-2.1x).
+            const scale = (0.85 + Math.random() * 0.4) * 1.7;
+            const basePreset = TREE_PRESETS[presetName];
+            const { group: treeGroup } = buildProceduralTree(presetName, {
+                seed,
+                colorTop: pastelizeTreeColor(basePreset.colorTop, 0.75, 0.14),
+                colorBottom: pastelizeTreeColor(basePreset.colorBottom, 0.75, 0.12),
+                colorTrunk: pastelizeTreeColor(basePreset.colorTrunk, 0.60, 0.30),
+            });
+            treeGroup.position.set(x, y, z);
+            treeGroup.rotation.y = Math.random() * Math.PI * 2;
+            treeGroup.scale.setScalar(scale);
+            treeGroup.traverse(o => {
+                if (!o.isMesh) return;
+                o.receiveShadow = true;
+                // Visual-only: no raycast participation, no collidables entry.
+                o.raycast = () => {};
+            });
+            levelGroup.add(treeGroup);
+            _proceduralTreeDecor.push(treeGroup);
+            placedPts.push({ x, z });
+            placed++;
+        }
+    }
+
     // Reed (the model file is bamboo.glb, but what's actually painted on it
     // is a reed/cattail clump, not bamboo - Kaan's own call once he saw it
     // in game: "reed olacak", keep the asset, call it what it is), scattered
@@ -24595,6 +24682,7 @@ export function startGame(CharacterClass) {
         else if (currentLevel === "local_forest_linear_voxel") {
             buildGrass(); buildFlowers(); scatterForestLinearVoxelTrees();
             scatterForestLinearReeds(); scatterForestResourcePickups();
+            spawnProceduralTreeExperiment();
         }
         else { buildGrass(); buildFlowers(); }
     }
@@ -31533,6 +31621,7 @@ export function startGame(CharacterClass) {
         _grassWindUniforms.uGrassWindStrength.value = window.grassWindStrength;
         _grassWindUniforms.uGrassWindScale.value = window.grassWindScale;
         _grassWindUniforms.uGrassWindTime.value = clock.elapsedTime * window.grassWindSpeed;
+        updateProceduralTreeWind(clock.elapsedTime);
         _reedWindUniforms.uReedWindStrength.value = window.reedWindStrength;
         // Before the uniform upload below, never after: uWaterLevel and
         // uFoamLevel are both read straight off mesh.position.y, so moving the

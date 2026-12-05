@@ -1,0 +1,1689 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Stylized Procedural Bush Generator (Three.js)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            background-color: #0f172a;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+            touch-action: none;
+        }
+        ::-webkit-scrollbar { width: 5px; }
+        ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.4); }
+        ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 9999px; }
+        input[type="range"] { accent-color: #34d399; }
+    </style>
+</head>
+<body class="text-slate-100 antialiased">
+
+    <div id="canvas-container"></div>
+
+    <!-- Sol Üst Bilgi & İstatistik Kartı -->
+    <div class="absolute top-3 left-3 flex flex-col gap-2 pointer-events-none z-10 max-w-[65vw]">
+        <div class="bg-slate-900/80 backdrop-blur-md border border-slate-700/70 rounded-2xl px-3.5 py-2.5 shadow-xl pointer-events-auto">
+            <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                <h1 class="text-xs sm:text-sm font-bold tracking-tight text-white">Stylized Bush Gen</h1>
+            </div>
+            <p class="text-[10px] text-slate-400 mt-0.5 hidden sm:block">Ghibli/BotW Katmanlı Çalı & Dallı Çalı</p>
+            <div class="mt-2 pt-1.5 border-t border-slate-700/60 grid grid-cols-3 gap-2 text-[10px]">
+                <div>
+                    <span class="text-slate-400 block">Üçgen</span>
+                    <span id="stat-tris" class="font-semibold text-emerald-400">0</span>
+                </div>
+                <div>
+                    <span class="text-slate-400 block">Draw Call</span>
+                    <span id="stat-calls" class="font-semibold text-sky-400">2</span>
+                </div>
+                <div>
+                    <span class="text-slate-400 block">FPS</span>
+                    <span id="stat-fps" class="font-semibold text-amber-400">60</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Hızlı Görünüm Butonları -->
+        <div class="flex flex-wrap gap-1.5 pointer-events-auto">
+            <button id="btn-wireframe" class="px-2.5 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/70 text-[11px] font-medium transition shadow-lg flex items-center gap-1">
+                <span>🕸️</span><span>Tel Kafes</span>
+            </button>
+            <button id="btn-cluster" class="px-2.5 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/70 text-[11px] font-medium transition shadow-lg flex items-center gap-1">
+                <span>🌿</span><span>Öbek Modu</span>
+            </button>
+            <button id="btn-random" class="px-2.5 py-1.5 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-[11px] font-semibold transition shadow-lg flex items-center gap-1">
+                <span>🎲</span><span>Rastgele</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Menü Açma Butonu (Panel kapalıyken görünür) -->
+    <button id="open-panel" class="hidden fixed bottom-4 right-4 md:top-4 md:bottom-auto z-20 px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-2xl border border-emerald-400/40 flex items-center gap-1.5 transition">
+        <span>⚙️</span><span>Ayarlar</span>
+    </button>
+
+    <!-- Kontrol Paneli (Mobilde altta, masaüstünde sağda) -->
+    <div id="control-panel" class="fixed bottom-3 left-3 right-3 h-[46vh] md:h-auto md:left-auto md:top-3 md:right-3 md:bottom-3 md:w-64 bg-slate-900/88 backdrop-blur-md border border-slate-700/70 rounded-2xl shadow-2xl flex flex-col overflow-hidden transition-transform duration-300 z-20">
+        <!-- Panel Başlık -->
+        <div class="px-3.5 py-2.5 border-b border-slate-700/70 flex items-center justify-between bg-slate-800/40 shrink-0">
+            <span class="text-xs font-semibold text-slate-200 tracking-wide uppercase">Çalı Parametreleri</span>
+            <button id="toggle-panel" class="text-slate-300 hover:text-white text-xs px-2.5 py-1 rounded-lg bg-slate-700/60 hover:bg-slate-700 transition" title="Paneli Gizle">
+                Gizle ✕
+            </button>
+        </div>
+
+        <!-- Kaydırılabilir Parametre Alanı -->
+        <div class="p-3 overflow-y-auto space-y-3 text-xs flex-1">
+            <!-- Çalı Türü Şablonları -->
+            <div>
+                <label class="block text-slate-300 font-medium mb-1.5">Çalı Türü</label>
+                <div class="grid grid-cols-3 gap-1">
+                    <button data-preset="forest" class="preset-btn py-1.5 px-1.5 rounded-lg bg-emerald-600 text-white font-medium text-[11px] transition">🌿 Orman</button>
+                    <button data-preset="berry" class="preset-btn py-1.5 px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-[11px] transition">🍒 Böğürtlen</button>
+                    <button data-preset="flower" class="preset-btn py-1.5 px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-[11px] transition">🌺 Çiçekli</button>
+                    <button data-preset="fern" class="preset-btn py-1.5 px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-[11px] transition">🪴 Eğrelti</button>
+                    <button data-preset="woodland" class="preset-btn py-1.5 px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-[11px] transition">🪵 Dallı</button>
+                    <button data-preset="boxwood" class="preset-btn py-1.5 px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-[11px] transition">🟢 Şimşir</button>
+                </div>
+            </div>
+
+            <!-- Yaprak Tekniği Modu -->
+            <div class="pt-2 border-t border-slate-800">
+                <label class="block text-slate-300 font-medium mb-1.5">Yapı Modu</label>
+                <div class="grid grid-cols-3 gap-1">
+                    <button data-foliagemode="classic" class="fmode-btn py-1 px-1.5 rounded-lg bg-emerald-600 text-white font-medium text-[10px] transition">Klasik</button>
+                    <button data-foliagemode="hybrid" class="fmode-btn py-1 px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-[10px] transition">Dallı Hibrit</button>
+                    <button data-foliagemode="cards" class="fmode-btn py-1 px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-[10px] transition">Sadece Kart</button>
+                </div>
+            </div>
+
+            <!-- Seed -->
+            <div class="pt-2 border-t border-slate-800">
+                <div class="flex justify-between mb-1">
+                    <span class="text-slate-300 font-medium">Tohum (Seed)</span>
+                    <span id="val-seed" class="text-emerald-400 font-mono">208</span>
+                </div>
+                <input id="inp-seed" type="range" min="1" max="999" value="208" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+            </div>
+
+            <!-- Form & Hacim -->
+            <div class="space-y-2 pt-2 border-t border-slate-800">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Çalı Formu (55° Smooth)</span>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Kubbe Sayısı</span>
+                        <span id="val-clumps" class="text-slate-400 font-mono">5</span>
+                    </div>
+                    <input id="inp-clumps" type="range" min="1" max="10" step="1" value="5" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Yayılım Genişliği</span>
+                        <span id="val-spread" class="text-slate-400 font-mono">1.45</span>
+                    </div>
+                    <input id="inp-spread" type="range" min="0.6" max="2.8" step="0.05" value="1.45" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Yükseklik</span>
+                        <span id="val-height" class="text-slate-400 font-mono">1.05</span>
+                    </div>
+                    <input id="inp-height" type="range" min="0.45" max="2.4" step="0.05" value="1.05" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Kubbe Derinliği</span>
+                        <span id="val-domeDepth" class="text-slate-400 font-mono">0.78</span>
+                    </div>
+                    <input id="inp-domeDepth" type="range" min="0.58" max="0.92" step="0.02" value="0.78" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Doku Boyutu</span>
+                        <span id="val-texScale" class="text-slate-400 font-mono">1.0</span>
+                    </div>
+                    <input id="inp-texScale" type="range" min="0.5" max="2.2" step="0.1" value="1.0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Küresel Yumuşatma</span>
+                        <span id="val-fluff" class="text-slate-400 font-mono">0.25</span>
+                    </div>
+                    <input id="inp-fluff" type="range" min="0" max="0.9" step="0.05" value="0.25" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+            </div>
+
+            <!-- Yapraklar, Dallar & Süsleme -->
+            <div class="space-y-2 pt-2 border-t border-slate-800">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Yaprak, Dal & Süs</span>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Silüet Yaprağı</span>
+                        <span id="val-leafCards" class="text-slate-400 font-mono">45</span>
+                    </div>
+                    <input id="inp-leafCards" type="range" min="0" max="120" step="5" value="45" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Yaprak Boyutu</span>
+                        <span id="val-cardScale" class="text-slate-400 font-mono">0.24</span>
+                    </div>
+                    <input id="inp-cardScale" type="range" min="0.12" max="0.55" step="0.02" value="0.24" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Meyve / Çiçek</span>
+                        <span id="val-extras" class="text-slate-400 font-mono">0</span>
+                    </div>
+                    <input id="inp-extras" type="range" min="0" max="45" step="2" value="0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Odunsu Dal</span>
+                        <span id="val-stems" class="text-slate-400 font-mono">0</span>
+                    </div>
+                    <input id="inp-stems" type="range" min="0" max="8" step="1" value="0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Dal / Eğrelti Kartı</span>
+                        <span id="val-twigCards" class="text-slate-400 font-mono">0</span>
+                    </div>
+                    <input id="inp-twigCards" type="range" min="0" max="48" step="2" value="0" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Dal Kartı Boyutu</span>
+                        <span id="val-twigScale" class="text-slate-400 font-mono">0.78</span>
+                    </div>
+                    <input id="inp-twigScale" type="range" min="0.25" max="1.5" step="0.05" value="0.78" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Poligon Detayı (LOD)</span>
+                        <span id="val-detail" class="text-slate-400 font-mono">1</span>
+                    </div>
+                    <input id="inp-detail" type="range" min="0" max="2" step="1" value="1" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+            </div>
+
+            <!-- Renkler & Atmosfer -->
+            <div class="space-y-2 pt-2 border-t border-slate-800">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Renk & Rüzgar</span>
+                <div class="grid grid-cols-4 gap-1">
+                    <div>
+                        <span class="text-[9px] text-slate-400 block mb-0.5">Üst</span>
+                        <input id="color-top" type="color" value="#5ea867" class="w-full h-6 rounded cursor-pointer bg-transparent border-0">
+                    </div>
+                    <div>
+                        <span class="text-[9px] text-slate-400 block mb-0.5">Gölge</span>
+                        <input id="color-bottom" type="color" value="#245943" class="w-full h-6 rounded cursor-pointer bg-transparent border-0">
+                    </div>
+                    <div>
+                        <span class="text-[9px] text-slate-400 block mb-0.5">Dal</span>
+                        <input id="color-stem" type="color" value="#633c2a" class="w-full h-6 rounded cursor-pointer bg-transparent border-0">
+                    </div>
+                    <div>
+                        <span class="text-[9px] text-slate-400 block mb-0.5">Süs</span>
+                        <input id="color-extra" type="color" value="#f43f5e" class="w-full h-6 rounded cursor-pointer bg-transparent border-0">
+                    </div>
+                </div>
+                <div>
+                    <div class="flex justify-between mb-0.5">
+                        <span class="text-slate-300">Rüzgar Hızı</span>
+                        <span id="val-wind" class="text-slate-400 font-mono">0.45</span>
+                    </div>
+                    <input id="inp-wind" type="range" min="0" max="1.5" step="0.05" value="0.45" class="w-full h-1.5 bg-slate-700 rounded-lg cursor-pointer">
+                </div>
+            </div>
+        </div>
+
+        <!-- Alt Aksiyon Çubuğu -->
+        <div class="p-2.5 border-t border-slate-700/70 bg-slate-800/40 grid grid-cols-2 gap-1.5 shrink-0">
+            <button id="btn-export-obj" class="py-1.5 px-2 rounded-xl bg-sky-600/90 hover:bg-sky-500 text-white font-semibold text-[11px] transition shadow">
+                📦 OBJ İndir
+            </button>
+            <button id="btn-export-json" class="py-1.5 px-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 font-medium text-[11px] transition">
+                📋 JSON Kopyala
+            </button>
+        </div>
+    </div>
+
+    <!-- Bildirim Kutusu -->
+    <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 bg-slate-800/95 border border-emerald-500/50 text-emerald-300 text-xs font-medium px-4 py-2 rounded-full shadow-2xl opacity-0 pointer-events-none transition-opacity duration-300 z-30">
+        Parametreler panoya kopyalandı!
+    </div>
+
+<script>
+    function mulberry32(a) {
+        return function() {
+            let t = a += 0x6D2B79F5;
+            t = Math.imul(t ^ t >>> 15, t | 1);
+            t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+            return ((t ^ t >>> 14) >>> 0) / 4294967296;
+        };
+    }
+
+    function mergeBufferGeometries(geometries) {
+        let totalVerts = 0;
+        let totalIndices = 0;
+        for (const g of geometries) {
+            totalVerts += g.attributes.position.count;
+            totalIndices += g.index ? g.index.count : g.attributes.position.count;
+        }
+        const positions = new Float32Array(totalVerts * 3);
+        const normals = new Float32Array(totalVerts * 3);
+        const uvs = new Float32Array(totalVerts * 2);
+        const colors = new Float32Array(totalVerts * 3);
+        const indices = new Uint32Array(totalIndices);
+
+        let vOffset = 0;
+        let iOffset = 0;
+        for (const g of geometries) {
+            const pos = g.attributes.position.array;
+            const norm = g.attributes.normal ? g.attributes.normal.array : null;
+            const uv = g.attributes.uv ? g.attributes.uv.array : null;
+            const col = g.attributes.color ? g.attributes.color.array : null;
+            const count = g.attributes.position.count;
+
+            positions.set(pos, vOffset * 3);
+            if (norm) normals.set(norm, vOffset * 3);
+            if (uv) uvs.set(uv, vOffset * 2);
+            if (col) {
+                colors.set(col, vOffset * 3);
+            } else {
+                colors.fill(1, vOffset * 3, (vOffset + count) * 3);
+            }
+
+            if (g.index) {
+                const idx = g.index.array;
+                for (let i = 0; i < idx.length; i++) {
+                    indices[iOffset + i] = idx[i] + vOffset;
+                }
+                iOffset += idx.length;
+            } else {
+                for (let i = 0; i < count; i++) {
+                    indices[iOffset + i] = i + vOffset;
+                }
+                iOffset += count;
+            }
+            vOffset += count;
+        }
+
+        const merged = new THREE.BufferGeometry();
+        merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+        merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+        merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        merged.setIndex(new THREE.BufferAttribute(indices, 1));
+        return merged;
+    }
+
+    function computeStylizedSmoothNormals(geometry, maxAngleDeg = 55, sphericalBlend = 0, centerY = 0.4) {
+        const nonIndexed = geometry.index ? geometry.toNonIndexed() : geometry;
+        const pos = nonIndexed.attributes.position;
+        const triCount = pos.count / 3;
+        const cosThreshold = Math.cos(THREE.MathUtils.degToRad(maxAngleDeg));
+
+        const faceNormals = new Array(triCount);
+        const pA = new THREE.Vector3(), pB = new THREE.Vector3(), pC = new THREE.Vector3();
+        const cb = new THREE.Vector3(), ab = new THREE.Vector3();
+
+        for (let t = 0; t < triCount; t++) {
+            const i = t * 3;
+            pA.fromBufferAttribute(pos, i);
+            pB.fromBufferAttribute(pos, i + 1);
+            pC.fromBufferAttribute(pos, i + 2);
+            cb.subVectors(pC, pB);
+            ab.subVectors(pA, pB);
+            cb.cross(ab).normalize();
+            faceNormals[t] = cb.clone();
+        }
+
+        const vertMap = new Map();
+        for (let v = 0; v < pos.count; v++) {
+            const key = `${Math.round(pos.getX(v) * 10000)}_${Math.round(pos.getY(v) * 10000)}_${Math.round(pos.getZ(v) * 10000)}`;
+            let list = vertMap.get(key);
+            if (!list) {
+                list = [];
+                vertMap.set(key, list);
+            }
+            list.push({ vIdx: v, triIdx: Math.floor(v / 3) });
+        }
+
+        const normals = new Float32Array(pos.count * 3);
+        const sum = new THREE.Vector3();
+        const radial = new THREE.Vector3();
+
+        vertMap.forEach(entries => {
+            for (let i = 0; i < entries.length; i++) {
+                const { vIdx, triIdx } = entries[i];
+                const fnA = faceNormals[triIdx];
+                sum.copy(fnA);
+
+                for (let j = 0; j < entries.length; j++) {
+                    if (i === j) continue;
+                    const fnB = faceNormals[entries[j].triIdx];
+                    if (fnA.dot(fnB) >= cosThreshold) {
+                        sum.add(fnB);
+                    }
+                }
+                sum.normalize();
+
+                if (sphericalBlend > 0) {
+                    radial.set(
+                        pos.getX(vIdx),
+                        (pos.getY(vIdx) - centerY) * 0.85 + 0.35,
+                        pos.getZ(vIdx)
+                    ).normalize();
+                    sum.lerp(radial, sphericalBlend).normalize();
+                }
+
+                normals[vIdx * 3] = sum.x;
+                normals[vIdx * 3 + 1] = sum.y;
+                normals[vIdx * 3 + 2] = sum.z;
+            }
+        });
+
+        nonIndexed.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+        return nonIndexed;
+    }
+
+    function drawSeamlessLeaf(ctx, x, y, w, h, rot, fillStyle, size) {
+        for (const ox of [-size, 0, size]) {
+            const lx = x + ox;
+            if (lx < -h * 2 || lx > size + h * 2) continue;
+            ctx.save();
+            ctx.translate(lx, y);
+            ctx.rotate(rot);
+            ctx.fillStyle = fillStyle;
+            ctx.beginPath();
+            ctx.moveTo(0, h * 0.52);
+            ctx.bezierCurveTo(-w, h * 0.15, -w * 0.85, -h * 0.35, 0, -h * 0.55);
+            ctx.bezierCurveTo(w * 0.85, -h * 0.35, w, h * 0.15, 0, h * 0.52);
+            ctx.fill();
+            ctx.restore();
+        }
+    }
+
+    function paintDomeTexture(canvas, texScale = 1.0) {
+        const domeSize = canvas.width;
+        const dCtx = canvas.getContext('2d');
+        const texRand = mulberry32(512);
+        dCtx.clearRect(0, 0, domeSize, domeSize);
+
+        const s = Math.max(0.45, Math.min(2.4, texScale));
+        const densityMult = Math.min(2.4, Math.max(0.35, 1 / (s * s)));
+        const waveFreq = Math.max(4, Math.round(10 / s));
+        const baseLine = 442;
+
+        const baseGrad = dCtx.createLinearGradient(0, 0, 0, baseLine + 12);
+        baseGrad.addColorStop(0, '#eef4ef');
+        baseGrad.addColorStop(0.68, '#cfdcd3');
+        baseGrad.addColorStop(1, '#a7bbb0');
+        dCtx.fillStyle = baseGrad;
+        dCtx.beginPath();
+        dCtx.moveTo(0, 0);
+        dCtx.lineTo(domeSize, 0);
+        dCtx.lineTo(domeSize, baseLine);
+        for (let x = domeSize; x >= 0; x -= 8) {
+            const wave = Math.sin((x / domeSize) * Math.PI * waveFreq) * (9 * Math.min(1.5, s))
+                       + Math.cos((x / domeSize) * Math.PI * waveFreq * 2) * (4 * Math.min(1.5, s));
+            dCtx.lineTo(x, baseLine + wave);
+        }
+        dCtx.closePath();
+        dCtx.fill();
+
+        const layers = [
+            { count: Math.round(250 * densityMult), col: '#b2c4b8', wMin: 15 * s, wMax: 26 * s, hMin: 24 * s, hMax: 42 * s, yMax: baseLine - 8 },
+            { count: Math.round(300 * densityMult), col: '#d8e6dc', wMin: 13 * s, wMax: 22 * s, hMin: 20 * s, hMax: 36 * s, yMax: baseLine - 12 },
+            { count: Math.round(240 * densityMult), col: '#ffffff', wMin: 10 * s, wMax: 18 * s, hMin: 17 * s, hMax: 30 * s, yMax: baseLine - 22 }
+        ];
+        layers.forEach(layer => {
+            for (let i = 0; i < layer.count; i++) {
+                const x = texRand() * domeSize;
+                const y = texRand() * layer.yMax;
+                const w = layer.wMin + texRand() * (layer.wMax - layer.wMin);
+                const h = layer.hMin + texRand() * (layer.hMax - layer.hMin);
+                const rot = (texRand() - 0.5) * 2.2;
+                drawSeamlessLeaf(dCtx, x, y, w, h, rot, layer.col, domeSize);
+            }
+        });
+
+        const skirtCount = Math.max(24, Math.min(130, Math.round(72 / s)));
+        for (let i = 0; i < skirtCount; i++) {
+            const x = (i / skirtCount) * domeSize + (texRand() - 0.5) * 8 * s;
+            const waveY = baseLine + Math.sin((x / domeSize) * Math.PI * waveFreq) * (9 * Math.min(1.5, s));
+            const w = (15 + texRand() * 11) * s;
+            const h = Math.min(62, (28 + texRand() * 22) * s);
+            const y = waveY + h * 0.24;
+            const rot = (texRand() - 0.5) * 0.6;
+            const shade = i % 3 === 0 ? '#bdd0c3' : (i % 3 === 1 ? '#dce9df' : '#f4faf5');
+            drawSeamlessLeaf(dCtx, x, y, w, h, rot, shade, domeSize);
+        }
+    }
+
+    function createProceduralTextures() {
+        const domeCanvas = document.createElement('canvas');
+        domeCanvas.width = 512;
+        domeCanvas.height = 512;
+        paintDomeTexture(domeCanvas, 1.0);
+
+        const domeTex = new THREE.CanvasTexture(domeCanvas);
+        domeTex.wrapS = THREE.RepeatWrapping;
+        domeTex.wrapT = THREE.ClampToEdgeWrapping;
+
+        // 2. 256x256 Çoklu Yaprak Sürgünü Kartı
+        const leafCanvas = document.createElement('canvas');
+        leafCanvas.width = 256;
+        leafCanvas.height = 256;
+        const lCtx = leafCanvas.getContext('2d');
+        lCtx.clearRect(0, 0, 256, 256);
+
+        const sprigLeaves = [
+            { x: 92,  y: 158, w: 34, h: 66, rot: -0.78, col: '#bfd1c5' },
+            { x: 164, y: 154, w: 34, h: 66, rot: 0.75,  col: '#c5d6cb' },
+            { x: 84,  y: 108, w: 36, h: 72, rot: -0.45, col: '#dce9e0' },
+            { x: 172, y: 106, w: 36, h: 72, rot: 0.48,  col: '#e2efe6' },
+            { x: 128, y: 78,  w: 40, h: 86, rot: 0.02,  col: '#ffffff' }
+        ];
+        sprigLeaves.forEach(lf => {
+            lCtx.save();
+            lCtx.translate(lf.x, lf.y);
+            lCtx.rotate(lf.rot);
+            lCtx.fillStyle = lf.col;
+            lCtx.beginPath();
+            lCtx.moveTo(0, lf.h * 0.55);
+            lCtx.bezierCurveTo(-lf.w, lf.h * 0.15, -lf.w * 0.85, -lf.h * 0.35, 0, -lf.h * 0.55);
+            lCtx.bezierCurveTo(lf.w * 0.85, -lf.h * 0.35, lf.w, lf.h * 0.15, 0, lf.h * 0.55);
+            lCtx.fill();
+            lCtx.restore();
+        });
+        const surfaceLeafTex = new THREE.CanvasTexture(leafCanvas);
+
+        // 3. 512x512 Yoğun İnce Dal + Yaprak Sürgünü Dokusu
+        const twigCanvas = document.createElement('canvas');
+        twigCanvas.width = 512;
+        twigCanvas.height = 512;
+        const tCtx = twigCanvas.getContext('2d');
+        tCtx.clearRect(0, 0, 512, 512);
+
+        tCtx.strokeStyle = '#5c3c28';
+        tCtx.lineWidth = 7.5;
+        tCtx.lineCap = 'round';
+        tCtx.beginPath();
+        tCtx.moveTo(256, 502);
+        tCtx.quadraticCurveTo(246, 280, 256, 56);
+        tCtx.stroke();
+
+        tCtx.lineWidth = 4.8;
+        [
+            { y: 410, a: -0.68, l: 132 }, { y: 382, a: 0.68, l: 136 },
+            { y: 300, a: -0.56, l: 148 }, { y: 270, a: 0.56, l: 144 },
+            { y: 185, a: -0.45, l: 118 }, { y: 158, a: 0.45, l: 112 },
+            { y: 102, a: -0.34, l: 80  }, { y: 90,  a: 0.34, l: 78  }
+        ].forEach(sb => {
+            tCtx.beginPath();
+            tCtx.moveTo(256, sb.y);
+            tCtx.lineTo(256 + Math.sin(sb.a) * sb.l, sb.y - Math.cos(sb.a) * sb.l * 0.72);
+            tCtx.stroke();
+        });
+
+        const twigRand = mulberry32(741);
+        for (let i = 0; i < 50; i++) {
+            const t = i / 49;
+            const y = 438 - t * 392 + (twigRand() - 0.5) * 28;
+            const maxSpread = Math.sin(Math.pow(t, 0.72) * Math.PI) * 160 + 26;
+            const side = (i % 2 === 0 ? -1 : 1) * (0.22 + twigRand() * 0.86);
+            const x = 256 + side * maxSpread;
+            const rot = side * 0.85 + (twigRand() - 0.5) * 0.55;
+            const w = 17 + twigRand() * 14;
+            const h = 34 + twigRand() * 22;
+
+            tCtx.save();
+            tCtx.translate(x, y);
+            tCtx.rotate(rot);
+            tCtx.fillStyle = i % 3 === 0 ? '#bdd2c4' : (i % 3 === 1 ? '#dff0e4' : '#ffffff');
+            tCtx.beginPath();
+            tCtx.moveTo(0, h * 0.5);
+            tCtx.bezierCurveTo(-w, h * 0.15, -w * 0.85, -h * 0.35, 0, -h * 0.55);
+            tCtx.bezierCurveTo(w * 0.85, -h * 0.35, w, h * 0.15, 0, h * 0.5);
+            tCtx.fill();
+            tCtx.restore();
+        }
+        const twigTex = new THREE.CanvasTexture(twigCanvas);
+
+        // 4. Eğreltiotu Yaprak Dalı Dokusu
+        const fernCanvas = document.createElement('canvas');
+        fernCanvas.width = 256;
+        fernCanvas.height = 512;
+        const fCtx = fernCanvas.getContext('2d');
+        fCtx.clearRect(0, 0, 256, 512);
+        fCtx.strokeStyle = '#d4f0c0';
+        fCtx.lineWidth = 4;
+        fCtx.beginPath();
+        fCtx.moveTo(128, 506);
+        fCtx.lineTo(128, 18);
+        fCtx.stroke();
+
+        const pairs = 24;
+        for (let i = 0; i < pairs; i++) {
+            const t = i / (pairs - 1);
+            const y = 486 - t * 456;
+            const span = Math.sin(Math.pow(t, 0.62) * Math.PI) * 114 + 10;
+            const droop = (1 - t) * 16;
+            fCtx.fillStyle = i % 2 === 0 ? '#ffffff' : '#e8f7ec';
+
+            fCtx.beginPath();
+            fCtx.moveTo(128, y);
+            fCtx.quadraticCurveTo(128 - span * 0.52, y - 9, 128 - span, y + droop);
+            fCtx.quadraticCurveTo(128 - span * 0.52, y + 6, 128, y + 8);
+            fCtx.fill();
+
+            fCtx.beginPath();
+            fCtx.moveTo(128, y);
+            fCtx.quadraticCurveTo(128 + span * 0.52, y - 9, 128 + span, y + droop);
+            fCtx.quadraticCurveTo(128 + span * 0.52, y + 6, 128, y + 8);
+            fCtx.fill();
+        }
+        const fernTex = new THREE.CanvasTexture(fernCanvas);
+
+        // 5. Stilize 5 Taç Yapraklı Çiçek
+        const flowerCanvas = document.createElement('canvas');
+        flowerCanvas.width = 128;
+        flowerCanvas.height = 128;
+        const flCtx = flowerCanvas.getContext('2d');
+        flCtx.clearRect(0, 0, 128, 128);
+        for (let p = 0; p < 5; p++) {
+            const a = (p / 5) * Math.PI * 2 - Math.PI / 2;
+            flCtx.save();
+            flCtx.translate(64 + Math.cos(a) * 23, 64 + Math.sin(a) * 23);
+            flCtx.rotate(a);
+            flCtx.fillStyle = '#ffffff';
+            flCtx.beginPath();
+            flCtx.ellipse(0, 0, 23, 18, 0, 0, Math.PI * 2);
+            flCtx.fill();
+            flCtx.restore();
+        }
+        flCtx.fillStyle = '#fde047';
+        flCtx.beginPath();
+        flCtx.arc(64, 64, 14, 0, Math.PI * 2);
+        flCtx.fill();
+        const flowerTex = new THREE.CanvasTexture(flowerCanvas);
+
+        // 6. Zemin Çimen Dokusu
+        const grassCanvas = document.createElement('canvas');
+        grassCanvas.width = 256;
+        grassCanvas.height = 256;
+        const gCtx = grassCanvas.getContext('2d');
+        gCtx.fillStyle = '#5a803f';
+        gCtx.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 2000; i++) {
+            gCtx.fillStyle = i % 2 === 0 ? 'rgba(122, 162, 78, 0.35)' : 'rgba(64, 96, 44, 0.38)';
+            gCtx.fillRect(Math.random() * 256, Math.random() * 256, 2, 7);
+        }
+        const grassTex = new THREE.CanvasTexture(grassCanvas);
+        grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping;
+        grassTex.repeat.set(16, 16);
+
+        return { domeCanvas, domeTex, surfaceLeafTex, twigTex, fernTex, flowerTex, grassTex };
+    }
+
+    const state = {
+        preset: 'forest',
+        foliageMode: 'classic',
+        seed: 208,
+        clumps: 5,
+        spread: 1.45,
+        height: 1.05,
+        domeDepth: 0.78,
+        texScale: 1.0,
+        fluff: 0.25,
+        stems: 0,
+        leafCards: 45,
+        cardScale: 0.24,
+        twigCards: 0,
+        twigScale: 0.78,
+        extras: 0,
+        detail: 1,
+        colorTop: '#5ea867',
+        colorBottom: '#245943',
+        colorStem: '#633c2a',
+        colorExtra: '#f43f5e',
+        wind: 0.45,
+        wireframe: false,
+        clusterMode: false
+    };
+
+    const PRESETS = {
+        forest:   { foliageMode: 'classic', clumps: 5, spread: 1.45, height: 1.05, domeDepth: 0.78, fluff: 0.25, stems: 0, leafCards: 45, cardScale: 0.24, twigCards: 0,  twigScale: 0.78, extras: 0,  colorTop: '#5ea867', colorBottom: '#245943', colorStem: '#633c2a', colorExtra: '#f43f5e' },
+        berry:    { foliageMode: 'classic', clumps: 6, spread: 1.55, height: 1.12, domeDepth: 0.80, fluff: 0.28, stems: 0, leafCards: 50, cardScale: 0.24, twigCards: 0,  twigScale: 0.78, extras: 22, colorTop: '#4e9c5a', colorBottom: '#1c4a35', colorStem: '#523424', colorExtra: '#e11d48' },
+        flower:   { foliageMode: 'classic', clumps: 5, spread: 1.48, height: 1.00, domeDepth: 0.78, fluff: 0.30, stems: 0, leafCards: 40, cardScale: 0.22, twigCards: 0,  twigScale: 0.78, extras: 28, colorTop: '#68b865', colorBottom: '#266142', colorStem: '#5c3d2e', colorExtra: '#f9a8d4' },
+        fern:     { foliageMode: 'cards',   clumps: 1, spread: 1.35, height: 0.95, domeDepth: 0.76, fluff: 0.20, stems: 0, leafCards: 0,  cardScale: 0.22, twigCards: 26, twigScale: 0.98, extras: 0,  colorTop: '#7cc961', colorBottom: '#2b6b36', colorStem: '#4a3525', colorExtra: '#facc15' },
+        woodland: { foliageMode: 'hybrid',  clumps: 4, spread: 1.65, height: 1.35, domeDepth: 0.78, fluff: 0.20, stems: 5, leafCards: 35, cardScale: 0.24, twigCards: 22, twigScale: 0.88, extras: 0,  colorTop: '#66a85a', colorBottom: '#2b5938', colorStem: '#5c3b28', colorExtra: '#f97316' },
+        boxwood:  { foliageMode: 'classic', clumps: 3, spread: 1.10, height: 1.18, domeDepth: 0.82, fluff: 0.45, stems: 0, leafCards: 55, cardScale: 0.18, twigCards: 0,  twigScale: 0.60, extras: 0,  colorTop: '#56ab56', colorBottom: '#1e522e', colorStem: '#4d3324', colorExtra: '#ef4444' }
+    };
+
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#d8ecfe');
+    scene.fog = new THREE.FogExp2('#d8ecfe', 0.022);
+
+    const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 120);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(renderer.domElement);
+
+    const hemiLight = new THREE.HemisphereLight('#fffdf5', '#4b6e38', 0.68);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight('#fff4db', 0.94);
+    dirLight.position.set(5.5, 9.5, 5);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 1024;
+    dirLight.shadow.mapSize.height = 1024;
+    dirLight.shadow.camera.near = 0.5;
+    dirLight.shadow.camera.far = 28;
+    const d = 5.5;
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    dirLight.shadow.bias = -0.0008;
+    scene.add(dirLight);
+
+    const rimLight = new THREE.DirectionalLight('#bae6fd', 0.22);
+    rimLight.position.set(-6, 4, -5);
+    scene.add(rimLight);
+
+    const textures = createProceduralTextures();
+
+    const groundGeo = new THREE.CircleGeometry(28, 36);
+    groundGeo.rotateX(-Math.PI / 2);
+    const groundMat = new THREE.MeshLambertMaterial({ map: textures.grassTex, side: THREE.DoubleSide });
+    const ground = new THREE.Mesh(groundGeo, groundMat);
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    function createGroundGrassTufts() {
+        const bladeGeo = new THREE.PlaneGeometry(0.08, 0.26);
+        bladeGeo.translate(0, 0.13, 0);
+        const pos = bladeGeo.attributes.position;
+        pos.setX(0, -0.01);
+        pos.setX(1, 0.01);
+        bladeGeo.computeVertexNormals();
+
+        const tuftMat = new THREE.MeshLambertMaterial({ color: '#648d44', side: THREE.DoubleSide });
+        const count = 150;
+        const inst = new THREE.InstancedMesh(bladeGeo, tuftMat, count);
+        const dummy = new THREE.Object3D();
+        const rand = mulberry32(77);
+        const col = new THREE.Color();
+
+        for (let i = 0; i < count; i++) {
+            const ang = rand() * Math.PI * 2;
+            const r = 0.75 + rand() * 4.5;
+            dummy.position.set(Math.cos(ang) * r, 0, Math.sin(ang) * r);
+            dummy.rotation.set((rand() - 0.5) * 0.22, rand() * Math.PI, (rand() - 0.5) * 0.22);
+            const s = 0.7 + rand() * 0.85;
+            dummy.scale.set(s, s, s);
+            dummy.updateMatrix();
+            inst.setMatrixAt(i, dummy.matrix);
+            col.set('#648d44').offsetHSL((rand() - 0.5) * 0.04, 0, (rand() - 0.5) * 0.08);
+            inst.setColorAt(i, col);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+        return inst;
+    }
+    scene.add(createGroundGrassTufts());
+
+    const stemMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, wireframe: false });
+    const foliageMaterial = new THREE.MeshLambertMaterial({
+        map: textures.domeTex,
+        vertexColors: true,
+        alphaTest: 0.45,
+        side: THREE.DoubleSide,
+        wireframe: false
+    });
+    const surfaceLeafMaterial = new THREE.MeshLambertMaterial({
+        map: textures.surfaceLeafTex,
+        alphaTest: 0.45,
+        side: THREE.DoubleSide,
+        wireframe: false
+    });
+    const twigCardMaterial = new THREE.MeshLambertMaterial({
+        map: textures.twigTex,
+        alphaTest: 0.42,
+        side: THREE.DoubleSide,
+        wireframe: false
+    });
+    const fernFrondMaterial = new THREE.MeshLambertMaterial({
+        map: textures.fernTex,
+        alphaTest: 0.42,
+        side: THREE.DoubleSide,
+        wireframe: false
+    });
+    const flowerMaterial = new THREE.MeshLambertMaterial({
+        map: textures.flowerTex,
+        alphaTest: 0.45,
+        side: THREE.DoubleSide,
+        wireframe: false
+    });
+    const berryMaterial = new THREE.MeshPhongMaterial({
+        shininess: 65,
+        specular: new THREE.Color('#ffd6dc'),
+        wireframe: false
+    });
+
+    function createWoodyStem(points, radii, radialSegs, baseColor, grassColor) {
+        const rings = points.length;
+        const positions = [];
+        const uvs = [];
+        const colors = [];
+        const indices = [];
+
+        const cBase = new THREE.Color(baseColor);
+        const cDark = cBase.clone().multiplyScalar(0.75);
+        const cGrass = new THREE.Color(grassColor);
+        const up = new THREE.Vector3(0, 1, 0);
+
+        for (let r = 0; r < rings; r++) {
+            const p = points[r];
+            const rad = radii[r];
+            const t = r / (rings - 1);
+
+            const tangent = new THREE.Vector3();
+            if (r < rings - 1) tangent.subVectors(points[r + 1], p).normalize();
+            else tangent.subVectors(p, points[r - 1]).normalize();
+
+            let normal = new THREE.Vector3().crossVectors(tangent, up);
+            if (normal.lengthSq() < 0.001) normal.set(1, 0, 0);
+            normal.normalize();
+            const binormal = new THREE.Vector3().crossVectors(tangent, normal).normalize();
+
+            for (let s = 0; s <= radialSegs; s++) {
+                const u = s / radialSegs;
+                const theta = u * Math.PI * 2;
+                const cos = Math.cos(theta) * rad;
+                const sin = Math.sin(theta) * rad;
+
+                positions.push(
+                    p.x + normal.x * cos + binormal.x * sin,
+                    p.y + normal.y * cos + binormal.y * sin,
+                    p.z + normal.z * cos + binormal.z * sin
+                );
+                uvs.push(u, t);
+
+                const vCol = cBase.clone();
+                if (t < 0.25) vCol.lerp(cGrass, (1 - t / 0.25) * 0.72);
+                else vCol.lerp(cDark, t * 0.35);
+                colors.push(vCol.r, vCol.g, vCol.b);
+            }
+        }
+
+        const stride = radialSegs + 1;
+        for (let r = 0; r < rings - 1; r++) {
+            for (let s = 0; s < radialSegs; s++) {
+                const a = r * stride + s;
+                const b = a + stride;
+                const c = a + 1;
+                const d = b + 1;
+                indices.push(a, b, c);
+                indices.push(c, b, d);
+            }
+        }
+
+        const topPt = points[rings - 1];
+        const topCenterIdx = positions.length / 3;
+        positions.push(topPt.x, topPt.y, topPt.z);
+        uvs.push(0.5, 1.0);
+        colors.push(cDark.r, cDark.g, cDark.b);
+        const lastRingStart = (rings - 1) * stride;
+        for (let s = 0; s < radialSegs; s++) {
+            indices.push(lastRingStart + s, topCenterIdx, lastRingStart + s + 1);
+        }
+
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        geo.setIndex(indices);
+        return geo;
+    }
+
+    function createBushDome(radius, squashY, depthFrac, wSeg, hSeg, colTop, colBot, rand, cyOffset) {
+        const phiLen = Math.PI * depthFrac;
+        const geo = new THREE.SphereGeometry(radius, wSeg, hSeg, 0, Math.PI * 2, 0, phiLen);
+        const pos = geo.attributes.position;
+        const uv = geo.attributes.uv;
+        const colors = new Float32Array(pos.count * 3);
+
+        const cTop = new THREE.Color(colTop);
+        const cBot = new THREE.Color(colBot);
+        const tmp = new THREE.Color();
+
+        const minY = radius * Math.cos(phiLen);
+        const maxY = radius;
+        const seedPhase = rand() * 8;
+
+        for (let i = 0; i < pos.count; i++) {
+            let x = pos.getX(i);
+            let y = pos.getY(i);
+            let z = pos.getZ(i);
+
+            const ny = Math.max(0, Math.min(1, (y - minY) / (maxY - minY)));
+            const wobble = 1 + (Math.sin(x * 3.4 + seedPhase) * Math.cos(z * 3.4 - seedPhase) * 0.08 * (1 - ny * 0.45));
+            x *= wobble;
+            z *= wobble;
+
+            if (ny < 0.32) {
+                const skirtT = (0.32 - ny) / 0.32;
+                const flare = 1 + skirtT * 0.22;
+                x *= flare;
+                z *= flare;
+            }
+
+            y *= squashY;
+
+            if (ny < 0.16) {
+                y -= Math.sin(Math.atan2(z, x) * 6 + seedPhase) * 0.06 * radius;
+            }
+            if (y + cyOffset < 0.01) {
+                y = 0.01 - cyOffset;
+            }
+
+            pos.setXYZ(i, x, y, z);
+            uv.setXY(i, uv.getX(i) * 3.0, ny);
+
+            const shade = Math.pow(ny, 0.72);
+            tmp.copy(cBot).lerp(cTop, shade);
+            colors[i * 3] = tmp.r;
+            colors[i * 3 + 1] = tmp.g;
+            colors[i * 3 + 2] = tmp.b;
+        }
+
+        geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        return geo;
+    }
+
+    function createBerryClusterGeometry() {
+        const s1 = new THREE.IcosahedronGeometry(0.042, 1);
+        s1.translate(-0.028, 0.01, 0.015);
+        const s2 = new THREE.IcosahedronGeometry(0.038, 1);
+        s2.translate(0.030, 0.005, 0.01);
+        const s3 = new THREE.IcosahedronGeometry(0.040, 1);
+        s3.translate(0.0, 0.038, -0.015);
+        return mergeBufferGeometries([s1, s2, s3]);
+    }
+
+    function createCrossBranchGeometry() {
+        const p1 = new THREE.PlaneGeometry(1, 1);
+        p1.translate(0, 0.45, 0);
+        const p2 = new THREE.PlaneGeometry(1, 1);
+        p2.translate(0, 0.45, 0);
+        p2.rotateY(Math.PI * 0.48);
+        p2.rotateX(0.14);
+        return mergeBufferGeometries([p1, p2]);
+    }
+
+    function createFernFrondGeometry() {
+        const geo = new THREE.PlaneGeometry(0.76, 1.48, 2, 7);
+        geo.translate(0, 0.74, 0);
+        const pos = geo.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+            const x = pos.getX(i);
+            const y = pos.getY(i);
+            const t = y / 1.48;
+            const archZ = t * 0.98;
+            const droopY = y - Math.pow(t, 2.05) * 0.58;
+            const vFoldZ = -Math.abs(x) * 0.16;
+            pos.setXYZ(i, x, droopY, archZ + vFoldZ);
+        }
+        geo.computeVertexNormals();
+        return geo;
+    }
+
+    const surfaceLeafGeo = new THREE.PlaneGeometry(1, 1);
+    const berryClusterGeo = createBerryClusterGeometry();
+    const flowerGeo = new THREE.PlaneGeometry(1, 1);
+    const crossTwigGeo = createCrossBranchGeometry();
+    const fernFrondGeo = createFernFrondGeometry();
+
+    let lastExportData = null;
+
+    function buildBush(seedOffset = 0, cfg = state) {
+        const rand = mulberry32(cfg.seed + seedOffset);
+        const group = new THREE.Group();
+
+        const radialSegs = cfg.detail === 0 ? 5 : (cfg.detail === 1 ? 7 : 10);
+        const domeW = cfg.detail === 0 ? 9 : (cfg.detail === 1 ? 13 : 18);
+        const domeH = cfg.detail === 0 ? 7 : (cfg.detail === 1 ? 10 : 14);
+
+        const stemGeos = [];
+        const stemTips = [];
+        for (let s = 0; s < cfg.stems; s++) {
+            const angle = (s / Math.max(1, cfg.stems)) * Math.PI * 2 + (rand() - 0.5) * 0.45;
+            const reach = cfg.spread * (0.38 + rand() * 0.28);
+            const stemH = cfg.height * (0.52 + rand() * 0.34);
+
+            const p0 = new THREE.Vector3(Math.cos(angle) * 0.04, 0, Math.sin(angle) * 0.04);
+            const p1 = new THREE.Vector3(Math.cos(angle) * reach * 0.25, stemH * 0.42, Math.sin(angle) * reach * 0.25);
+            const p2 = new THREE.Vector3(Math.cos(angle) * reach * 0.68, stemH * 0.78, Math.sin(angle) * reach * 0.68);
+            const p3 = new THREE.Vector3(Math.cos(angle) * reach, stemH, Math.sin(angle) * reach);
+
+            const baseR = 0.055 + rand() * 0.02;
+            stemGeos.push(createWoodyStem(
+                [p0, p1, p2, p3],
+                [baseR, baseR * 0.72, baseR * 0.45, baseR * 0.20],
+                radialSegs,
+                cfg.colorStem,
+                '#6d9452'
+            ));
+            const tipDir = new THREE.Vector3().subVectors(p3, p2).normalize();
+            stemTips.push({ pos: p3, dir: tipDir });
+
+            if (rand() > 0.35) {
+                const subAng = angle + (rand() > 0.5 ? 0.55 : -0.55);
+                const subEnd = p2.clone().add(new THREE.Vector3(Math.cos(subAng) * reach * 0.38, stemH * 0.26, Math.sin(subAng) * reach * 0.38));
+                stemGeos.push(createWoodyStem(
+                    [p2, p2.clone().lerp(subEnd, 0.5), subEnd],
+                    [baseR * 0.42, baseR * 0.26, baseR * 0.12],
+                    Math.max(4, radialSegs - 2),
+                    cfg.colorStem,
+                    '#6d9452'
+                ));
+                stemTips.push({ pos: subEnd, dir: new THREE.Vector3().subVectors(subEnd, p2).normalize() });
+            }
+        }
+
+        let mergedStemGeo = null;
+        if (stemGeos.length > 0) {
+            const rawStem = mergeBufferGeometries(stemGeos);
+            mergedStemGeo = computeStylizedSmoothNormals(rawStem, 55, 0);
+            const stemMesh = new THREE.Mesh(mergedStemGeo, stemMaterial);
+            stemMesh.castShadow = true;
+            stemMesh.receiveShadow = true;
+            group.add(stemMesh);
+        }
+
+        const useDomes = cfg.foliageMode !== 'cards';
+        const domeGeos = [];
+        const domeData = [];
+
+        if (useDomes) {
+            for (let i = 0; i < cfg.clumps; i++) {
+                let cx, cy, cz, r, squash;
+                if (i === 0) {
+                    r = cfg.spread * (cfg.clumps === 1 ? 0.74 : 0.58);
+                    squash = (cfg.height / Math.max(0.4, r)) * 0.72;
+                    cx = 0;
+                    cy = cfg.stems > 0 ? cfg.height * 0.52 : r * squash * 0.58;
+                    cz = 0;
+                } else if (stemTips.length > 0 && cfg.foliageMode === 'hybrid') {
+                    const tip = stemTips[(i - 1) % stemTips.length];
+                    r = cfg.spread * (0.34 + rand() * 0.14);
+                    squash = 0.68 + rand() * 0.22;
+                    cx = tip.pos.x * 0.9;
+                    cy = Math.max(0.32, tip.pos.y * 0.92);
+                    cz = tip.pos.z * 0.9;
+                } else {
+                    const ang = ((i - 1) / Math.max(1, cfg.clumps - 1)) * Math.PI * 2 + (rand() - 0.5) * 0.42;
+                    const dist = cfg.spread * (0.32 + rand() * 0.22);
+                    r = cfg.spread * (0.38 + rand() * 0.16);
+                    squash = (cfg.height / Math.max(0.4, cfg.spread)) * (0.68 + rand() * 0.24);
+                    cx = Math.cos(ang) * dist;
+                    cz = Math.sin(ang) * dist;
+                    cy = r * squash * (0.45 + rand() * 0.22);
+                }
+
+                const dGeo = createBushDome(r, squash, cfg.domeDepth, domeW, domeH, cfg.colorTop, cfg.colorBottom, rand, cy);
+                dGeo.translate(cx, cy, cz);
+                domeGeos.push(dGeo);
+                domeData.push({ cx, cy, cz, r, squash });
+            }
+        }
+
+        let mergedDomeGeo = null;
+        if (domeGeos.length > 0) {
+            const rawDome = mergeBufferGeometries(domeGeos);
+            mergedDomeGeo = computeStylizedSmoothNormals(rawDome, 55, cfg.fluff, cfg.height * 0.35);
+            const foliageMesh = new THREE.Mesh(mergedDomeGeo, foliageMaterial);
+            foliageMesh.castShadow = true;
+            foliageMesh.receiveShadow = true;
+            group.add(foliageMesh);
+        }
+
+        let surfaceInstanced = null;
+        const surfaceCount = useDomes ? cfg.leafCards : 0;
+        if (surfaceCount > 0 && domeData.length > 0) {
+            surfaceInstanced = new THREE.InstancedMesh(surfaceLeafGeo, surfaceLeafMaterial, surfaceCount);
+            const dummy = new THREE.Object3D();
+            const cTop = new THREE.Color(cfg.colorTop);
+            const cBot = new THREE.Color(cfg.colorBottom);
+            const leafColor = new THREE.Color();
+
+            for (let i = 0; i < surfaceCount; i++) {
+                const dome = domeData[i % domeData.length];
+                const theta = rand() * Math.PI * 2;
+                const phi = rand() * Math.PI * Math.min(0.68, cfg.domeDepth * 0.85);
+
+                const nx = Math.sin(phi) * Math.cos(theta);
+                const ny = Math.cos(phi);
+                const nz = Math.sin(phi) * Math.sin(theta);
+
+                const px = dome.cx + nx * dome.r * 1.01;
+                const py = Math.max(0.14, dome.cy + ny * dome.r * dome.squash * 1.01);
+                const pz = dome.cz + nz * dome.r * 1.01;
+
+                dummy.position.set(px, py, pz);
+                dummy.lookAt(px + nx, py + ny * 0.65, pz + nz);
+                dummy.rotateZ(rand() * Math.PI);
+                dummy.rotateX(0.35);
+
+                const s = cfg.cardScale * (0.75 + rand() * 0.55);
+                dummy.scale.set(s, s * 1.25, s);
+                dummy.updateMatrix();
+                surfaceInstanced.setMatrixAt(i, dummy.matrix);
+
+                leafColor.copy(cBot).lerp(cTop, Math.max(0.25, 0.55 + ny * 0.45));
+                surfaceInstanced.setColorAt(i, leafColor);
+            }
+            surfaceInstanced.instanceMatrix.needsUpdate = true;
+            if (surfaceInstanced.instanceColor) surfaceInstanced.instanceColor.needsUpdate = true;
+            group.add(surfaceInstanced);
+        }
+
+        let twigInstanced = null;
+        const effectiveTwigCount = cfg.foliageMode === 'classic' ? 0 : cfg.twigCards;
+        if (effectiveTwigCount > 0) {
+            const isFern = cfg.preset === 'fern';
+            const activeGeo = isFern ? fernFrondGeo : crossTwigGeo;
+            const activeMat = isFern ? fernFrondMaterial : twigCardMaterial;
+
+            twigInstanced = new THREE.InstancedMesh(activeGeo, activeMat, effectiveTwigCount);
+            const dummy = new THREE.Object3D();
+            const cTop = new THREE.Color(cfg.colorTop);
+            const cBot = new THREE.Color(cfg.colorBottom);
+            const cardColor = new THREE.Color();
+
+            for (let i = 0; i < effectiveTwigCount; i++) {
+                if (isFern) {
+                    const tier = i < effectiveTwigCount * 0.48 ? 0 : (i < effectiveTwigCount * 0.82 ? 1 : 2);
+                    const theta = (i * 2.39996) + (rand() - 0.5) * 0.22;
+                    const rOff = tier === 0 ? 0.08 : (tier === 1 ? 0.05 : 0.02);
+
+                    dummy.position.set(Math.cos(theta) * rOff, 0.04, Math.sin(theta) * rOff);
+                    dummy.rotation.set(0, theta, 0);
+                    const tilt = tier === 0 ? (0.58 + rand() * 0.18) : (tier === 1 ? (0.28 + rand() * 0.16) : (0.04 + rand() * 0.12));
+                    dummy.rotateX(tilt);
+
+                    const tierScale = tier === 0 ? 1.05 : (tier === 1 ? 0.85 : 0.58);
+                    const s = cfg.twigScale * tierScale * (0.85 + rand() * 0.28);
+                    dummy.scale.set(s, s * (cfg.height / 0.95), s);
+                    dummy.updateMatrix();
+                    twigInstanced.setMatrixAt(i, dummy.matrix);
+
+                    cardColor.copy(cBot).lerp(cTop, tier === 0 ? 0.52 : (tier === 1 ? 0.78 : 0.98));
+                    twigInstanced.setColorAt(i, cardColor);
+                } else {
+                    const tip = stemTips.length > 0
+                        ? stemTips[i % stemTips.length]
+                        : { pos: new THREE.Vector3(0, cfg.height * 0.45, 0), dir: new THREE.Vector3(0, 1, 0) };
+
+                    const jitter = 0.18 + rand() * 0.22;
+                    const ang = rand() * Math.PI * 2;
+                    const px = tip.pos.x + Math.cos(ang) * jitter;
+                    const py = Math.max(0.18, tip.pos.y + (rand() - 0.35) * 0.22);
+                    const pz = tip.pos.z + Math.sin(ang) * jitter;
+
+                    dummy.position.set(px, py, pz);
+                    const growDir = tip.dir.clone().add(new THREE.Vector3((rand() - 0.5) * 0.6, 0.35, (rand() - 0.5) * 0.6)).normalize();
+                    dummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), growDir);
+                    dummy.rotateY(rand() * Math.PI * 2);
+
+                    const s = cfg.twigScale * (0.72 + rand() * 0.45);
+                    dummy.scale.set(s, s * 1.1, s);
+                    dummy.updateMatrix();
+                    twigInstanced.setMatrixAt(i, dummy.matrix);
+
+                    const hRatio = Math.max(0, Math.min(1, py / Math.max(0.3, cfg.height)));
+                    cardColor.copy(cBot).lerp(cTop, 0.42 + hRatio * 0.58);
+                    twigInstanced.setColorAt(i, cardColor);
+                }
+            }
+            twigInstanced.instanceMatrix.needsUpdate = true;
+            if (twigInstanced.instanceColor) twigInstanced.instanceColor.needsUpdate = true;
+            group.add(twigInstanced);
+        }
+
+        let extraInstanced = null;
+        if (cfg.extras > 0) {
+            const isFlower = cfg.preset === 'flower';
+            const eGeo = isFlower ? flowerGeo : berryClusterGeo;
+            const eMat = isFlower ? flowerMaterial : berryMaterial;
+            extraInstanced = new THREE.InstancedMesh(eGeo, eMat, cfg.extras);
+
+            const dummy = new THREE.Object3D();
+            const cExtra = new THREE.Color(cfg.colorExtra);
+            const cVar = new THREE.Color();
+
+            for (let i = 0; i < cfg.extras; i++) {
+                let px, py, pz, nx = 0, ny = 1, nz = 0;
+                if (domeData.length > 0) {
+                    const dome = domeData[i % domeData.length];
+                    const theta = rand() * Math.PI * 2;
+                    const phi = rand() * Math.PI * 0.52;
+                    nx = Math.sin(phi) * Math.cos(theta);
+                    ny = Math.cos(phi);
+                    nz = Math.sin(phi) * Math.sin(theta);
+                    const surfMult = isFlower ? 1.03 : 0.99;
+                    px = dome.cx + nx * dome.r * surfMult;
+                    py = Math.max(0.22, dome.cy + ny * dome.r * dome.squash * surfMult);
+                    pz = dome.cz + nz * dome.r * surfMult;
+                } else {
+                    const theta = rand() * Math.PI * 2;
+                    const rad = (0.2 + rand() * 0.45) * cfg.spread;
+                    px = Math.cos(theta) * rad;
+                    py = 0.25 + rand() * cfg.height * 0.65;
+                    pz = Math.sin(theta) * rad;
+                    nx = px; ny = 0.7; nz = pz;
+                }
+
+                dummy.position.set(px, py, pz);
+                if (isFlower) {
+                    dummy.lookAt(px + nx, py + ny + 0.2, pz + nz);
+                    dummy.rotateZ(rand() * Math.PI * 2);
+                    const s = 0.19 + rand() * 0.11;
+                    dummy.scale.set(s, s, s);
+                } else {
+                    dummy.rotation.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI);
+                    const s = 0.85 + rand() * 0.45;
+                    dummy.scale.set(s, s, s);
+                }
+                dummy.updateMatrix();
+                extraInstanced.setMatrixAt(i, dummy.matrix);
+
+                cVar.copy(cExtra).offsetHSL((rand() - 0.5) * 0.035, 0, (rand() - 0.5) * 0.1);
+                extraInstanced.setColorAt(i, cVar);
+            }
+            extraInstanced.instanceMatrix.needsUpdate = true;
+            if (extraInstanced.instanceColor) extraInstanced.instanceColor.needsUpdate = true;
+            group.add(extraInstanced);
+        }
+
+        const stemTris = mergedStemGeo ? (mergedStemGeo.index ? mergedStemGeo.index.count : mergedStemGeo.attributes.position.count) / 3 : 0;
+        const domeTris = mergedDomeGeo ? (mergedDomeGeo.index ? mergedDomeGeo.index.count : mergedDomeGeo.attributes.position.count) / 3 : 0;
+        const surfTris = surfaceCount * 2;
+        const twigTris = effectiveTwigCount * ((cfg.preset === 'fern' ? fernFrondGeo.index.count : crossTwigGeo.index.count) / 3);
+        const extraTris = cfg.extras * (cfg.preset === 'flower' ? 2 : (berryClusterGeo.index.count / 3));
+        const totalTris = Math.round(stemTris + domeTris + surfTris + twigTris + extraTris);
+
+        if (seedOffset === 0) {
+            lastExportData = { mergedStemGeo, mergedDomeGeo, surfaceInstanced, twigInstanced, extraInstanced };
+        }
+
+        return { group, tris: totalTris };
+    }
+
+    let bushRoot = new THREE.Group();
+    scene.add(bushRoot);
+    let activeBushes = [];
+
+    function regenerateScene() {
+        while (bushRoot.children.length > 0) {
+            bushRoot.remove(bushRoot.children[0]);
+        }
+        activeBushes = [];
+
+        stemMaterial.wireframe = state.wireframe;
+        foliageMaterial.wireframe = state.wireframe;
+        surfaceLeafMaterial.wireframe = state.wireframe;
+        twigCardMaterial.wireframe = state.wireframe;
+        fernFrondMaterial.wireframe = state.wireframe;
+        flowerMaterial.wireframe = state.wireframe;
+        berryMaterial.wireframe = state.wireframe;
+
+        if (!state.clusterMode) {
+            const b = buildBush(0, state);
+            bushRoot.add(b.group);
+            activeBushes.push(b);
+            document.getElementById('stat-tris').textContent = b.tris.toLocaleString();
+            document.getElementById('stat-calls').textContent = b.group.children.length;
+        } else {
+            const layout = [
+                { x: 0, z: 0, s: 1.05, off: 0 },
+                { x: -1.65, z: -0.95, s: 0.86, off: 19 },
+                { x: 1.75, z: -0.85, s: 0.92, off: 47 },
+                { x: -1.15, z: 1.45, s: 0.78, off: 83 },
+                { x: 1.35, z: 1.30, s: 0.84, off: 127 },
+                { x: 0.15, z: -1.85, s: 0.74, off: 163 }
+            ];
+            const presetKeys = Object.keys(PRESETS);
+            let sumTris = 0;
+            let sumDraws = 0;
+            layout.forEach((item, idx) => {
+                let cfg = state;
+                if (idx > 0) {
+                    const r = mulberry32(state.seed + item.off * 17);
+                    const pKey = presetKeys[Math.floor(r() * presetKeys.length)];
+                    const basePreset = PRESETS[pKey];
+                    cfg = Object.assign({}, state, basePreset, {
+                        preset: pKey,
+                        clumps: pKey === 'fern' ? 1 : Math.floor(3 + r() * 5),
+                        spread: +(basePreset.spread * (0.82 + r() * 0.36)).toFixed(2),
+                        height: +(basePreset.height * (0.80 + r() * 0.40)).toFixed(2)
+                    });
+                }
+                const b = buildBush(item.off, cfg);
+                b.group.position.set(item.x, 0, item.z);
+                b.group.scale.setScalar(item.s);
+                b.group.rotation.y = item.off;
+                bushRoot.add(b.group);
+                activeBushes.push(b);
+                sumTris += b.tris;
+                sumDraws += b.group.children.length;
+            });
+            document.getElementById('stat-tris').textContent = sumTris.toLocaleString();
+            document.getElementById('stat-calls').textContent = sumDraws;
+        }
+    }
+
+    // Kamera Kontrolü (Orbit + Zoom + Pan)
+    let dragMode = null;
+    let prevX = 0, prevY = 0;
+    let theta = 0.65;
+    let phi = 1.15;
+    let camDist = 4.4;
+    const target = new THREE.Vector3(0, 0.58, 0);
+    const panRight = new THREE.Vector3();
+    const panUp = new THREE.Vector3();
+
+    function updateCamera() {
+        phi = Math.max(0.08, Math.min(Math.PI - 0.08, phi));
+        camDist = Math.max(1.5, Math.min(18, camDist));
+        camera.position.x = target.x + camDist * Math.sin(phi) * Math.sin(theta);
+        camera.position.y = target.y + camDist * Math.cos(phi);
+        camera.position.z = target.z + camDist * Math.sin(phi) * Math.cos(theta);
+        camera.lookAt(target);
+        camera.updateMatrixWorld();
+    }
+
+    function panCamera(dx, dy) {
+        const panSpeed = camDist * 0.0014;
+        panRight.setFromMatrixColumn(camera.matrix, 0);
+        panUp.setFromMatrixColumn(camera.matrix, 1);
+        target.addScaledVector(panRight, -dx * panSpeed);
+        target.addScaledVector(panUp, dy * panSpeed);
+        updateCamera();
+    }
+    updateCamera();
+
+    const domEl = renderer.domElement;
+    domEl.addEventListener('contextmenu', e => e.preventDefault());
+    domEl.addEventListener('mousedown', e => {
+        if (e.button === 2 || e.button === 1 || (e.button === 0 && e.shiftKey)) {
+            dragMode = 'pan';
+        } else if (e.button === 0) {
+            dragMode = 'orbit';
+        }
+        prevX = e.clientX;
+        prevY = e.clientY;
+    });
+    window.addEventListener('mouseup', () => { dragMode = null; });
+    window.addEventListener('mousemove', e => {
+        if (!dragMode) return;
+        const dx = e.clientX - prevX;
+        const dy = e.clientY - prevY;
+        prevX = e.clientX;
+        prevY = e.clientY;
+        if (dragMode === 'orbit') {
+            theta -= dx * 0.008;
+            phi -= dy * 0.008;
+            updateCamera();
+        } else if (dragMode === 'pan') {
+            panCamera(dx, dy);
+        }
+    });
+    domEl.addEventListener('wheel', e => {
+        camDist += e.deltaY * 0.005;
+        updateCamera();
+    }, { passive: true });
+
+    let lastPinchDist = 0;
+    let lastMidX = 0, lastMidY = 0;
+    domEl.addEventListener('touchstart', e => {
+        if (e.touches.length === 1) {
+            dragMode = 'orbit';
+            prevX = e.touches[0].clientX;
+            prevY = e.touches[0].clientY;
+        } else if (e.touches.length === 2) {
+            dragMode = 'pinchpan';
+            lastPinchDist = Math.hypot(
+                e.touches[0].clientX - e.touches[1].clientX,
+                e.touches[0].clientY - e.touches[1].clientY
+            );
+            lastMidX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+            lastMidY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+        }
+    }, { passive: true });
+    domEl.addEventListener('touchend', e => {
+        if (e.touches.length === 1) {
+            dragMode = 'orbit';
+            prevX = e.touches[0].clientX;
+            prevY = e.touches[0].clientY;
+        } else {
+            dragMode = null;
+        }
+    });
+    domEl.addEventListener('touchmove', e => {
+        if (e.touches.length === 1 && dragMode === 'orbit') {
+            theta -= (e.touches[0].clientX - prevX) * 0.01;
+            phi -= (e.touches[0].clientY - prevY) * 0.01;
+            prevX = e.touches[0].clientX;
+            prevY = e.touches[0].clientY;
+            updateCamera();
+        } else if (e.touches.length === 2) {
+            const dist = Math.hypot(
+                e.touches[0].clientX - e.touches[1].clientX,
+                e.touches[0].clientY - e.touches[1].clientY
+            );
+            const midX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+            const midY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+
+            camDist -= (dist - lastPinchDist) * 0.02;
+            panCamera(midX - lastMidX, midY - lastMidY);
+
+            lastPinchDist = dist;
+            lastMidX = midX;
+            lastMidY = midY;
+        }
+    }, { passive: true });
+
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function showToast(msg) {
+        const toast = document.getElementById('toast');
+        toast.textContent = msg;
+        toast.classList.remove('opacity-0');
+        setTimeout(() => toast.classList.add('opacity-0'), 2200);
+    }
+
+    function exportToOBJ() {
+        if (!lastExportData) return;
+        let obj = '# Stylized Procedural Bush OBJ\n';
+        let vertOffset = 1;
+
+        function appendGeometry(geo, name, matrix = null) {
+            if (!geo) return;
+            obj += `\no ${name}\n`;
+            const pos = geo.attributes.position;
+            const norm = geo.attributes.normal;
+            const uv = geo.attributes.uv;
+            const v = new THREE.Vector3();
+            const n = new THREE.Vector3();
+            const normalMatrix = matrix ? new THREE.Matrix3().getNormalMatrix(matrix) : null;
+
+            for (let i = 0; i < pos.count; i++) {
+                v.fromBufferAttribute(pos, i);
+                if (matrix) v.applyMatrix4(matrix);
+                obj += `v ${v.x.toFixed(4)} ${v.y.toFixed(4)} ${v.z.toFixed(4)}\n`;
+            }
+            if (uv) {
+                for (let i = 0; i < uv.count; i++) {
+                    obj += `vt ${uv.getX(i).toFixed(4)} ${uv.getY(i).toFixed(4)}\n`;
+                }
+            }
+            if (norm) {
+                for (let i = 0; i < norm.count; i++) {
+                    n.fromBufferAttribute(norm, i);
+                    if (normalMatrix) n.applyMatrix3(normalMatrix).normalize();
+                    obj += `vn ${n.x.toFixed(4)} ${n.y.toFixed(4)} ${n.z.toFixed(4)}\n`;
+                }
+            }
+
+            if (geo.index) {
+                const idx = geo.index.array;
+                for (let i = 0; i < idx.length; i += 3) {
+                    const a = idx[i] + vertOffset;
+                    const b = idx[i + 1] + vertOffset;
+                    const c = idx[i + 2] + vertOffset;
+                    obj += `f ${a}/${a}/${a} ${b}/${b}/${b} ${c}/${c}/${c}\n`;
+                }
+            } else {
+                for (let i = 0; i < pos.count; i += 3) {
+                    const a = i + vertOffset;
+                    const b = i + 1 + vertOffset;
+                    const c = i + 2 + vertOffset;
+                    obj += `f ${a}/${a}/${a} ${b}/${b}/${b} ${c}/${c}/${c}\n`;
+                }
+            }
+            vertOffset += pos.count;
+        }
+
+        appendGeometry(lastExportData.mergedStemGeo, 'WoodyStems');
+        appendGeometry(lastExportData.mergedDomeGeo, 'BushDomes');
+
+        const m = new THREE.Matrix4();
+        [
+            [lastExportData.surfaceInstanced, 'SurfaceLeaf'],
+            [lastExportData.twigInstanced, 'FrondOrTwig'],
+            [lastExportData.extraInstanced, 'BerryOrFlower']
+        ].forEach(([inst, prefix]) => {
+            if (!inst) return;
+            for (let i = 0; i < inst.count; i++) {
+                inst.getMatrixAt(i, m);
+                appendGeometry(inst.geometry, `${prefix}_${i}`, m);
+            }
+        });
+
+        const blob = new Blob([obj], { type: 'text/plain' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `stylized_bush_${state.preset}_${state.seed}.obj`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('Çalı OBJ dosyası indirildi!');
+    }
+
+    function syncInputsFromState() {
+        const keys = ['seed', 'clumps', 'spread', 'height', 'domeDepth', 'texScale', 'fluff', 'stems', 'leafCards', 'cardScale', 'twigCards', 'twigScale', 'extras', 'detail', 'wind'];
+        keys.forEach(k => {
+            const inp = document.getElementById('inp-' + k);
+            const val = document.getElementById('val-' + k);
+            if (inp) inp.value = state[k];
+            if (val) val.textContent = state[k];
+        });
+        document.getElementById('color-top').value = state.colorTop;
+        document.getElementById('color-bottom').value = state.colorBottom;
+        document.getElementById('color-stem').value = state.colorStem;
+        document.getElementById('color-extra').value = state.colorExtra;
+
+        document.querySelectorAll('.fmode-btn').forEach(btn => {
+            if (btn.dataset.foliagemode === state.foliageMode) {
+                btn.classList.remove('bg-slate-800', 'text-slate-300');
+                btn.classList.add('bg-emerald-600', 'text-white');
+            } else {
+                btn.classList.remove('bg-emerald-600', 'text-white');
+                btn.classList.add('bg-slate-800', 'text-slate-300');
+            }
+        });
+    }
+
+    function setupUI() {
+        const rangeKeys = ['seed', 'clumps', 'spread', 'height', 'domeDepth', 'texScale', 'fluff', 'stems', 'leafCards', 'cardScale', 'twigCards', 'twigScale', 'extras', 'detail', 'wind'];
+        rangeKeys.forEach(k => {
+            const inp = document.getElementById('inp-' + k);
+            inp.addEventListener('input', e => {
+                state[k] = parseFloat(e.target.value);
+                document.getElementById('val-' + k).textContent = state[k];
+                if (k === 'texScale') {
+                    paintDomeTexture(textures.domeCanvas, state.texScale);
+                    textures.domeTex.needsUpdate = true;
+                } else if (k !== 'wind') {
+                    regenerateScene();
+                }
+            });
+        });
+
+        [
+            ['top', 'colorTop'],
+            ['bottom', 'colorBottom'],
+            ['stem', 'colorStem'],
+            ['extra', 'colorExtra']
+        ].forEach(([idKey, stateKey]) => {
+            document.getElementById('color-' + idKey).addEventListener('input', e => {
+                state[stateKey] = e.target.value;
+                regenerateScene();
+            });
+        });
+
+        document.querySelectorAll('.preset-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.preset-btn').forEach(b => {
+                    b.classList.remove('bg-emerald-600', 'text-white');
+                    b.classList.add('bg-slate-800', 'text-slate-300');
+                });
+                btn.classList.remove('bg-slate-800', 'text-slate-300');
+                btn.classList.add('bg-emerald-600', 'text-white');
+
+                const p = btn.dataset.preset;
+                state.preset = p;
+                Object.assign(state, PRESETS[p]);
+                syncInputsFromState();
+                regenerateScene();
+            });
+        });
+
+        document.querySelectorAll('.fmode-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.foliageMode = btn.dataset.foliagemode;
+                syncInputsFromState();
+                regenerateScene();
+            });
+        });
+
+        document.getElementById('btn-wireframe').addEventListener('click', e => {
+            state.wireframe = !state.wireframe;
+            e.currentTarget.classList.toggle('border-emerald-400', state.wireframe);
+            e.currentTarget.classList.toggle('text-emerald-300', state.wireframe);
+            regenerateScene();
+        });
+
+        document.getElementById('btn-cluster').addEventListener('click', e => {
+            state.clusterMode = !state.clusterMode;
+            e.currentTarget.classList.toggle('border-emerald-400', state.clusterMode);
+            e.currentTarget.classList.toggle('text-emerald-300', state.clusterMode);
+            camDist = state.clusterMode ? 6.8 : 4.4;
+            updateCamera();
+            regenerateScene();
+        });
+
+        document.getElementById('btn-random').addEventListener('click', () => {
+            state.seed = Math.floor(Math.random() * 999) + 1;
+            state.clumps = Math.floor(3 + Math.random() * 6);
+            state.spread = +(1.0 + Math.random() * 1.1).toFixed(2);
+            state.height = +(0.7 + Math.random() * 0.9).toFixed(2);
+            syncInputsFromState();
+            regenerateScene();
+        });
+
+        const panel = document.getElementById('control-panel');
+        const openBtn = document.getElementById('open-panel');
+        document.getElementById('toggle-panel').addEventListener('click', () => {
+            panel.classList.add('hidden');
+            openBtn.classList.remove('hidden');
+        });
+        openBtn.addEventListener('click', () => {
+            panel.classList.remove('hidden');
+            openBtn.classList.add('hidden');
+        });
+
+        document.getElementById('btn-export-obj').addEventListener('click', exportToOBJ);
+
+        document.getElementById('btn-export-json').addEventListener('click', () => {
+            const jsonStr = JSON.stringify(state, null, 2);
+            const ta = document.createElement('textarea');
+            ta.value = jsonStr;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+            showToast('Çalı JSON parametreleri kopyalandı!');
+        });
+    }
+
+    function sampleWindField(worldX, worldZ, time, windStrength) {
+        const wave1 = Math.sin(time * 2.0 + worldX * 0.55 + worldZ * 0.42);
+        const wave2 = Math.cos(time * 2.8 - worldX * 0.38 + worldZ * 0.61) * 0.45;
+        const gust = (Math.sin(time * 0.85 + (worldX + worldZ) * 0.25) + 1.0) * 0.5;
+        const amp = windStrength * 0.038 * (0.65 + gust * 0.7);
+        return {
+            rotZ: (wave1 + wave2) * amp,
+            rotX: Math.cos(time * 1.75 + worldZ * 0.52 + worldX * 0.35) * amp * 0.85
+        };
+    }
+
+    let lastTime = performance.now();
+    let frameCount = 0;
+
+    function animate() {
+        requestAnimationFrame(animate);
+        const now = performance.now();
+        frameCount++;
+        if (now - lastTime >= 500) {
+            const fps = Math.round((frameCount * 1000) / (now - lastTime));
+            document.getElementById('stat-fps').textContent = fps;
+            frameCount = 0;
+            lastTime = now;
+        }
+
+        const t = now * 0.001;
+        if (state.wind > 0) {
+            for (let i = 0; i < activeBushes.length; i++) {
+                const bushObj = activeBushes[i];
+                const wx = bushObj.group.position.x;
+                const wz = bushObj.group.position.z;
+                const w = sampleWindField(wx, wz, t, state.wind);
+                bushObj.group.rotation.z = w.rotZ;
+                bushObj.group.rotation.x = w.rotX;
+            }
+        } else {
+            for (let i = 0; i < activeBushes.length; i++) {
+                activeBushes[i].group.rotation.z = 0;
+                activeBushes[i].group.rotation.x = 0;
+            }
+        }
+
+        renderer.render(scene, camera);
+    }
+
+    window.onload = function() {
+        setupUI();
+        regenerateScene();
+        animate();
+    };
+</script>
+</body>
+</html>
