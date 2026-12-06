@@ -22,6 +22,7 @@ import { createVoxelClouds } from './voxel_clouds.js';
 import { buildIslandCaveVoxelLevel } from './island_cave_voxel_level.js';
 import { buildForestLinearVoxelLevel } from './forest_linear_voxel_level.js';
 import { buildProceduralTree, TREE_PRESETS, updateProceduralTreeWind } from './procedural_tree.js';
+import { buildMushroomCluster, mergeMushroomPatches } from './procedural_mushroom.js';
 
 // ---- Accelerated raycasting ----
 // Measured, not assumed: the readout showed a 144fps spot and an 85fps spot
@@ -13780,17 +13781,33 @@ export function startGame(CharacterClass) {
     // renderer/camera, rather than cloning the model into a throwaway
     // scene - sidesteps any SkinnedMesh clone/rebind concerns entirely
     // since nothing is actually cloned.
+    // Shared by every icon generator below (player/enemy/compass/bag items) -
+    // a `new THREE.WebGLRenderer` is a whole extra GL context, each with its
+    // own shader compiles; this file used to open and immediately dispose
+    // one PER ICON (up to 8 over a session: player, enemy, compass, then
+    // flint/wood/stone/reed/mushroom). Besides the one-time cost of each
+    // (~17-25ms just to construct, measured directly), mobile browsers cap
+    // how many WebGL contexts can be live at once (commonly 8-16) and start
+    // force-losing the oldest ones past that - a real risk on a phone that
+    // desktop headroom hides. One reused renderer removes both: only ever
+    // one extra context, built once, just resized per icon.
+    let _iconRenderer = null;
+    function getIconRenderer(px) {
+        if (!_iconRenderer) {
+            _iconRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+            _iconRenderer.setClearColor(0x000000, 0);
+        }
+        _iconRenderer.setSize(px, px);
+        return _iconRenderer;
+    }
     function generatePlayerIcon() {
         if (!Viewer.scene) return;
-        const iconRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-        iconRenderer.setSize(96, 96);
-        iconRenderer.setClearColor(0x000000, 0);
+        const iconRenderer = getIconRenderer(96);
         const iconCamera = new THREE.PerspectiveCamera(40, 1, 0.1, 10);
         iconCamera.position.set(2.2, 1.8, 4.2);
         iconCamera.lookAt(0, 0.9, 0);
         iconRenderer.render(Viewer.scene, iconCamera);
         window.playerIconDataUrl = iconRenderer.domElement.toDataURL('image/png');
-        iconRenderer.dispose();
         // Straight after, off the same loaded model - so the two icons exist
         // or are missing together rather than one of them depending on a
         // second thing having happened.
@@ -13816,15 +13833,12 @@ export function startGame(CharacterClass) {
                 m.color.setHex(color);
             });
         });
-        const iconRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-        iconRenderer.setSize(96, 96);
-        iconRenderer.setClearColor(0x000000, 0);
+        const iconRenderer = getIconRenderer(96);
         const iconCamera = new THREE.PerspectiveCamera(40, 1, 0.1, 10);
         iconCamera.position.set(2.2, 1.8, 4.2);
         iconCamera.lookAt(0, 0.9, 0);
         iconRenderer.render(Viewer.scene, iconCamera);
         window.enemyIconDataUrl = iconRenderer.domElement.toDataURL('image/png');
-        iconRenderer.dispose();
         restore.forEach(([m, hex]) => m.color.setHex(hex));
     }
     function openViewer() {
@@ -13929,9 +13943,7 @@ export function startGame(CharacterClass) {
         iconCamera.position.set(center.x + maxDim * 1.2, center.y + maxDim, center.z + maxDim * 1.8);
         iconCamera.lookAt(center);
         const RENDER_PX = 256; // bigger than the displayed size so the crop below still lands on a sharp image
-        const iconRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-        iconRenderer.setSize(RENDER_PX, RENDER_PX);
-        iconRenderer.setClearColor(0x000000, 0);
+        const iconRenderer = getIconRenderer(RENDER_PX);
         iconRenderer.render(iconScene, iconCamera);
         // Crop to the object's actual opaque pixels. The camera above frames
         // the object generously (and the object need not be square), so the
@@ -13967,10 +13979,73 @@ export function startGame(CharacterClass) {
             dataUrl = iconRenderer.domElement.toDataURL('image/png'); // fully transparent render - nothing to crop to
         }
         onDone(dataUrl);
-        iconRenderer.dispose();
         if (prevParent) prevParent.add(object); else iconScene.remove(object);
     }
     const viewerLabelEl = document.getElementById('viewer-label');
+    const viewerItemPrevEl = document.getElementById('viewer-item-prev');
+    const viewerItemNextEl = document.getElementById('viewer-item-next');
+    // Kaan: "itemleri viewera koy" - the Items tab used to hold only the
+    // Compass (loadCompassObject above); this adds the Bag's own
+    // collectibles as further pages, with prev/next to step between them -
+    // the paging this file's own intro comment said every category left out
+    // because each one only ever held a single entry so far.
+    const VIEWER_ITEM_DEFS = [
+        { id: 'compass', label: 'Compass' },
+        { id: 'flint', label: 'Flint' },
+        { id: 'wood', label: 'Wood' },
+        { id: 'stone', label: 'Stone' },
+        { id: 'reed', label: 'Reed' },
+        { id: 'mushroom', label: 'Mushroom' },
+    ];
+    let _viewerItemIndex = 0;
+    const _viewerItemModels = {};
+    // RESOURCE_PICKUP_GEO/resourcePickupMats and BAG_ITEMS are declared
+    // further down this same closure (forward reference, same as
+    // spawnShiitakePatches calling buildMushroomCluster below its own
+    // definition) - safe because this only ever runs from a click, long
+    // after the whole closure has finished setting up.
+    function buildViewerItemModel(id, onReady) {
+        if (_viewerItemModels[id]) { onReady(_viewerItemModels[id]); return; }
+        if (id === 'compass') { loadCompassObject(obj => { _viewerItemModels.compass = obj; onReady(obj); }); return; }
+        if (id === 'reed') {
+            if (!reedModel) { setTimeout(() => buildViewerItemModel(id, onReady), 300); return; }
+            const m = reedModel.clone(true);
+            _viewerItemModels.reed = m; onReady(m); return;
+        }
+        if (id === 'mushroom') {
+            // Kaan: "oyunda ultra lowpoly mantarları kullanacaktık" - the
+            // forest decoration (spawnShiitakePatches) uses
+            // MUSHROOM_DEFAULTS.polyLevel (ultraLow) unchanged; this one
+            // close-up view (Viewer tab + the bag icon built from it) is the
+            // only place that gets the one-tier-up 'low' bump he asked for.
+            const { group } = buildMushroomCluster({ presetName: 'shiitake', count: 1, overrides: { polyLevel: 'low' } });
+            _viewerItemModels.mushroom = group; onReady(group); return;
+        }
+        // flint/wood/stone: the same placeholder primitive the ground pickup uses.
+        const m = new THREE.Mesh(RESOURCE_PICKUP_GEO[id], resourcePickupMats[id]);
+        _viewerItemModels[id] = m; onReady(m);
+    }
+    function showViewerItem(idx) {
+        _viewerItemIndex = ((idx % VIEWER_ITEM_DEFS.length) + VIEWER_ITEM_DEFS.length) % VIEWER_ITEM_DEFS.length;
+        const def = VIEWER_ITEM_DEFS[_viewerItemIndex];
+        Object.values(_viewerItemModels).forEach(m => { if (m) m.visible = false; });
+        if (viewerLabelEl) viewerLabelEl.textContent = def.label;
+        buildViewerItemModel(def.id, obj => {
+            // Tab or page may have moved on while this was (lazily) loading.
+            if (Viewer.category !== 'items' || VIEWER_ITEM_DEFS[_viewerItemIndex] !== def) return;
+            if (obj.parent !== Viewer.scene) Viewer.scene.add(obj);
+            obj.visible = true;
+            const box = new THREE.Box3().setFromObject(obj);
+            const size = new THREE.Vector3(); box.getSize(size);
+            const center = new THREE.Vector3(); box.getCenter(center);
+            const maxDim = Math.max(size.x, size.y, size.z) || 1;
+            Viewer.camera.position.set(center.x + maxDim * 1.5, center.y + maxDim * 1.2, center.z + maxDim * 2.2);
+            Viewer.controls.target.copy(center);
+            Viewer.controls.update();
+        });
+    }
+    if (viewerItemPrevEl) viewerItemPrevEl.addEventListener('click', () => showViewerItem(_viewerItemIndex - 1));
+    if (viewerItemNextEl) viewerItemNextEl.addEventListener('click', () => showViewerItem(_viewerItemIndex + 1));
     function frameViewerGroup() {
         const distanceScale = Math.max(1, 0.82 / Viewer.camera.aspect);
         Viewer.camera.position.set(3.8 * distanceScale, 0.9 + 1.1 * distanceScale, 6.5 * distanceScale);
@@ -13988,7 +14063,9 @@ export function startGame(CharacterClass) {
         if (Viewer.playerModel) Viewer.playerModel.visible = cat === 'player';
         if (Viewer.companionGroup) Viewer.companionGroup.visible = cat === 'companions';
         if (Viewer.enemyGroup) Viewer.enemyGroup.visible = cat === 'enemies';
-        if (compassObjectModel) compassObjectModel.visible = cat === 'items';
+        Object.values(_viewerItemModels).forEach(m => { if (m) m.visible = false; });
+        if (viewerItemPrevEl) viewerItemPrevEl.style.display = cat === 'items' ? 'inline-block' : 'none';
+        if (viewerItemNextEl) viewerItemNextEl.style.display = cat === 'items' ? 'inline-block' : 'none';
 
         if (cat === 'player') {
             if (viewerLabelEl) viewerLabelEl.textContent = 'Player';
@@ -14001,18 +14078,7 @@ export function startGame(CharacterClass) {
             if (viewerLabelEl) viewerLabelEl.textContent = 'Enemies';
             frameViewerGroup();
         } else {
-            if (viewerLabelEl) viewerLabelEl.textContent = 'Items';
-            loadCompassObject(obj => {
-                if (Viewer.category !== 'items') return; // tab may have been switched away while this was loading
-                if (obj.parent !== Viewer.scene) Viewer.scene.add(obj);
-                obj.visible = true;
-                const box = new THREE.Box3().setFromObject(obj);
-                const size = new THREE.Vector3(); box.getSize(size);
-                const center = new THREE.Vector3(); box.getCenter(center);
-                const maxDim = Math.max(size.x, size.y, size.z) || 1;
-                Viewer.camera.position.set(center.x + maxDim * 1.5, center.y + maxDim * 1.2, center.z + maxDim * 2.2);
-                Viewer.controls.target.copy(center);
-            });
+            showViewerItem(_viewerItemIndex);
         }
         Viewer.controls.update();
     }
@@ -17059,6 +17125,10 @@ export function startGame(CharacterClass) {
                 treeGroup.position.set(x, y, z);
                 treeGroup.rotation.y = Math.random() * Math.PI * 2;
                 treeGroup.scale.setScalar(scale);
+                // Read by spawnShiitakePatches below - shiitake grows on
+                // oak/chestnut hardwood, so mushroom patches only anchor to
+                // trees tagged 'oak' here.
+                treeGroup.userData.presetName = presetName;
                 // Kaan: "climb için gereken teçhizatı da eski ağaçlarla
                 // kurabilir misin? gövde kubbe yaprak biliyor o hep" / "ağacın
                 // kubbesinin üstüne çıkamadım" - the real Tree.glb has THREE
@@ -17149,6 +17219,151 @@ export function startGame(CharacterClass) {
             const basePreset = TREE_PRESETS[presetName];
             const clumpSize = Math.min(budget - placed, CLUMP_MIN + Math.floor(Math.random() * (CLUMP_MAX - CLUMP_MIN + 1)));
             placeClumpMembers(anchor, presetName, basePreset, clumpSize);
+        }
+
+        // Run after the trees above exist (not just scheduled) - this
+        // function's own setTimeout retry above means _proceduralTreeDecor
+        // may still be empty if called from outside right after it returns.
+        spawnShiitakePatches();
+    }
+
+    // ---- Shiitake mushrooms (Trees/3d_mantar_olu_turucu.html, shiitake-only
+    // port in procedural_mushroom.js) ----
+    // Kaan: "oyuna ve menüye bi kaç tip mantar ekleyeceğiz", scoped down to
+    // "şimdilik sadece şitakeyi alalım", placed "öbek olarak ve tek tek koy"
+    // (both as clusters and as single mushrooms). Shiitake is named after
+    // "shii", a Japanese oak, and is traditionally grown on oak/chestnut
+    // hardwood logs - so patches only anchor near this forest's own 'oak'
+    // procedural trees (tagged above in placeClumpMembers), never scattered
+    // freely. Visual decoration only, same scope as the tree experiment
+    // above - no collidables, no Bag/Craft entry (Kaan: "Sadece orman
+    // dekoru").
+    //
+    // The generator's own raw units read as real-world cm, not metres (its
+    // PRESETS comment: "~9 cm ile ~26 cm arası" cap size across all 10
+    // presets) - the trees and the rest of the level are metres (an oak
+    // trunk radius of 0.30 is a real 30cm-radius trunk), so a shiitake
+    // built at its raw capRadius/stemHeight would come out metres across.
+    // Scaling the whole group by ~0.07 turns "capRadius 1.22" into an
+    // actual ~17cm-wide mushroom cap next to that oak - headless-measured
+    // as correctly small next to the character, not "too big". But Kaan
+    // twice reported not being able to spot them at all during real play,
+    // so true-to-life realism is losing to "a decoration nobody notices".
+    // Doubled to ~34cm, then Kaan asked for another 2x on top of that
+    // ("çok ufak olmuşlar, 2 kat falan büyüt") - ~68cm cap now, a stylized
+    // forest-decoration size rather than a literal one.
+    window.mushroomWorldScale = 0.28;
+    let _mushroomDecor = [];
+    let _mushroomShadersWarmed = false;
+    // Same fix as warmCampfireShaders a bit below (search its own comment for
+    // the full story): draw the REAL merged object for two frames, offset
+    // under the ground where it's hidden, so its materials' shaders compile
+    // NOW instead of the first time the camera actually sees a mushroom mid-
+    // play. Headless-profiled this directly - frame time was flat (~9-11ms)
+    // right up until the exact frame a mushroom patch first entered view,
+    // which spiked to 85ms - a dead match for Kaan's "mantarları görünce 125
+    // falan oluyor". renderer.compile() isn't used here either, for the same
+    // reason noted there: it doesn't build the programs the game's real
+    // render path (its own target/lights/post effects) actually uses. Every
+    // forest mushroom shares the same cached materials and the same baked
+    // template geometry (same preset, same fixed template seed - see
+    // getBakedTemplate in procedural_mushroom.js), so warming the FIRST
+    // patch built covers every other mushroom in the level too.
+    function warmMushroomShaders(merged) {
+        if (_mushroomShadersWarmed) return;
+        _mushroomShadersWarmed = true;
+        merged.position.y -= 4;
+        requestAnimationFrame(() => requestAnimationFrame(() => { merged.position.y += 4; }));
+    }
+    function clearMushroomPatches() {
+        _mushroomDecor.forEach(g => {
+            levelGroup.remove(g);
+            g.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+        });
+        _mushroomDecor = [];
+        _resourcePickups = _resourcePickups.filter(item => item.kind !== 'mushroom');
+    }
+    function spawnShiitakePatches() {
+        if (currentLevel !== 'local_forest_linear_voxel') return;
+        clearMushroomPatches();
+        const mesh = voxelMeshBuilder.getMesh();
+        if (!mesh) return;
+        const oaks = _proceduralTreeDecor.filter(g => g.userData.presetName === 'oak');
+        if (!oaks.length) return;
+
+        const box = new THREE.Box3().setFromObject(mesh);
+        function groundHeightAt(x, z) {
+            rayDown.set(_tempVec1.set(x, box.max.y + 5, z), _downVec);
+            const hits = rayDown.intersectObject(mesh, true);
+            return (hits.length && hits[0].face) ? hits[0].point.y : null;
+        }
+
+        // Each patch merges its own mushrooms into ~4-5 meshes (still folds
+        // away the per-mushroom draw-call cost within one clump - the 815
+        // draw-call/56-patch measurement that motivated mergeMushroomPatches
+        // was with every patch's every mesh added separately) but patches are
+        // no longer merged WITH EACH OTHER - a handful of patches per level is
+        // nowhere near that cost, and Kaan asked for them to be collectible
+        // ("toplayabilir miyiz mantarları?"), which means walking up to ONE
+        // clump has to be able to remove just that clump.
+        let seedCursor = 0;
+        function trySpawnPatchAt(oak) {
+            const ang = Math.random() * Math.PI * 2;
+            const dist = 0.55 + Math.random() * 0.75;
+            const ox = oak.position.x + Math.cos(ang) * dist;
+            const oz = oak.position.z + Math.sin(ang) * dist;
+            const oy = groundHeightAt(ox, oz);
+            if (oy === null) return false;
+
+            // Roughly half clusters, half single mushrooms.
+            const isCluster = Math.random() < 0.6;
+            const count = isCluster ? (2 + Math.floor(Math.random() * 3)) : 1;
+            const patch = buildMushroomCluster({
+                presetName: 'shiitake',
+                count,
+                seedOffset: seedCursor++,
+                maxSpread: 3.2 // raw generator units - see mushroomWorldScale comment above
+            });
+            patch.group.position.set(ox, oy, oz);
+            patch.group.rotation.y = Math.random() * Math.PI * 2;
+            patch.group.scale.setScalar(window.mushroomWorldScale * (0.85 + Math.random() * 0.35));
+
+            const merged = mergeMushroomPatches([patch]);
+            merged.userData.isMushroomPatch = true;
+            levelGroup.add(merged);
+            _mushroomDecor.push(merged);
+            warmMushroomShaders(merged);
+
+            // Pickup detection/take-walk (tickResourcePickups) reads
+            // item.mesh.position directly, which the merged group can't give
+            // it - mergeMushroomPatches bakes each mesh's matrixWorld into
+            // the geometry so several instances can share one draw call, so
+            // the group itself stays at the origin. A plain marker at the
+            // patch's real anchor stands in for it; mushroomRenderGroup links
+            // back to what actually has to be removed/outlined for it.
+            const marker = new THREE.Object3D();
+            marker.position.set(ox, oy, oz);
+            marker.userData.mushroomRenderGroup = merged;
+            levelGroup.add(marker);
+            _mushroomDecor.push(marker);
+            _resourcePickups.push({ mesh: marker, kind: 'mushroom' });
+            return true;
+        }
+
+        // Not every oak gets a patch - a shiitake log is meant to be a find,
+        // not a given on every trunk - but with few oaks in a level, pure
+        // chance can just as easily land on zero every single time (3 oaks
+        // at the default 0.55 chance each: ~9% of forests would show no
+        // mushroom at all). Guarantee at least one patch if the level has
+        // any oak to hang it on, instead of leaving it to the dice.
+        let placedAny = false;
+        oaks.forEach(oak => {
+            if (Math.random() > (window.shiitakeOakChance ?? 0.55)) return;
+            if (trySpawnPatchAt(oak)) placedAny = true;
+        });
+        if (!placedAny) {
+            const shuffled = [...oaks].sort(() => Math.random() - 0.5);
+            for (const oak of shuffled) { if (trySpawnPatchAt(oak)) break; }
         }
     }
 
@@ -17300,13 +17515,11 @@ export function startGame(CharacterClass) {
     // the one shape that still read as small next to the others.
     const RESOURCE_PICKUP_GEO = {
         flint: new THREE.ConeGeometry(0.3, 0.68, 5),
-        grass: new THREE.IcosahedronGeometry(0.52, 0),
         wood: new THREE.CylinderGeometry(0.26, 0.29, 1.3, 6),
         stone: new THREE.DodecahedronGeometry(0.44, 0),
     };
-    RESOURCE_PICKUP_GEO.grass.scale(1, 0.5, 1);   // a squat tuft, not a ball
     RESOURCE_PICKUP_GEO.wood.rotateZ(Math.PI / 2); // a log lying flat, not standing
-    const RESOURCE_PICKUP_COLOR = { flint: 0x46484f, grass: 0x5aa03c, wood: 0x8c5a32, stone: 0x8c8c8c };
+    const RESOURCE_PICKUP_COLOR = { flint: 0x46484f, wood: 0x8c5a32, stone: 0x8c8c8c };
     const resourcePickupMats = {};
     // How far above the raycast's ground point each kind's ORIGIN has to
     // sit so its underside rests on the ground rather than half-burying it -
@@ -17319,7 +17532,10 @@ export function startGame(CharacterClass) {
         RESOURCE_PICKUP_GEO[kind].computeBoundingBox();
         RESOURCE_PICKUP_OFFSET[kind] = -RESOURCE_PICKUP_GEO[kind].boundingBox.min.y;
     });
-    const RESOURCE_KINDS = ['flint', 'grass', 'wood', 'stone'];
+    // Kaan: "Grass toplama olmasın" - grass dropped as a collectible kind,
+    // both here (walk-up pickups) and from the Rock/Grass dig-yield branch
+    // in performDig (see cubeSoundName === 'Grass' there, now stone-only).
+    const RESOURCE_KINDS = ['flint', 'wood', 'stone'];
     window.forestResourceBudgetPerKind = 10;
     const RESOURCE_PICKUP_MIN_GAP = 1.0;
     const RESOURCE_PICKUP_TRIES = 300;
@@ -17396,10 +17612,24 @@ export function startGame(CharacterClass) {
                     inventory[item.kind]++;
                     bagChanged();
                     levelGroup.remove(item.mesh);
+                    // Mushroom pickups are an invisible marker at the patch's
+                    // anchor point (see spawnShiitakePatches) - the actual
+                    // rendered clump is a separate, merged-for-draw-calls
+                    // group linked via userData, so taking one has to remove
+                    // and dispose that too, not just the marker.
+                    const rg = item.mesh.userData && item.mesh.userData.mushroomRenderGroup;
+                    if (rg) {
+                        levelGroup.remove(rg);
+                        rg.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+                        const rgIdx = _mushroomDecor.indexOf(rg);
+                        if (rgIdx >= 0) _mushroomDecor.splice(rgIdx, 1);
+                        const markerIdx = _mushroomDecor.indexOf(item.mesh);
+                        if (markerIdx >= 0) _mushroomDecor.splice(markerIdx, 1);
+                    }
                     const idx = _resourcePickups.indexOf(item);
                     if (idx >= 0) _resourcePickups.splice(idx, 1);
                     const bagEntry = BAG_ITEMS.find(b => b.kind === item.kind);
-                    addNotificationToast('+1 ' + (bagEntry ? bagEntry.label : item.kind.toUpperCase()));
+                    addNotificationToast('+1 ' + (bagEntry ? bagEntry.label : item.kind.toUpperCase()), _itemIconCache[item.kind]);
                 }
             }
             return;
@@ -18810,6 +19040,69 @@ export function startGame(CharacterClass) {
             light.position.y += (fire.userData.lightY ?? 0.55) * fire.scale.y;
             light.intensity = 2.6 * (0.82 + 0.1 * Math.sin(t * 13 + seed) + 0.08 * Math.sin(t * 29.7 + seed) + 0.06 * Math.sin(t * 7.3 + seed));
         }
+    }
+    // Kaan: "ateşe odun eklemezsek sönsün" - a placed fire burns through its
+    // own fuel unattended and goes dark; ADD WOOD below tops it back up.
+    // Only PLACED fires carry fuel (mesh.userData.fuel set in
+    // placeBuildObject) - warmCampfireShaders' throwaway warm-up fire and
+    // any other makeCampfire() caller is left alone.
+    const CAMPFIRE_FUEL_START = 90;    // seconds a freshly-placed fire burns on its own
+    const CAMPFIRE_FUEL_MAX = 180;     // cap - stacking wood can't bank fuel forever
+    const CAMPFIRE_FUEL_PER_WOOD = 45;
+    const CAMPFIRE_ADD_WOOD_RANGE = 2.5;
+    function getFlameMeshes(root) {
+        const out = [];
+        root.traverse(c => { if (c.isMesh && c.material === _campfireFlameMat) out.push(c); });
+        return out;
+    }
+    function extinguishFire(mesh) {
+        mesh.userData.lit = false;
+        (mesh.userData.flameMeshes || getFlameMeshes(mesh)).forEach(f => { f.visible = false; });
+        _campfires.delete(mesh);
+    }
+    function relightFire(mesh) {
+        mesh.userData.lit = true;
+        (mesh.userData.flameMeshes || getFlameMeshes(mesh)).forEach(f => { f.visible = true; });
+        _campfires.add(mesh);
+    }
+    const addWoodBtn = document.getElementById('add-wood-btn');
+    let _nearestFireForWood = null;
+    // Burns down every placed fire's fuel and finds whichever one (if any,
+    // in range and not already topped off) ADD WOOD would refuel right now.
+    function tickCampfireFuel(delta) {
+        let bestD = CAMPFIRE_ADD_WOOD_RANGE, foundEntry = null;
+        const p = char.group.position;
+        for (const entry of _placedBuildObjects) {
+            if (entry.kind !== 'campfire' && entry.kind !== 'torch') continue;
+            const mesh = entry.mesh;
+            if (mesh.userData.fuel === undefined) continue;
+            if (mesh.userData.lit) {
+                mesh.userData.fuel -= delta;
+                if (mesh.userData.fuel <= 0) { mesh.userData.fuel = 0; extinguishFire(mesh); }
+            }
+            if (mesh.userData.fuel < CAMPFIRE_FUEL_MAX) {
+                const d = mesh.position.distanceTo(p);
+                if (d < bestD) { bestD = d; foundEntry = entry; }
+            }
+        }
+        _nearestFireForWood = foundEntry;
+        if (addWoodBtn) {
+            const show = foundEntry && inventory.wood > 0
+                && !(window.isCarryingObj || window.isCarryStarting || buildPlacingMode || voxelEditMode);
+            addWoodBtn.style.display = show ? 'flex' : 'none';
+        }
+    }
+    function addWoodToNearestFire() {
+        if (!_nearestFireForWood || inventory.wood <= 0) return;
+        const mesh = _nearestFireForWood.mesh;
+        inventory.wood--;
+        mesh.userData.fuel = Math.min(CAMPFIRE_FUEL_MAX, (mesh.userData.fuel || 0) + CAMPFIRE_FUEL_PER_WOOD);
+        if (!mesh.userData.lit) relightFire(mesh);
+        bagChanged();
+    }
+    if (addWoodBtn) {
+        ['pointerdown', 'touchstart', 'mousedown'].forEach(n => addWoodBtn.addEventListener(n, e => e.stopPropagation()));
+        addWoodBtn.addEventListener('click', e => { e.stopPropagation(); addWoodToNearestFire(); });
     }
     let _campfireWarm = false;
     function warmCampfireShaders() {
@@ -24418,10 +24711,14 @@ export function startGame(CharacterClass) {
         buildRunStartAnchor = null;
         buildRunStartPost = null;
     }
+    // Kaan's own screenshot (2026-12-06) made the new default - keep this and
+    // the <input>/<select> markup's own value/checked attributes in sync by
+    // hand, since this literal is what the clouds actually render with on
+    // load, not whatever the DOM happens to show.
     const cloudSettings = {
-        resolution: 0.5, steps: 18, count: 7, spread: 1, density: 1.35,
+        resolution: 0.75, steps: 10, count: 12, spread: 0.95, density: 1.35,
         coverage: 0.56, scatter: 1.25, sunAngle: 215, size: 1.25, wind: 1,
-        scattering: true, shadows: false, dither: false, box: false, style: 0
+        scattering: true, shadows: true, dither: true, box: false, style: 0
     };
     const cloudSliders = [
         ['resolution', value => `${Math.round(value * 100)}%`],
@@ -25797,8 +26094,10 @@ export function startGame(CharacterClass) {
         // ground at anything but a dead-center snap.
         { kind: 'fence', label: 'FENCE', liftY: 0,   make: () => makeFallbackFence() },
         { kind: 'jar',   label: 'JAR',   liftY: 0.5, make: () => jarTemplate ? jarTemplate.clone() : makeFallbackJar() },
-        { kind: 'campfire', label: 'FIRE', liftY: 0, make: () => makeCampfire() },
-        { kind: 'torch', label: 'TORCH', liftY: 0, make: () => makeTorch() },
+        // craftedKind: unlike fence/jar these aren't free - see CRAFT_RECIPES
+        // and placeBuildObject's crafted-charge check further down.
+        { kind: 'campfire', label: 'FIRE', liftY: 0, make: () => makeCampfire(), craftedKind: 'campfire' },
+        { kind: 'torch', label: 'TORCH', liftY: 0, make: () => makeTorch(), craftedKind: 'torch' },
     ];
     // Every point worth snapping an object to on the voxel's TOP face
     // only - its own center, its 4 side-edge midpoints, its 4 corners.
@@ -26094,6 +26393,15 @@ export function startGame(CharacterClass) {
     function placeBuildObject() {
         if (!buildTargetPoint) return;
         const entry = PLACE_OBJECTS[buildObjectIdx];
+        // Kaan: "Bag içinde Craft sekmesi de olsun ... bunları topladığımız
+        // recourcelarla yapıyoruz" - FIRE/TORCH are crafted (see
+        // CRAFT_RECIPES/crafted below), not free like fence/jar. One craft
+        // charge is spent per placement; refuse silently (bag pulses, same
+        // as a failed craft) rather than place something nothing was paid for.
+        if (entry.craftedKind && !(crafted[entry.craftedKind] > 0)) {
+            if (bagBtn) { bagBtn.classList.add('pulse'); clearTimeout(_bagPulse); _bagPulse = setTimeout(() => bagBtn.classList.remove('pulse'), 250); }
+            return;
+        }
         const rotY = buildFinalRotationY();
         const mesh = entry.make();
         mesh.position.copy(buildTargetPoint);
@@ -26102,7 +26410,13 @@ export function startGame(CharacterClass) {
         levelGroup.add(mesh);
         collidables.push(mesh);
         let carryEntry = null;
-        if (entry.kind === 'campfire' || entry.kind === 'torch') _campfires.add(mesh);
+        if (entry.kind === 'campfire' || entry.kind === 'torch') {
+            mesh.userData.lit = true;
+            mesh.userData.fuel = CAMPFIRE_FUEL_START;
+            mesh.userData.flameMeshes = getFlameMeshes(mesh);
+            _campfires.add(mesh);
+        }
+        if (entry.craftedKind) { crafted[entry.craftedKind]--; bagChanged(); }
         if (entry.kind === 'jar') {
             mesh.userData.isCarryable = true;
             mesh.userData.isJar = true;
@@ -26687,9 +27001,10 @@ export function startGame(CharacterClass) {
     const placeArrowLeftEl = document.getElementById('place-btn-arrow-left');
     const placeArrowRightEl = document.getElementById('place-btn-arrow-right');
     // ---- Bag (inventory) ----
-    // Items, not blocks: blocks (ADD) and B's objects are free. Digging a
-    // stone cube gives STONE, digging a grass-topped soil cube gives GRASS.
-    // In Forest linear (voxel), FLINT/GRASS/WOOD/STONE also exist as walk-up
+    // Items, not blocks: blocks (ADD) and the free half of B's objects
+    // (fence, jar) cost nothing. Digging a stone cube gives STONE (Kaan:
+    // "Grass toplama olmasın" - the old grass-topped-soil yield is gone).
+    // In Forest linear (voxel), FLINT/WOOD/STONE also exist as walk-up
     // pickups scattered across the level (scatterForestResourcePickups) -
     // that level has no rock voxels at all, so it is also WOOD and FLINT's
     // only source anywhere. REED is a walk-up pickup only, scattered along
@@ -26698,27 +27013,96 @@ export function startGame(CharacterClass) {
     // are item models/icons.
     const BAG_ITEMS = [
         { kind: 'flint', label: 'FLINT', bg: 'rgba(70, 72, 80, 0.9)' },
-        { kind: 'grass', label: 'GRASS', bg: 'rgba(90, 160, 60, 0.9)' },
         { kind: 'wood', label: 'WOOD', bg: 'rgba(140, 90, 50, 0.9)' },
         { kind: 'stone', label: 'STONE', bg: 'rgba(140, 140, 140, 0.9)' },
         { kind: 'reed', label: 'REED', bg: 'rgba(180, 200, 110, 0.9)' },
+        { kind: 'mushroom', label: 'MUSHROOM', bg: 'rgba(150, 95, 60, 0.9)' },
     ];
-    const inventory = { flint: 0, grass: 0, wood: 0, stone: 0, reed: 0 };
+    const inventory = { flint: 0, wood: 0, stone: 0, reed: 0, mushroom: 0 };
     window.ppInventory = inventory;
+    // Kaan: "Bag içinde Craft sekmesi de olsun. Orda camp fire ve torch
+    // olsun. pickaxe olsun. bunları topladığımız recourcelarla yapıyoruz." -
+    // FIRE/TORCH move off the free BUILD grid onto here (placeBuildObject
+    // spends one charge per placement, see craftedKind there). PICKAXE
+    // isn't a placed object - crafting one is what turns mine mode on at
+    // all (see the mineBtn visibility check, which also requires this on
+    // the forest level only - the other voxel levels have no walk-up
+    // resources to craft one WITH, so gating mining there would be a
+    // softlock).
+    const CRAFT_RECIPES = [
+        { kind: 'campfire', label: 'FIRE', bg: 'rgba(200, 110, 40, 0.9)', cost: { wood: 3, stone: 2 } },
+        { kind: 'torch', label: 'TORCH', bg: 'rgba(210, 150, 60, 0.9)', cost: { wood: 1, flint: 1 } },
+        { kind: 'pickaxe', label: 'PICKAXE', bg: 'rgba(140, 140, 150, 0.9)', cost: { stone: 2, flint: 1 } },
+    ];
+    const crafted = { campfire: 0, torch: 0, pickaxe: 0 };
+    window.ppCrafted = crafted;
+    function canAffordCraft(recipe) {
+        return Object.keys(recipe.cost).every(k => inventory[k] >= recipe.cost[k]);
+    }
+    function craftCostText(recipe) {
+        return Object.keys(recipe.cost).map(k => `${recipe.cost[k]}${k.charAt(0).toUpperCase()}`).join(' ');
+    }
+    // Kaan: "icon yapabilir miyiz viewerdaki görüşlerden?" - the bag's own
+    // swatches were flat placeholder colors (see BAG_ITEMS' own comment:
+    // "until there are item models/icons"). buildViewerItemModel/
+    // generateIconFromObject already exist for the Viewer's Items tab and
+    // the compass/player icons - reusing them here turns each swatch into a
+    // real rendered icon instead, generated lazily the first time the bag
+    // is opened and swapped in (via renderBag()) once ready, same
+    // fallback-to-placeholder-until-ready shape as compassIconDataUrl.
+    const _itemIconCache = {};
+    const _itemIconPending = {};
+    function ensureItemIcon(kind) {
+        if (_itemIconCache[kind] || _itemIconPending[kind]) return;
+        _itemIconPending[kind] = true;
+        buildViewerItemModel(kind, obj => {
+            generateIconFromObject(obj, url => {
+                _itemIconCache[kind] = url;
+                _itemIconPending[kind] = false;
+                renderBag();
+            });
+        });
+    }
     const bagBtn = document.getElementById('bag-btn');
     const bagPanel = document.getElementById('bag-panel');
     let _bagOpen = false;
+    // Kaan: "Bagde build kısmını toggle yapabilelim" - collapsed state is
+    // session-only (like _bagOpen itself), not persisted.
+    let _bagBuildOpen = true;
+    function craftItem(kind) {
+        const recipe = CRAFT_RECIPES.find(r => r.kind === kind);
+        if (!recipe || !canAffordCraft(recipe)) { bagChanged(); return; }
+        Object.keys(recipe.cost).forEach(k => { inventory[k] -= recipe.cost[k]; });
+        crafted[kind] = (crafted[kind] || 0) + 1;
+        bagChanged();
+    }
     function renderBag() {
         if (!bagPanel || !_bagOpen) return;
-        const cell = (bg, label, count) =>
-            `<div class="bag-cell"><div class="bag-swatch" style="background:${bg}"></div>` +
+        const cell = (bg, label, count, iconUrl) =>
+            `<div class="bag-cell"><div class="bag-swatch" style="background:${bg}">${iconUrl ? `<img src="${iconUrl}" alt="" style="display:block; width:100%; height:100%; object-fit:contain;">` : ''}</div>` +
             `<div class="bag-name">${label}</div><div class="bag-count">${count}</div></div>`;
+        const craftCell = r => {
+            const afford = canAffordCraft(r);
+            return `<div class="bag-cell bag-craft-cell${afford ? '' : ' bag-craft-cell-locked'}" data-craft="${r.kind}">` +
+                `<div class="bag-swatch" style="background:${r.bg}"></div>` +
+                `<div class="bag-name">${r.label}</div>` +
+                `<div class="bag-count">${crafted[r.kind] || 0}</div>` +
+                `<div class="bag-cost">${craftCostText(r)}</div></div>`;
+        };
+        const freeBuildObjects = PLACE_OBJECTS.filter(o => !o.craftedKind);
         bagPanel.innerHTML =
             '<div class="bag-title">BAG</div>' +
-            '<div class="bag-grid">' + BAG_ITEMS.map(m => cell(m.bg, m.label, inventory[m.kind])).join('') + '</div>' +
-            '<div class="bag-title">BUILD (free)</div>' +
-            '<div class="bag-grid">' + PLACE_MATERIALS.map(m => cell(m.bg, m.label, 'free')).join('') +
-            PLACE_OBJECTS.map(o => cell('rgba(60,120,70,0.85)', o.label, 'free')).join('') + '</div>';
+            '<div class="bag-grid">' + BAG_ITEMS.map(m => {
+                ensureItemIcon(m.kind);
+                return cell(m.bg, m.label, inventory[m.kind], _itemIconCache[m.kind]);
+            }).join('') + '</div>' +
+            `<div class="bag-title bag-toggle" data-build-toggle>BUILD (free) ${_bagBuildOpen ? '▾' : '▸'}</div>` +
+            (_bagBuildOpen
+                ? '<div class="bag-grid">' + PLACE_MATERIALS.map(m => cell(m.bg, m.label, 'free')).join('') +
+                  freeBuildObjects.map(o => cell('rgba(60,120,70,0.85)', o.label, 'free')).join('') + '</div>'
+                : '') +
+            '<div class="bag-title">CRAFT</div>' +
+            '<div class="bag-grid">' + CRAFT_RECIPES.map(craftCell).join('') + '</div>';
     }
     function setBagOpen(open) {
         _bagOpen = open;
@@ -26739,12 +27123,41 @@ export function startGame(CharacterClass) {
         ['pointerdown', 'touchstart', 'mousedown'].forEach(n => bagBtn.addEventListener(n, e => e.stopPropagation()));
         bagBtn.addEventListener('click', e => { e.stopPropagation(); setBagOpen(!_bagOpen); });
     }
-    if (bagPanel) ['pointerdown', 'touchstart', 'mousedown', 'click'].forEach(n => bagPanel.addEventListener(n, e => e.stopPropagation()));
+    if (bagPanel) {
+        ['pointerdown', 'touchstart', 'mousedown', 'click'].forEach(n => bagPanel.addEventListener(n, e => e.stopPropagation()));
+        bagPanel.addEventListener('click', e => {
+            if (e.target.closest('[data-build-toggle]')) { _bagBuildOpen = !_bagBuildOpen; renderBag(); return; }
+            const craftEl = e.target.closest('[data-craft]');
+            if (craftEl) craftItem(craftEl.dataset.craft);
+        });
+    }
     function tickBag() {
         const show = onVoxelLevel() ? 'flex' : 'none';
         if (bagBtn && bagBtn.style.display !== show) bagBtn.style.display = show;
         if (show === 'none' && _bagOpen) setBagOpen(false);
     }
+    // Warmed up front rather than only on first bag-open, so the very first
+    // pickup toast (Kaan: "aldığımda da çıksın icon notification da") already
+    // has an icon ready instead of showing text-only until the bag has been
+    // opened once. Cheap - flint/wood/stone/mushroom build instantly and
+    // reed's GLTF is already loading eagerly from game boot. Has to run
+    // after every let/const renderBag() touches (bagPanel, _bagOpen,
+    // _bagBuildOpen above) - ensureItemIcon's callback chain is fully
+    // synchronous (generateIconFromObject renders and reads pixels inline,
+    // no async step) and ends in a renderBag() call.
+    //
+    // Measured cost of that synchronous chain: a brand-new THREE.WebGLRenderer
+    // per icon (own GL context + shader compile from scratch, not sharing the
+    // main renderer's program cache) costs ~17-25ms just to construct, and the
+    // first render() on top of that another ~20-80ms - ~40-100ms PER ITEM.
+    // Doing all 5 back to back in one synchronous forEach (first version of
+    // this line) blocked the main thread for ~250-500ms in a single frame
+    // right as the level finished loading - measured as the "fps pc'de 70'lere
+    // indi" report, not the mushrooms themselves (their whole forest decor is
+    // ~2% of the level's triangles, checked directly). Spacing them one
+    // macrotask apart lets the browser get a frame in between each, so it
+    // reads as a handful of small hitches rather than one big stall.
+    BAG_ITEMS.forEach((m, i) => setTimeout(() => ensureItemIcon(m.kind), i * 120));
     function updatePlaceBtnLook() {
         const m = PLACE_MATERIALS[placeMaterialIdx];
         if (placeLabelEl) placeLabelEl.textContent = m.label;
@@ -27017,6 +27430,19 @@ export function startGame(CharacterClass) {
             if (v) _setCameraLockAnchor();
         });
         wire('camera-lock-elastic-btn', () => window.cameraLockElastic, v => { window.cameraLockElastic = v; });
+        // Kaan: "bu joystick kontrolcuyu ekranın soluna alıyor" - pure layout
+        // preference (body.joystick-left in ClimbGame.html's CSS actually
+        // moves #base-left), so it is remembered across reloads the same way
+        // prefabs are rather than resetting to the default every session.
+        let joystickLeftSaved = false;
+        try { joystickLeftSaved = localStorage.getItem('ppJoystickLeft') === '1'; } catch (e) { /* private mode */ }
+        window.joystickOnLeft = joystickLeftSaved;
+        document.body.classList.toggle('joystick-left', joystickLeftSaved);
+        wire('joystick-side-btn', () => window.joystickOnLeft, v => {
+            window.joystickOnLeft = v;
+            document.body.classList.toggle('joystick-left', v);
+            try { localStorage.setItem('ppJoystickLeft', v ? '1' : '0'); } catch (e) { /* private mode - resets next load */ }
+        });
     }
     // Throws a punch on its own while locked on and in reach. Deliberately
     // gated on the lock: auto-punching at nothing in particular would just be
@@ -27431,10 +27857,11 @@ export function startGame(CharacterClass) {
     // both check that first. Pulled out so both paths share one copy.
     function performDig() {
         const dug = digSite(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
-        // Into the bag (read before it goes): stone gives STONE, a
-        // grass-topped soil cube gives GRASS, bare soil and sand nothing.
+        // Into the bag (read before it goes): stone gives STONE, bare soil,
+        // a grass-topped soil cube and sand give nothing (Kaan: "Grass
+        // toplama olmasın").
         const dugName = cubeSoundName(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z);
-        const item = dugName === 'Rock' ? 'stone' : dugName === 'Grass' ? 'grass' : null;
+        const item = dugName === 'Rock' ? 'stone' : null;
         if (item) { inventory[item]++; bagChanged(); }
         window.playSound?.('dig' + cubeSoundName(digTargetVoxel.x, digTargetVoxel.y, digTargetVoxel.z));
         if (dug.water) window.playSound?.('splash');
@@ -28247,8 +28674,13 @@ export function startGame(CharacterClass) {
         // tickResourcePickups) when there's no carryable target - same
         // outline, same busy guard, just a second source for what to draw it
         // around.
+        // A mushroom pickup's own .mesh is an invisible marker (see
+        // spawnShiitakePatches) - outline its linked render group instead,
+        // or cloning an empty Object3D would draw no outline at all.
+        const takeOutlineTarget = _takeTarget &&
+            (_takeTarget.mesh.userData.mushroomRenderGroup || _takeTarget.mesh);
         const target = carryTargetObj && canOffer ? carryTargetObj :
-            (_takeTarget && canOffer ? _takeTarget.mesh : null);
+            (_takeTarget && canOffer ? takeOutlineTarget : null);
         if (target !== _carryOutlineFor) {
             disposeCarryOutline();
             if (target) {
@@ -32980,6 +33412,7 @@ export function startGame(CharacterClass) {
         const dirSnapZ = Math.round(lightTrack.z / dirTexel) * dirTexel;
         updateVoxelDayCycle(delta);
         tickCampfireLight();
+        tickCampfireFuel(delta);
         tickEnemyBuildLock();
         tickBag();
         tickResourcePickups(delta);
@@ -34545,8 +34978,16 @@ export function startGame(CharacterClass) {
                 // character (position-based, no raycast), and both DIG and
                 // ADD buttons are always shown. DIG is full-opacity when a
                 // voxel exists at the cube; ADD when the slot is empty.
+                // Kaan: "pickaxe olsun. bunları topladığımız recourcelarla
+                // yapıyoruz" - on the forest level (the one with walk-up
+                // FLINT/WOOD/STONE, see CRAFT_RECIPES) mining is gated on
+                // having crafted a pickaxe at least once. The other voxel
+                // levels have no walk-up resources to craft one WITH, so
+                // they keep mining always available - gating those too
+                // would softlock them.
+                const pickaxeReady = currentLevel !== 'local_forest_linear_voxel' || crafted.pickaxe > 0;
                 if ((currentLevel === 'local_voxel' || currentLevel === 'local_island_cave'
-                        || currentLevel === 'local_forest_linear_voxel' || isGridVoxelLevel()) && voxelMeshBuilder.getMesh()) {
+                        || currentLevel === 'local_forest_linear_voxel' || isGridVoxelLevel()) && voxelMeshBuilder.getMesh() && pickaxeReady) {
                     if (mineBtn) mineBtn.style.display = 'flex';
                     // _minePointerDown shows the cube the instant the button
                     // is pressed/dragged, without waiting for a completed

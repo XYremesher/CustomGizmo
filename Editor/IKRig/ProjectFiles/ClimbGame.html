@@ -583,6 +583,22 @@
            bottom: auto !important; left: auto !important;
            width: 40px; height: 40px; font-size: 15px; z-index: 12;
         }
+        /* Kaan: "sağ alttaki + buttonunun altında ona benzer bi button olsun.
+           bu joystick kontrolcuyu ekranın soluna alıyor." - same "always on
+           screen" treatment as #camera-lock-btn above, parked directly under
+           #right-tools-toggle (right:12/bottom:154) with one slot's worth of
+           gap. Toggles body.joystick-left, below. */
+        #joystick-side-btn {
+           position: absolute !important; right: 12px !important; bottom: 112px !important;
+           top: auto !important; left: auto !important;
+           width: 34px; height: 34px; font-size: 15px; z-index: 12;
+        }
+        /* The move stick normally follows body.ui-alt / the landscape rules
+           above (anchored to the RIGHT edge by default). This forces it back
+           to the true left edge regardless of which of those is active - only
+           the horizontal side moves, so whatever vertical slot ui-alt/
+           landscape already picked is left alone. */
+        body.joystick-left #base-left { left: 30px !important; right: auto !important; }
         #warp-btns {
            /* One column per 4 companions/bots instead of a single column that
               keeps growing - wraps into a second column leftward (matching
@@ -704,8 +720,16 @@
         body.ui-alt.voxel-build-ui #dig-btn   { right: 75px; }
 
         /* Landscape mode: right thumb position is lower. Centre the move stick
-           and position the buttons where the thumb naturally falls. */
-        @media (orientation: landscape) {
+           and position the buttons where the thumb naturally falls.
+           Kaan: "mobil olmadığında da joystick setubu değişmesin" - a desktop
+           browser window is wide/short (landscape) far more often than a
+           phone is, so resizing or restoring that window used to flip this
+           whole layout on and off even though nothing "mobile" changed.
+           (pointer: fine) is a real mouse/trackpad - always landscape-styled
+           regardless of the window's own aspect ratio. A genuine touch
+           device ((pointer: coarse)) still only gets it while actually held
+           sideways, which is the one case this was written for. */
+        @media (pointer: fine), (orientation: landscape) and (pointer: coarse) {
             /* Same pulled-in-and-raised move as the portrait rule above -
                30px -> 90px from the edge, bottom raised to match. */
             body.ui-alt #base-left { bottom: 50px; right: 90px; }
@@ -1302,6 +1326,28 @@
         #bag-panel .bag-swatch { width: 26px; height: 26px; margin: 0 auto 3px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.35); }
         #bag-panel .bag-name { font-size: 9px; }
         #bag-panel .bag-count { font-size: 12px; color: #f5c84b; }
+        /* BUILD's own title doubles as its collapse toggle (Kaan: "Bagde
+           build kısmını toggle yapabilelim"). */
+        #bag-panel .bag-toggle { cursor: pointer; user-select: none; }
+        /* CRAFT cells (FIRE/TORCH/PICKAXE) are clickable - afford it and a
+           tap spends the resources; can't afford it and the cell just reads
+           greyed out, same "look, don't guess" idea as a disabled button. */
+        #bag-panel .bag-craft-cell { cursor: pointer; }
+        #bag-panel .bag-craft-cell-locked { opacity: 0.45; cursor: default; }
+        #bag-panel .bag-cost { font-size: 8px; opacity: 0.65; margin-top: 1px; }
+        /* Kaan: "ateşe odun eklemezsek sönsün" - appears near any placed
+           fire/torch that isn't full while you're carrying WOOD (see
+           tickCampfireFuel in game_js.js). Bottom-centre, deliberately off
+           the action-button grid so it never collides with ui-alt/landscape
+           repositioning. */
+        #add-wood-btn {
+            display: none; position: absolute; bottom: 230px; left: 50%; transform: translateX(-50%);
+            padding: 8px 16px; border-radius: 20px; border: 1.5px solid rgba(255,255,255,0.5);
+            background: rgba(180, 90, 30, 0.85); color: #fff; font-family: monospace; font-weight: bold;
+            font-size: 12px; text-shadow: 0 1px 2px rgba(0,0,0,0.7); touch-action: none; cursor: pointer; z-index: 10;
+            align-items: center; justify-content: center;
+        }
+        #add-wood-btn:active { opacity: 0.8; transform: translateX(-50%) scale(0.95); }
 </style>
 </head>
 <body>
@@ -1365,8 +1411,12 @@
     <!-- Notification toasts (quest received, etc.) - ported/simplified
          from DungeonGame.html's sageToasts. addNotificationToast() in
          game_js.js prepends here and auto-fades each one after a few
-         seconds. -->
-    <div id="notif-toasts" style="position:absolute; top:16px; right:16px; z-index:150; display:flex; flex-direction:column; gap:6px; align-items:flex-end; pointer-events:none; max-width:260px;"></div>
+         seconds. Anchored at the bag button's own level (#bag-btn,
+         top:175px) via calc(100vh - 175px) - its bottom edge rather than
+         top, so column-reverse stacks new toasts UPWARD from right next to
+         the bag instead of growing down from the screen's top-right corner
+         (Kaan: "notificationlar çanta hizasında çıksın yukarı sıralansın"). -->
+    <div id="notif-toasts" style="position:absolute; bottom:calc(100vh - 175px); right:10px; z-index:150; display:flex; flex-direction:column-reverse; gap:6px; align-items:flex-end; pointer-events:none; max-width:260px;"></div>
     <!-- Speech bubbles. HTML rather than 3D sprites so the text is a fixed
          number of PIXELS: a sprite is measured in world units, so it grew and
          shrank with camera distance and was unreadable from anywhere but a
@@ -1453,6 +1503,7 @@
         </svg>
     </button>
     <div id="bag-panel"></div>
+    <div id="add-wood-btn">&#129747; ODUN EKLE</div>
         <span id="pixel-size-popup-val">1</span>
         <input type="range" id="pixel-size-popup-slider" min="1" max="16" step="1" value="1">
     </div>
@@ -1471,7 +1522,11 @@
                 <button class="viewer-cat-btn" data-cat="enemies" style="background:transparent; color:#aaa; border:none; padding:5px 12px; border-radius:12px; font-weight:bold; font-size:12px; cursor:pointer;">Enemies</button>
                 <button class="viewer-cat-btn" data-cat="items" style="background:transparent; color:#aaa; border:none; padding:5px 12px; border-radius:12px; font-weight:bold; font-size:12px; cursor:pointer;">Items</button>
             </div>
-            <div id="viewer-label" style="font-size:11px; font-weight:800; color:#3b82f6; text-transform:uppercase; letter-spacing:2px; margin-bottom:4px;">Player</div>
+            <div style="display:flex; align-items:center; justify-content:center; gap:10px; margin-bottom:4px;">
+                <button id="viewer-item-prev" style="display:none; background:transparent; border:none; color:#aaa; font-size:16px; line-height:1; cursor:pointer; padding:2px 8px;">&#9664;</button>
+                <div id="viewer-label" style="font-size:11px; font-weight:800; color:#3b82f6; text-transform:uppercase; letter-spacing:2px;">Player</div>
+                <button id="viewer-item-next" style="display:none; background:transparent; border:none; color:#aaa; font-size:16px; line-height:1; cursor:pointer; padding:2px 8px;">&#9654;</button>
+            </div>
             <div style="font-size:13px; color:#d1d1d6;">Drag to rotate.</div>
         </div>
     </div>
@@ -2214,8 +2269,8 @@
                         </select>
                     </label><br>
                     <label><input type="checkbox" id="cloud-scattering" checked> Sun scattering (silver lining)</label><br>
-                    <label><input type="checkbox" id="cloud-shadows"> Cloud shadows on voxel terrain</label><br>
-                    <label><input type="checkbox" id="cloud-dither"> Dithered alpha</label><br>
+                    <label><input type="checkbox" id="cloud-shadows" checked> Cloud shadows on voxel terrain</label><br>
+                    <label><input type="checkbox" id="cloud-dither" checked> Dithered alpha</label><br>
                     <label><input type="checkbox" id="cloud-box"> Show raymarch volume</label><br>
                     <label>Cloud style
                         <select id="cloud-style" style="width:100%;">
@@ -2224,14 +2279,14 @@
                             <option value="2">Storm</option>
                         </select>
                     </label><br>
-                    <label>Cloud resolution: <span id="cloud-resolution-val">50%</span></label>
-                    <input type="range" id="cloud-resolution" min="0.25" max="1" step="0.05" value="0.5" style="width:100%;"><br>
-                    <label>Raymarch steps: <span id="cloud-steps-val">18</span></label>
-                    <input type="range" id="cloud-steps" min="10" max="48" step="2" value="18" style="width:100%;"><br>
-                    <label>Cloud clusters: <span id="cloud-count-val">7</span></label>
-                    <input type="range" id="cloud-count" min="1" max="12" step="1" value="7" style="width:100%;"><br>
-                    <label>Cloud spread: <span id="cloud-spread-val">1.00x</span></label>
-                    <input type="range" id="cloud-spread" min="0.2" max="1.6" step="0.05" value="1" style="width:100%;"><br>
+                    <label>Cloud resolution: <span id="cloud-resolution-val">75%</span></label>
+                    <input type="range" id="cloud-resolution" min="0.25" max="1" step="0.05" value="0.75" style="width:100%;"><br>
+                    <label>Raymarch steps: <span id="cloud-steps-val">10</span></label>
+                    <input type="range" id="cloud-steps" min="10" max="48" step="2" value="10" style="width:100%;"><br>
+                    <label>Cloud clusters: <span id="cloud-count-val">12</span></label>
+                    <input type="range" id="cloud-count" min="1" max="12" step="1" value="12" style="width:100%;"><br>
+                    <label>Cloud spread: <span id="cloud-spread-val">0.95x</span></label>
+                    <input type="range" id="cloud-spread" min="0.2" max="1.6" step="0.05" value="0.95" style="width:100%;"><br>
                     <label>Density: <span id="cloud-density-val">1.35</span></label>
                     <input type="range" id="cloud-density" min="0.3" max="3" step="0.05" value="1.35" style="width:100%;"><br>
                     <label>Coverage: <span id="cloud-coverage-val">0.56</span></label>
@@ -2330,6 +2385,10 @@
          the same #camera-lock-btn wiring; the elastic sub-option stays in the
          drawer. -->
     <div id="camera-lock-btn" class="lock-btn" title="Lock the camera behind you">&#128274;&#127909;</div>
+    <!-- Same "always on screen" reasoning as camera-lock-btn: moving the
+         move-stick to the left edge is a one-tap preference, not something
+         to bury in the utility drawer. -->
+    <div id="joystick-side-btn" class="lock-btn" title="Joystick'i ekranın soluna al">&#11013;&#65039;</div>
 
     <button id="right-tools-toggle" type="button" aria-label="Open utility panel" title="Utility panel" onclick="var panel=document.getElementById('right-tools-panel'); var open=panel.classList.toggle('open'); this.textContent=open ? '-' : '+'; this.setAttribute('aria-expanded', open ? 'true' : 'false');">+</button>
     <div id="right-tools-panel">

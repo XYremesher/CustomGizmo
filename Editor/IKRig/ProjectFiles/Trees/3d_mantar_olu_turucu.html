@@ -1,0 +1,3133 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>3D Mantar Oluşturucu — Prosedürel Mikoloji Stüdyosu</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js r128 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #0b1116;
+            color: #e2e8f0;
+            user-select: none;
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            cursor: grab;
+            touch-action: none;
+        }
+        #canvas-container:active {
+            cursor: grabbing;
+        }
+        /* Özel kaydırma çubuğu */
+        .custom-scroll::-webkit-scrollbar {
+            width: 5px;
+        }
+        .custom-scroll::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.3);
+            border-radius: 9999px;
+        }
+        .custom-scroll::-webkit-scrollbar-thumb {
+            background: rgba(148, 163, 184, 0.35);
+            border-radius: 9999px;
+        }
+        .custom-scroll::-webkit-scrollbar-thumb:hover {
+            background: rgba(148, 163, 184, 0.6);
+        }
+        /* Range slider stili */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 6px;
+            border-radius: 9999px;
+            background: rgba(148, 163, 184, 0.2);
+            outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #34d399;
+            border: 2px solid #0f172a;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(52, 211, 153, 0.5);
+            transition: transform 0.15s ease;
+        }
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.18);
+        }
+        /* Renk seçici */
+        input[type="color"] {
+            -webkit-appearance: none;
+            border: none;
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
+            cursor: pointer;
+            background: transparent;
+            padding: 0;
+        }
+        input[type="color"]::-webkit-color-swatch-wrapper {
+            padding: 0;
+        }
+        input[type="color"]::-webkit-color-swatch {
+            border: 2px solid rgba(255, 255, 255, 0.25);
+            border-radius: 8px;
+        }
+        .glass-panel {
+            background: rgba(13, 20, 28, 0.78);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .preset-btn.active {
+            background: rgba(52, 211, 153, 0.2);
+            border-color: rgba(52, 211, 153, 0.7);
+            color: #6ee7b7;
+        }
+        .toast-enter {
+            animation: toastIn 0.3s ease forwards;
+        }
+        @keyframes toastIn {
+            from { opacity: 0; transform: translate(-50%, 16px); }
+            to { opacity: 1; transform: translate(-50%, 0); }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 3D Sahne Alanı -->
+    <div id="canvas-container"></div>
+
+    <!-- Üst Başlık ve Hızlı Aksiyonlar -->
+    <header class="fixed top-3 left-3 right-3 z-20 flex items-start justify-between pointer-events-none gap-2">
+        <div class="flex flex-col items-start gap-1.5">
+            <div class="glass-panel rounded-2xl px-4 py-2.5 flex items-center gap-3 pointer-events-auto shadow-xl">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center shadow-lg shadow-emerald-500/20 text-lg">
+                    🍄
+                </div>
+                <div>
+                    <h1 class="text-sm sm:text-base font-bold tracking-tight text-white leading-tight">3D Mantar Oluşturucu</h1>
+                    <p class="text-[11px] text-slate-400 hidden sm:block">Sol Tık: Döndür • Sağ/Orta: Pan • Tekerlek: Yakınlaştır</p>
+                </div>
+            </div>
+            <!-- Sol Üst Panel Altı Canlı Poligon Bilgisi -->
+            <div id="hud-poly-count" class="glass-panel rounded-xl px-3 py-1.5 text-[11px] font-mono text-slate-300 pointer-events-none shadow-lg">
+                Poligon: 0 • Üçgen: 0
+            </div>
+        </div>
+
+        <div class="flex items-center gap-2 pointer-events-auto">
+            <button id="btn-all-forest" class="glass-panel hover:bg-emerald-500/20 hover:border-emerald-400/50 text-slate-200 font-medium text-xs sm:text-sm px-3 py-2.5 rounded-xl transition flex items-center gap-1.5 shadow-lg cursor-pointer" title="Tüm mantar türlerini öbek öbek bir arada gör">
+                <span>🌲</span>
+                <span class="hidden sm:inline">Tüm Türler</span>
+            </button>
+            <button id="btn-randomize" class="glass-panel hover:bg-emerald-500/20 hover:border-emerald-400/50 text-emerald-300 font-medium text-xs sm:text-sm px-3.5 py-2.5 rounded-xl transition flex items-center gap-2 shadow-lg cursor-pointer" title="Rastgele mantar üret">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                <span>Rastgele</span>
+            </button>
+            <button id="btn-toggle-panel" class="glass-panel hover:bg-slate-700/60 text-slate-200 p-2.5 rounded-xl transition shadow-lg cursor-pointer" title="Kontrol panelini aç/kapat">
+                <svg id="icon-panel" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>
+            </button>
+        </div>
+    </header>
+
+    <!-- Sağ Kontrol Paneli -->
+    <aside id="control-panel" class="fixed top-20 right-3 bottom-3 w-[calc(100vw-1.5rem)] sm:w-80 z-20 glass-panel rounded-2xl shadow-2xl flex flex-col overflow-hidden transition-all duration-300">
+        <!-- Sekmeler -->
+        <div class="grid grid-cols-3 p-1.5 gap-1 border-b border-white/10 bg-slate-900/40 shrink-0">
+            <button class="tab-btn active text-xs font-semibold py-2 rounded-xl transition bg-emerald-500/20 text-emerald-300" data-tab="shape">Şekil</button>
+            <button class="tab-btn text-xs font-semibold py-2 rounded-xl transition text-slate-400 hover:text-white" data-tab="style">Görünüm</button>
+            <button class="tab-btn text-xs font-semibold py-2 rounded-xl transition text-slate-400 hover:text-white" data-tab="scene">Sahne</button>
+        </div>
+
+        <!-- Kaydırılabilir İçerik -->
+        <div class="flex-1 overflow-y-auto custom-scroll p-4 space-y-5">
+
+            <!-- Şekil Sekmesi -->
+            <div id="tab-shape" class="tab-content space-y-5">
+                <div>
+                    <label class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block mb-2">Hazır Türler (Aynı Dünya Ölçeği)</label>
+                    <div class="grid grid-cols-2 gap-1.5">
+                        <button class="preset-btn active flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-xs transition" data-preset="amanita"><span>🍄 Sinek</span><span class="text-[10px] text-slate-400 font-mono">~18 cm</span></button>
+                        <button class="preset-btn flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-xs transition" data-preset="biolum"><span>✨ Parlayan</span><span class="text-[10px] text-slate-400 font-mono">~10 cm</span></button>
+                        <button class="preset-btn flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-xs transition" data-preset="chanterelle"><span>🌼 Sarıkız</span><span class="text-[10px] text-slate-400 font-mono">~12 cm</span></button>
+                        <button class="preset-btn flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-xs transition" data-preset="porcini"><span>🌰 Porçini</span><span class="text-[10px] text-slate-400 font-mono">~21 cm</span></button>
+                        <button class="preset-btn flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-xs transition" data-preset="inkcap"><span>🔔 Mürekkep</span><span class="text-[10px] text-slate-400 font-mono">~23 cm</span></button>
+                        <button class="preset-btn flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-xs transition" data-preset="parasol"><span>☂️ Şemsiye</span><span class="text-[10px] text-slate-400 font-mono">~26 cm</span></button>
+                        <button class="preset-btn flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-xs transition" data-preset="shiitake"><span>🟤 Şitake</span><span class="text-[10px] text-slate-400 font-mono">~14 cm</span></button>
+                        <button class="preset-btn flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-xs transition" data-preset="milkcap"><span>🧡 Kanlıca</span><span class="text-[10px] text-slate-400 font-mono">~15 cm</span></button>
+                        <button class="preset-btn flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-xs transition" data-preset="amethyst"><span>🟣 Ametist</span><span class="text-[10px] text-slate-400 font-mono">~11 cm</span></button>
+                        <button class="preset-btn flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-xs transition" data-preset="skyblue"><span>🦋 Mavi Peri</span><span class="text-[10px] text-slate-400 font-mono">~9 cm</span></button>
+                    </div>
+                </div>
+
+                <!-- Poligon / Detay Seviyesi (LOD) -->
+                <div class="space-y-2.5 pt-2 border-t border-white/10">
+                    <label class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">Poligon Seviyesi (LOD)</label>
+                    <div class="grid grid-cols-2 gap-1.5">
+                        <button class="lod-btn text-center px-2 py-1.5 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] font-medium transition" data-lod="ultraLow">Ultra Low</button>
+                        <button class="lod-btn active text-center px-2 py-1.5 rounded-xl border border-emerald-400/70 bg-emerald-500/20 text-emerald-300 text-[11px] font-medium transition" data-lod="low">Low-Poly</button>
+                        <button class="lod-btn text-center px-2 py-1.5 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] font-medium transition" data-lod="medium">Orta</button>
+                        <button class="lod-btn text-center px-2 py-1.5 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] font-medium transition" data-lod="high">Yüksek</button>
+                    </div>
+                    <div class="flex items-center justify-between pt-0.5">
+                        <span class="text-xs text-slate-300">Düz Gölgelendirme (Flat)</span>
+                        <input type="checkbox" id="flatShading" class="w-4 h-4 accent-emerald-400 rounded cursor-pointer">
+                    </div>
+                </div>
+
+                <!-- Şapka Profili -->
+                <div class="space-y-3 pt-2 border-t border-white/10">
+                    <label class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">Şapka Geometrisi</label>
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Şapka Tipi</span>
+                        </div>
+                        <select id="capType" class="w-full bg-slate-900/80 border border-white/15 rounded-xl px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-emerald-400">
+                            <option value="dome">Kubbe (Klasik)</option>
+                            <option value="bell">Çan (Campanulate)</option>
+                            <option value="flat">Şemsiye / Düz</option>
+                            <option value="funnel">Huni (Chanterelle)</option>
+                            <option value="cone">Koni (Yumuşak Tepe)</option>
+                        </select>
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Şapka Genişliği</span>
+                            <span id="val-capRadius" class="text-emerald-400 font-mono">1.45</span>
+                        </div>
+                        <input type="range" id="capRadius" min="0.14" max="2.6" step="0.05" value="1.45">
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Şapka Yüksekliği</span>
+                            <span id="val-capHeight" class="text-emerald-400 font-mono">0.95</span>
+                        </div>
+                        <input type="range" id="capHeight" min="0.18" max="2.0" step="0.05" value="0.95">
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Kenar Dalgalanması</span>
+                            <span id="val-capWave" class="text-emerald-400 font-mono">0.08</span>
+                        </div>
+                        <input type="range" id="capWave" min="0" max="0.35" step="0.01" value="0.08">
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Tepe Uzantısı / Basık Omuz</span>
+                            <span id="val-capUmbo" class="text-emerald-400 font-mono">0.00</span>
+                        </div>
+                        <input type="range" id="capUmbo" min="0" max="1.0" step="0.05" value="0">
+                    </div>
+                </div>
+
+                <!-- Sap Ayarları -->
+                <div class="space-y-3 pt-2 border-t border-white/10">
+                    <label class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">Sap (Gövde) Geometrisi</label>
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Sap Uzunluğu</span>
+                            <span id="val-stemHeight" class="text-emerald-400 font-mono">2.30</span>
+                        </div>
+                        <input type="range" id="stemHeight" min="0.25" max="4.2" step="0.05" value="2.30">
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Sap Kalınlığı</span>
+                            <span id="val-stemRadius" class="text-emerald-400 font-mono">0.30</span>
+                        </div>
+                        <input type="range" id="stemRadius" min="0.06" max="0.75" step="0.01" value="0.30">
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Taban Şişkinliği</span>
+                            <span id="val-stemBulb" class="text-emerald-400 font-mono">1.45</span>
+                        </div>
+                        <input type="range" id="stemBulb" min="0.8" max="2.4" step="0.05" value="1.45">
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Sap Eğriliği</span>
+                            <span id="val-stemBend" class="text-emerald-400 font-mono">0.35</span>
+                        </div>
+                        <input type="range" id="stemBend" min="0" max="1.2" step="0.05" value="0.35">
+                    </div>
+
+                    <div class="flex items-center justify-between pt-1">
+                        <span class="text-xs text-slate-300">Sap Yüzüğü (Etek)</span>
+                        <input type="checkbox" id="hasRing" checked class="w-4 h-4 accent-emerald-400 rounded cursor-pointer">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Görünüm Sekmesi -->
+            <div id="tab-style" class="tab-content hidden space-y-5">
+                <div class="space-y-3">
+                    <label class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">Renk Paleti</label>
+                    <!-- Hızlı Renk Paletleri -->
+                    <div class="flex flex-wrap gap-1.5" id="palette-bar">
+                        <button class="palette-chip flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] text-slate-200 transition cursor-pointer" data-palette="crimson" title="Kızıl Orman">
+                            <span class="w-2.5 h-2.5 rounded-full" style="background:#d92626"></span>
+                            <span class="w-2.5 h-2.5 rounded-full" style="background:#fffaf0"></span>
+                            <span>Kızıl</span>
+                        </button>
+                        <button class="palette-chip flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] text-slate-200 transition cursor-pointer" data-palette="amber" title="Altın Sarıkız">
+                            <span class="w-2.5 h-2.5 rounded-full" style="background:#f59e0b"></span>
+                            <span class="w-2.5 h-2.5 rounded-full" style="background:#fef08a"></span>
+                            <span>Altın</span>
+                        </button>
+                        <button class="palette-chip flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] text-slate-200 transition cursor-pointer" data-palette="mystic" title="Mistik Mor">
+                            <span class="w-2.5 h-2.5 rounded-full" style="background:#7c3aed"></span>
+                            <span class="w-2.5 h-2.5 rounded-full" style="background:#38bdf8"></span>
+                            <span>Mistik</span>
+                        </button>
+                        <button class="palette-chip flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] text-slate-200 transition cursor-pointer" data-palette="emerald" title="Zümrüt Yosun">
+                            <span class="w-2.5 h-2.5 rounded-full" style="background:#059669"></span>
+                            <span class="w-2.5 h-2.5 rounded-full" style="background:#a7f3d0"></span>
+                            <span>Zümrüt</span>
+                        </button>
+                        <button class="palette-chip flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] text-slate-200 transition cursor-pointer" data-palette="sakura" title="Pastel Pembe">
+                            <span class="w-2.5 h-2.5 rounded-full" style="background:#ec4899"></span>
+                            <span class="w-2.5 h-2.5 rounded-full" style="background:#fef3c7"></span>
+                            <span>Pastel</span>
+                        </button>
+                        <button class="palette-chip flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] text-slate-200 transition cursor-pointer" data-palette="midnight" title="Gece Biyolüminesans">
+                            <span class="w-2.5 h-2.5 rounded-full" style="background:#1e3a8a"></span>
+                            <span class="w-2.5 h-2.5 rounded-full" style="background:#22d3ee"></span>
+                            <span>Gece</span>
+                        </button>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <div class="flex items-center justify-between bg-white/5 rounded-xl px-2.5 py-2 border border-white/5">
+                            <span class="text-xs text-slate-300">Şapka</span>
+                            <input type="color" id="capColor" value="#c81e1e">
+                        </div>
+                        <div class="flex items-center justify-between bg-white/5 rounded-xl px-2.5 py-2 border border-white/5">
+                            <span class="text-xs text-slate-300">Şapka Kenar</span>
+                            <input type="color" id="capColor2" value="#f97316">
+                        </div>
+                        <div class="flex items-center justify-between bg-white/5 rounded-xl px-2.5 py-2 border border-white/5">
+                            <span class="text-xs text-slate-300">Sap Üst</span>
+                            <input type="color" id="stemColor" value="#f3ebd8">
+                        </div>
+                        <div class="flex items-center justify-between bg-white/5 rounded-xl px-2.5 py-2 border border-white/5">
+                            <span class="text-xs text-slate-300">Sap Taban</span>
+                            <input type="color" id="stemColor2" value="#c8b38a">
+                        </div>
+                        <div class="flex items-center justify-between bg-white/5 rounded-xl px-2.5 py-2 border border-white/5">
+                            <span class="text-xs text-slate-300">Lameller</span>
+                            <input type="color" id="gillColor" value="#e8dcc0">
+                        </div>
+                        <div class="flex items-center justify-between bg-white/5 rounded-xl px-2.5 py-2 border border-white/5">
+                            <span class="text-xs text-slate-300">Benek 1</span>
+                            <input type="color" id="spotColor" value="#fffaf0">
+                        </div>
+                        <div class="flex items-center justify-between bg-white/5 rounded-xl px-2.5 py-2 border border-white/5 col-span-2">
+                            <span class="text-xs text-slate-300">Benek 2 (İkinci / Geçiş Rengi)</span>
+                            <input type="color" id="spotColor2" value="#fde047">
+                        </div>
+                    </div>
+                    <!-- Renk Geçişi (Gradyan) Kontrolleri -->
+                    <div class="space-y-2.5 pt-2 border-t border-white/5">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs text-slate-300 font-medium">Renk Geçişi (Gradyan)</span>
+                            <input type="checkbox" id="useGradient" checked class="w-4 h-4 accent-emerald-400 rounded cursor-pointer">
+                        </div>
+                        <div>
+                            <div class="flex justify-between text-xs mb-1">
+                                <span class="text-slate-300">Geçiş Dengesi (Merkez ↔ Kenar)</span>
+                                <span id="val-gradientBalance" class="text-emerald-400 font-mono">0.50</span>
+                            </div>
+                            <input type="range" id="gradientBalance" min="0.15" max="0.85" step="0.05" value="0.50">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Benekler -->
+                <div class="space-y-3 pt-2 border-t border-white/10">
+                    <div class="flex items-center justify-between">
+                        <label class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Benekler / Siğiller</label>
+                        <input type="checkbox" id="hasSpots" checked class="w-4 h-4 accent-emerald-400 rounded cursor-pointer">
+                    </div>
+
+                    <!-- Yoğunlaşma Alanı Modları -->
+                    <div class="space-y-1.5">
+                        <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">Yoğunlaşma Alanı</span>
+                        <div class="grid grid-cols-4 gap-1.5">
+                            <button class="spot-zone-btn active text-center px-1.5 py-1.5 rounded-lg border border-emerald-400/70 bg-emerald-500/20 text-emerald-300 text-[10px] font-medium transition cursor-pointer" data-zone="balanced">Dengeli</button>
+                            <button class="spot-zone-btn text-center px-1.5 py-1.5 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-slate-300 text-[10px] font-medium transition cursor-pointer" data-zone="top">Tepe</button>
+                            <button class="spot-zone-btn text-center px-1.5 py-1.5 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-slate-300 text-[10px] font-medium transition cursor-pointer" data-zone="midBand">Orta</button>
+                            <button class="spot-zone-btn text-center px-1.5 py-1.5 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-slate-300 text-[10px] font-medium transition cursor-pointer" data-zone="edge">Kenar</button>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <span class="text-[11px] text-slate-300 block mb-1">Benek Tipi</span>
+                            <select id="spotMode" class="w-full bg-slate-900/80 border border-white/15 rounded-xl px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-400">
+                                <option value="decal">Decal</option>
+                                <option value="mesh">3D Mesh</option>
+                            </select>
+                        </div>
+                        <div>
+                            <span class="text-[11px] text-slate-300 block mb-1">Renk Modu</span>
+                            <select id="spotColorMode" class="w-full bg-slate-900/80 border border-white/15 rounded-xl px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-400">
+                                <option value="single">Tek Renk</option>
+                                <option value="dual">İki Renk</option>
+                                <option value="gradient">Gradyan</option>
+                                <option value="varied">Ton Çeşitli</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Decal Deseni</span>
+                        </div>
+                        <select id="spotPattern" class="w-full bg-slate-900/80 border border-white/15 rounded-xl px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-emerald-400">
+                            <option value="organic">Organik Benek</option>
+                            <option value="dots">Düzgün Nokta</option>
+                            <option value="ring">Halka / Göz Deseni</option>
+                            <option value="scales">Pul / Kabuk Deseni</option>
+                            <option value="speckle">İnce Serpme (Çil)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Benek Sayısı</span>
+                            <span id="val-spotCount" class="text-emerald-400 font-mono">38</span>
+                        </div>
+                        <input type="range" id="spotCount" min="5" max="110" step="1" value="38">
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Benek Boyutu</span>
+                            <span id="val-spotSize" class="text-emerald-400 font-mono">0.10</span>
+                        </div>
+                        <input type="range" id="spotSize" min="0.02" max="0.24" step="0.01" value="0.10">
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Desen Kenar Yumuşaklığı</span>
+                            <span id="val-spotSoftness" class="text-emerald-400 font-mono">0.35</span>
+                        </div>
+                        <input type="range" id="spotSoftness" min="0.05" max="0.95" step="0.05" value="0.35">
+                    </div>
+
+                    <!-- Bölgesel Yoğunluk (Tepe / Orta / Uç) -->
+                    <div class="space-y-2.5 pt-2 border-t border-white/5">
+                        <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">Bölgesel Yoğunluk (Az ↔ Çok)</span>
+                        <div>
+                            <div class="flex justify-between text-xs mb-1">
+                                <span class="text-slate-300">Tepe Yoğunluğu</span>
+                                <span id="val-spotDensityTop" class="text-emerald-400 font-mono">0.85</span>
+                            </div>
+                            <input type="range" id="spotDensityTop" min="0" max="1" step="0.05" value="0.85">
+                        </div>
+                        <div>
+                            <div class="flex justify-between text-xs mb-1">
+                                <span class="text-slate-300">Orta Yoğunluğu</span>
+                                <span id="val-spotDensityMid" class="text-emerald-400 font-mono">0.90</span>
+                            </div>
+                            <input type="range" id="spotDensityMid" min="0" max="1" step="0.05" value="0.90">
+                        </div>
+                        <div>
+                            <div class="flex justify-between text-xs mb-1">
+                                <span class="text-slate-300">Uç / Kenar Yoğunluğu</span>
+                                <span id="val-spotDensityEdge" class="text-emerald-400 font-mono">0.75</span>
+                            </div>
+                            <input type="range" id="spotDensityEdge" min="0" max="1" step="0.05" value="0.75">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Alt Yüzey & Lameller (Poligon ve Sayı) -->
+                <div class="space-y-3 pt-2 border-t border-white/10">
+                    <label class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">Alt Yüzey & Lameller</label>
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Lamel Sayısı</span>
+                            <span id="val-gillCount" class="text-emerald-400 font-mono">24</span>
+                        </div>
+                        <input type="range" id="gillCount" min="0" max="96" step="2" value="24">
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Lamel Poligon Segmenti</span>
+                            <span id="val-gillSegs" class="text-emerald-400 font-mono">3</span>
+                        </div>
+                        <input type="range" id="gillSegs" min="1" max="10" step="1" value="3">
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Alt Kapak Poligon Halkası</span>
+                            <span id="val-underSegs" class="text-emerald-400 font-mono">1</span>
+                        </div>
+                        <input type="range" id="underSegs" min="1" max="6" step="1" value="1">
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Yüzey Pürüzlülüğü</span>
+                            <span id="val-roughness" class="text-emerald-400 font-mono">0.45</span>
+                        </div>
+                        <input type="range" id="roughness" min="0.1" max="0.95" step="0.05" value="0.45">
+                    </div>
+                </div>
+
+                <!-- Biyolüminesans -->
+                <div class="space-y-3 pt-2 border-t border-white/10">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-semibold text-cyan-300 flex items-center gap-1.5">✨ Biyolüminesans (Parıltı)</span>
+                        <input type="checkbox" id="biolum" class="w-4 h-4 accent-cyan-400 rounded cursor-pointer">
+                    </div>
+                    <div class="flex items-center justify-between bg-white/5 rounded-xl px-2.5 py-2 border border-white/5">
+                        <span class="text-xs text-slate-300">Parıltı Rengi</span>
+                        <input type="color" id="glowColor" value="#22d3ee">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Sahne Sekmesi -->
+            <div id="tab-scene" class="tab-content hidden space-y-5">
+                <div class="space-y-3">
+                    <label class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">Küme ve Ortam</label>
+                    <div class="flex items-center justify-between bg-emerald-500/10 border border-emerald-400/25 rounded-xl px-3 py-2">
+                        <span class="text-xs font-medium text-emerald-200">🌲 Tüm Türler Bir Arada (Öbek Öbek)</span>
+                        <input type="checkbox" id="showAllForest" class="w-4 h-4 accent-emerald-400 rounded cursor-pointer">
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-slate-300">Mantar Sayısı (Küme)</span>
+                            <span id="val-clusterCount" class="text-emerald-400 font-mono">1</span>
+                        </div>
+                        <input type="range" id="clusterCount" min="1" max="12" step="1" value="1">
+                    </div>
+
+                    <button id="btn-reset-cluster" class="w-full py-2 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-200 transition flex items-center justify-center gap-1.5 cursor-pointer" title="Küme yerleşimini yeniden düzenle">
+                        <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                        <span>Küme Yerleşimini Sıfırla</span>
+                    </button>
+
+                    <!-- Şekle Göre Küme Yerleşimi Parametreleri -->
+                    <div class="space-y-2.5 pt-2 border-t border-white/10">
+                        <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">Küme Yerleşim Parametreleri</span>
+                        <div>
+                            <div class="flex justify-between text-xs mb-1">
+                                <span class="text-slate-300">Büyükten Uzaklaşma</span>
+                                <span id="val-clusterSpread" class="text-emerald-400 font-mono">1.25</span>
+                            </div>
+                            <input type="range" id="clusterSpread" min="0.60" max="2.40" step="0.05" value="1.25">
+                        </div>
+                        <div>
+                            <div class="flex justify-between text-xs mb-1">
+                                <span class="text-slate-300">Merkezden Dışa Eğilme</span>
+                                <span id="val-clusterOutward" class="text-emerald-400 font-mono">0.65</span>
+                            </div>
+                            <input type="range" id="clusterOutward" min="0.00" max="1.00" step="0.05" value="0.65">
+                        </div>
+                        <div>
+                            <div class="flex justify-between text-xs mb-1">
+                                <span class="text-slate-300">Merkezden Dışa Rotate</span>
+                                <span id="val-clusterRadialSpin" class="text-emerald-400 font-mono">0.00</span>
+                            </div>
+                            <input type="range" id="clusterRadialSpin" min="-1.00" max="1.00" step="0.02" value="0.00">
+                        </div>
+                        <div>
+                            <div class="flex justify-between text-xs mb-1">
+                                <span class="text-slate-300">Yan Mantar Ölçeği</span>
+                                <span id="val-clusterSubScale" class="text-emerald-400 font-mono">0.62</span>
+                            </div>
+                            <input type="range" id="clusterSubScale" min="0.22" max="0.85" step="0.02" value="0.62">
+                        </div>
+                            <input type="range" id="clusterSubScale" min="0.35" max="0.85" step="0.02" value="0.62">
+                        </div>
+                        <div class="flex items-center justify-between pt-0.5">
+                            <span class="text-xs text-slate-300">Şapka Çakışmasını Önle</span>
+                            <input type="checkbox" id="clusterAvoidOverlap" checked class="w-4 h-4 accent-emerald-400 rounded cursor-pointer">
+                        </div>
+                    </div>
+
+                    <div class="flex items-center justify-between pt-1">
+                        <span class="text-xs text-slate-300">Yosunlu Zemin</span>
+                        <input type="checkbox" id="showGround" checked class="w-4 h-4 accent-emerald-400 rounded cursor-pointer">
+                    </div>
+
+                    <div class="flex items-center justify-between pt-1">
+                        <span class="text-xs text-slate-300">Uçuşan Sporlar</span>
+                        <input type="checkbox" id="showSpores" checked class="w-4 h-4 accent-emerald-400 rounded cursor-pointer">
+                    </div>
+
+                    <div class="flex items-center justify-between pt-1">
+                        <span class="text-xs text-slate-300">Otomatik Döndürme</span>
+                        <input type="checkbox" id="autoRotate" class="w-4 h-4 accent-emerald-400 rounded cursor-pointer">
+                    </div>
+
+                    <div class="flex items-center justify-between pt-1">
+                        <span class="text-xs text-slate-300">Tel Kafes (Wireframe)</span>
+                        <input type="checkbox" id="wireframe" class="w-4 h-4 accent-emerald-400 rounded cursor-pointer">
+                    </div>
+
+                    <div class="flex items-center justify-between pt-1">
+                        <span class="text-xs text-slate-300">Wireframe Overlay</span>
+                        <input type="checkbox" id="wireframeOverlay" class="w-4 h-4 accent-emerald-400 rounded cursor-pointer">
+                    </div>
+                </div>
+
+                <!-- Dışa Aktarma -->
+                <div class="space-y-2.5 pt-3 border-t border-white/10">
+                    <label class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 block">Dışa Aktar</label>
+                    <button id="btn-export-png" class="w-full py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-medium text-white transition flex items-center justify-center gap-2 cursor-pointer">
+                        <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+                        PNG Görsel İndir
+                    </button>
+                    <button id="btn-export-obj" class="w-full py-2.5 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-xs font-medium text-emerald-200 transition flex items-center justify-center gap-2 cursor-pointer">
+                        <svg class="w-4 h-4 text-emerald-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                        3D Model İndir (.OBJ)
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Alt Bilgi -->
+        <div class="px-4 py-2.5 border-t border-white/10 bg-slate-900/50 flex items-center justify-between text-[11px] text-slate-400 shrink-0">
+            <span id="poly-count">Poligon: 0 • Üçgen: 0</span>
+            <button id="btn-reset-cam" class="text-emerald-400 hover:text-emerald-300 transition cursor-pointer">Kamerayı Sıfırla</button>
+        </div>
+    </aside>
+
+    <!-- Bildirim Mesajı (Toast) -->
+    <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 hidden glass-panel px-4 py-2.5 rounded-xl text-xs font-medium text-emerald-300 shadow-2xl border border-emerald-500/30"></div>
+
+    <script>
+        /**
+         * 3D MANTAR OLUŞTURUCU — THREE.JS PROSEDÜREL MOTORU
+         * Tek dosya, harici doku gerektirmez, tamamen matematiksel geometri üretimi.
+         */
+
+        // ==========================================
+        // 1. DURUM (STATE) VE HAZIR TÜRLER
+        // ==========================================
+        const state = {
+            seed: 42,
+            clusterSeed: 101,
+            capType: 'dome',
+            capRadius: 1.45,
+            capHeight: 0.95,
+            capWave: 0.08,
+            capUmbo: 0.0,
+            stemHeight: 2.30,
+            stemRadius: 0.30,
+            stemBulb: 1.45,
+            stemBend: 0.35,
+            hasRing: true,
+            capColor: '#c81e1e',
+            capColor2: '#f97316',
+            stemColor: '#f3ebd8',
+            stemColor2: '#c8b38a',
+            useGradient: true,
+            gradientBalance: 0.50,
+            gillColor: '#e8dcc0',
+            spotColor: '#fffaf0',
+            spotColor2: '#fde047',
+            hasSpots: true,
+            spotMode: 'decal',
+            spotZone: 'balanced',
+            spotColorMode: 'single',
+            spotPattern: 'organic',
+            spotCount: 38,
+            spotSize: 0.10,
+            spotSoftness: 0.35,
+            spotDensityTop: 0.85,
+            spotDensityMid: 0.90,
+            spotDensityEdge: 0.75,
+            gillCount: 24,
+            gillSegs: 3,
+            underSegs: 1,
+            roughness: 0.45,
+            biolum: false,
+            glowColor: '#22d3ee',
+            clusterCount: 1,
+            clusterSpread: 1.25,
+            clusterOutward: 0.65,
+            clusterRadialSpin: 0.0,
+            clusterSubScale: 0.62,
+            clusterAvoidOverlap: true,
+            showAllForest: false,
+            showGround: true,
+            showSpores: true,
+            autoRotate: false,
+            wireframe: false,
+            wireframeOverlay: false,
+            polyLevel: 'low',
+            flatShading: false
+        };
+
+        // Her şapka şekli için doğal küme yerleşim parametreleri:
+        // Geniş şapkalar (flat/funnel/dome) büyük mantardan daha uzaklaşır,
+        // uzun/dar veya çanak şekiller (cone/bell/funnel) merkezden dışa doğru eğilerek şapka çakışmasını önler.
+        const CAP_CLUSTER_DEFAULTS = {
+            dome:   { clusterSpread: 1.25, clusterOutward: 0.65, clusterSubScale: 0.62 },
+            bell:   { clusterSpread: 1.05, clusterOutward: 0.82, clusterSubScale: 0.65 },
+            flat:   { clusterSpread: 1.58, clusterOutward: 0.72, clusterSubScale: 0.58 },
+            funnel: { clusterSpread: 1.42, clusterOutward: 0.88, clusterSubScale: 0.60 },
+            cone:   { clusterSpread: 0.98, clusterOutward: 0.90, clusterSubScale: 0.66 }
+        };
+
+        function getClusterDefaultsForShape(capType) {
+            return CAP_CLUSTER_DEFAULTS[capType] || CAP_CLUSTER_DEFAULTS.dome;
+        }
+
+        const POLY_CONFIGS = {
+            ultraLow: {
+                stemRadialSegs: 6,
+                stemTolerance: 0.08,
+                capTSegs: 10,
+                capTolerance: 0.06,
+                rimSegs: 4,
+                ringSegs: 6,
+                ringSimple: true,
+                gillSteps: 2,
+                underUSegs: 1,
+                spotSegsW: 6,
+                spotSegsH: 4,
+                groundSegs: 12
+            },
+            low: {
+                stemRadialSegs: 8,
+                stemTolerance: 0.045,
+                capTSegs: 14,
+                capTolerance: 0.032,
+                rimSegs: 5,
+                ringSegs: 8,
+                ringSimple: true,
+                gillSteps: 3,
+                underUSegs: 1,
+                spotSegsW: 8,
+                spotSegsH: 6,
+                groundSegs: 16
+            },
+            medium: {
+                stemRadialSegs: 14,
+                stemTolerance: 0.02,
+                capTSegs: 24,
+                capTolerance: 0.015,
+                rimSegs: 6,
+                ringSegs: 14,
+                ringSimple: false,
+                gillSteps: 5,
+                underUSegs: 2,
+                spotSegsW: 10,
+                spotSegsH: 8,
+                groundSegs: 28
+            },
+            high: {
+                stemRadialSegs: 22,
+                stemTolerance: 0.008,
+                capTSegs: 40,
+                capTolerance: 0.006,
+                rimSegs: 8,
+                ringSegs: 22,
+                ringSimple: false,
+                gillSteps: 8,
+                underUSegs: 3,
+                spotSegsW: 14,
+                spotSegsH: 10,
+                groundSegs: 48
+            }
+        };
+
+        const PRESETS = {
+            // Aynı dünya ölçeği (birbirine dengeli yaklaştırılmış doğal oranlar: ~9 cm ile ~26 cm arası)
+            amanita: {
+                capType: 'dome', capRadius: 1.40, capHeight: 0.88, capWave: 0.06, capUmbo: 0.0,
+                stemHeight: 2.25, stemRadius: 0.30, stemBulb: 1.48, stemBend: 0.30,
+                hasRing: true, capColor: '#b91c1c', capColor2: '#f97316', stemColor: '#f5efe0', stemColor2: '#cbb58d',
+                useGradient: true, gradientBalance: 0.52, gillColor: '#efe6cf',
+                spotColor: '#fffdf7', spotColor2: '#fde68a', hasSpots: true, spotZone: 'balanced',
+                spotColorMode: 'single', spotPattern: 'organic', spotCount: 40, spotSize: 0.10,
+                spotSoftness: 0.35, spotDensityTop: 0.85, spotDensityMid: 0.95, spotDensityEdge: 0.65,
+                gillCount: 26, roughness: 0.40, biolum: false, glowColor: '#22d3ee'
+            },
+            biolum: {
+                capType: 'bell', capRadius: 0.74, capHeight: 0.58, capWave: 0.06, capUmbo: 0.0,
+                stemHeight: 1.42, stemRadius: 0.13, stemBulb: 1.15, stemBend: 0.28,
+                hasRing: false, capColor: '#1e1b4b', capColor2: '#06b6d4', stemColor: '#1e3a5f', stemColor2: '#0f172a',
+                useGradient: true, gradientBalance: 0.48, gillColor: '#00f5d4',
+                spotColor: '#72efdd', spotColor2: '#a855f7', hasSpots: true, spotZone: 'edge',
+                spotColorMode: 'gradient', spotPattern: 'speckle', spotCount: 28, spotSize: 0.06,
+                spotSoftness: 0.55, spotDensityTop: 0.10, spotDensityMid: 0.45, spotDensityEdge: 1.0,
+                gillCount: 18, roughness: 0.25, biolum: true, glowColor: '#00f5d4'
+            },
+            chanterelle: {
+                capType: 'funnel', capRadius: 1.05, capHeight: 0.58, capWave: 0.16, capUmbo: 0.0,
+                stemHeight: 1.45, stemRadius: 0.24, stemBulb: 0.92, stemBend: 0.24,
+                hasRing: false, capColor: '#d97706', capColor2: '#fde047', stemColor: '#fbbf24', stemColor2: '#b45309',
+                useGradient: true, gradientBalance: 0.45, gillColor: '#d97706',
+                spotColor: '#fef3c7', spotColor2: '#ea580c', hasSpots: true, spotZone: 'midBand',
+                spotColorMode: 'varied', spotPattern: 'speckle', spotCount: 10, spotSize: 0.06,
+                spotSoftness: 0.55, spotDensityTop: 0.20, spotDensityMid: 0.90, spotDensityEdge: 0.35,
+                gillCount: 20, roughness: 0.60, biolum: false, glowColor: '#fbbf24'
+            },
+            porcini: {
+                capType: 'dome', capRadius: 1.65, capHeight: 1.02, capWave: 0.05, capUmbo: 0.0,
+                stemHeight: 1.95, stemRadius: 0.52, stemBulb: 1.62, stemBend: 0.15,
+                hasRing: false, capColor: '#5c3317', capColor2: '#b07b49', stemColor: '#efe2c8', stemColor2: '#b79b70',
+                useGradient: true, gradientBalance: 0.55, gillColor: '#c9b78e',
+                spotColor: '#8c5a35', spotColor2: '#4a2810', hasSpots: true, spotZone: 'top',
+                spotColorMode: 'varied', spotPattern: 'organic', spotCount: 12, spotSize: 0.08,
+                spotSoftness: 0.70, spotDensityTop: 0.90, spotDensityMid: 0.40, spotDensityEdge: 0.15,
+                gillCount: 30, roughness: 0.55, biolum: false, glowColor: '#fbbf24'
+            },
+            inkcap: {
+                capType: 'cone', capRadius: 0.78, capHeight: 1.24, capWave: 0.08, capUmbo: 0.0,
+                stemHeight: 2.55, stemRadius: 0.19, stemBulb: 1.25, stemBend: 0.22,
+                hasRing: true, capColor: '#f1f5f9', capColor2: '#334155', stemColor: '#f8fafc', stemColor2: '#94a3b8',
+                useGradient: true, gradientBalance: 0.58, gillColor: '#1e293b',
+                spotColor: '#9ca3af', spotColor2: '#334155', hasSpots: true, spotZone: 'top',
+                spotColorMode: 'gradient', spotPattern: 'scales', spotCount: 28, spotSize: 0.07,
+                spotSoftness: 0.30, spotDensityTop: 1.0, spotDensityMid: 0.55, spotDensityEdge: 0.10,
+                gillCount: 26, roughness: 0.65, biolum: false, glowColor: '#94a3b8'
+            },
+            parasol: {
+                capType: 'flat', capRadius: 1.85, capHeight: 0.62, capWave: 0.07, capUmbo: 0.35,
+                stemHeight: 2.95, stemRadius: 0.20, stemBulb: 1.48, stemBend: 0.20,
+                hasRing: true, capColor: '#78350f', capColor2: '#e7d5b8', stemColor: '#e2d2b5', stemColor2: '#8c6b48',
+                useGradient: true, gradientBalance: 0.36, gillColor: '#f5efe0',
+                spotColor: '#7c4a21', spotColor2: '#451a03', hasSpots: true, spotZone: 'midBand',
+                spotColorMode: 'varied', spotPattern: 'scales', spotCount: 42, spotSize: 0.11,
+                spotSoftness: 0.30, spotDensityTop: 0.45, spotDensityMid: 1.0, spotDensityEdge: 0.60,
+                gillCount: 32, roughness: 0.62, biolum: false, glowColor: '#d97706'
+            },
+            shiitake: {
+                capType: 'dome', capRadius: 1.22, capHeight: 0.66, capWave: 0.09, capUmbo: 0.0,
+                stemHeight: 1.52, stemRadius: 0.25, stemBulb: 1.05, stemBend: 0.40,
+                hasRing: false, capColor: '#451a03', capColor2: '#854d0e', stemColor: '#e7dcc8', stemColor2: '#a68a64',
+                useGradient: true, gradientBalance: 0.54, gillColor: '#f5ebd6',
+                spotColor: '#f5e6cc', spotColor2: '#d6bfa0', hasSpots: true, spotZone: 'balanced',
+                spotColorMode: 'varied', spotPattern: 'organic', spotCount: 24, spotSize: 0.07,
+                spotSoftness: 0.42, spotDensityTop: 0.70, spotDensityMid: 0.90, spotDensityEdge: 0.55,
+                gillCount: 24, roughness: 0.58, biolum: false, glowColor: '#d97706'
+            },
+            milkcap: {
+                capType: 'funnel', capRadius: 1.30, capHeight: 0.58, capWave: 0.12, capUmbo: 0.0,
+                stemHeight: 1.58, stemRadius: 0.30, stemBulb: 1.00, stemBend: 0.18,
+                hasRing: false, capColor: '#ea580c', capColor2: '#fb923c', stemColor: '#fdba74', stemColor2: '#65a30d',
+                useGradient: true, gradientBalance: 0.50, gillColor: '#f97316',
+                spotColor: '#fed7aa', spotColor2: '#4d7c0f', hasSpots: true, spotZone: 'midBand',
+                spotColorMode: 'dual', spotPattern: 'ring', spotCount: 18, spotSize: 0.09,
+                spotSoftness: 0.48, spotDensityTop: 0.30, spotDensityMid: 1.0, spotDensityEdge: 0.50,
+                gillCount: 26, roughness: 0.52, biolum: false, glowColor: '#fb923c'
+            },
+            amethyst: {
+                capType: 'dome', capRadius: 0.86, capHeight: 0.52, capWave: 0.14, capUmbo: 0.0,
+                stemHeight: 1.46, stemRadius: 0.16, stemBulb: 1.10, stemBend: 0.34,
+                hasRing: false, capColor: '#5b21b6', capColor2: '#a855f7', stemColor: '#7c3aed', stemColor2: '#3b0764',
+                useGradient: true, gradientBalance: 0.48, gillColor: '#c084fc',
+                spotColor: '#e9d5ff', spotColor2: '#c084fc', hasSpots: true, spotZone: 'edge',
+                spotColorMode: 'varied', spotPattern: 'speckle', spotCount: 16, spotSize: 0.06,
+                spotSoftness: 0.60, spotDensityTop: 0.20, spotDensityMid: 0.55, spotDensityEdge: 0.90,
+                gillCount: 18, roughness: 0.45, biolum: false, glowColor: '#c084fc'
+            },
+            skyblue: {
+                capType: 'cone', capRadius: 0.66, capHeight: 0.60, capWave: 0.05, capUmbo: 0.0,
+                stemHeight: 1.32, stemRadius: 0.12, stemBulb: 1.05, stemBend: 0.30,
+                hasRing: false, capColor: '#0284c7', capColor2: '#38bdf8', stemColor: '#0ea5e9', stemColor2: '#0369a1',
+                useGradient: true, gradientBalance: 0.52, gillColor: '#bae6fd',
+                spotColor: '#e0f2fe', spotColor2: '#7dd3fc', hasSpots: true, spotZone: 'top',
+                spotColorMode: 'single', spotPattern: 'dots', spotCount: 14, spotSize: 0.05,
+                spotSoftness: 0.50, spotDensityTop: 0.85, spotDensityMid: 0.50, spotDensityEdge: 0.15,
+                gillCount: 16, roughness: 0.32, biolum: false, glowColor: '#38bdf8'
+            }
+        };
+
+        const COLOR_PALETTES = {
+            crimson:  { capColor: '#b91c1c', capColor2: '#f97316', stemColor: '#f5efe0', stemColor2: '#c8b38a', gillColor: '#efe6cf', spotColor: '#fffaf0', spotColor2: '#fde047', glowColor: '#fb7185' },
+            amber:    { capColor: '#c2410c', capColor2: '#facc15', stemColor: '#fef3c7', stemColor2: '#d97706', gillColor: '#f59e0b', spotColor: '#fef08a', spotColor2: '#ffffff', glowColor: '#fb923c' },
+            mystic:   { capColor: '#5b21b6', capColor2: '#ec4899', stemColor: '#ddd6fe', stemColor2: '#6d28d9', gillColor: '#38bdf8', spotColor: '#e0f2fe', spotColor2: '#f472b6', glowColor: '#38bdf8' },
+            emerald:  { capColor: '#065f46', capColor2: '#84cc16', stemColor: '#d1fae5', stemColor2: '#047857', gillColor: '#34d399', spotColor: '#a7f3d0', spotColor2: '#bef264', glowColor: '#34d399' },
+            sakura:   { capColor: '#be185d', capColor2: '#fbcfe8', stemColor: '#fff1f2', stemColor2: '#f472b6', gillColor: '#fbcfe8', spotColor: '#fffbeb', spotColor2: '#fda4af', glowColor: '#f472b6' },
+            midnight: { capColor: '#1e1b4b', capColor2: '#06b6d4', stemColor: '#cbd5e1', stemColor2: '#334155', gillColor: '#22d3ee', spotColor: '#67e8f9', spotColor2: '#a855f7', glowColor: '#22d3ee' }
+        };
+
+        const SPOT_ZONE_PRESETS = {
+            balanced: { top: 0.85, mid: 0.90, edge: 0.75 },
+            top:      { top: 1.00, mid: 0.35, edge: 0.08 },
+            midBand:  { top: 0.15, mid: 1.00, edge: 0.18 },
+            edge:     { top: 0.08, mid: 0.35, edge: 1.00 }
+        };
+
+        // Deterministik rastgele sayı üretici (Mulberry32)
+        function createRNG(seed) {
+            let a = seed >>> 0;
+            return function() {
+                a |= 0; a = a + 0x6D2B79F5 | 0;
+                let t = Math.imul(a ^ a >>> 15, 1 | a);
+                t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+                return ((t ^ t >>> 14) >>> 0) / 4294967296;
+            };
+        }
+
+        // ==========================================
+        // 2. THREE.JS SAHNE KURULUMU
+        // ==========================================
+        let scene, camera, renderer;
+        let rootGroup, mushroomGroup, groundGroup, sporesSystem;
+        let ambientLight, dirLight, rimLight, glowPointLight;
+        let sporeData = [];
+
+        // Yörünge (Orbit) ve Kaydırma (Pan) Kamera Değişkenleri
+        const camControl = {
+            theta: 0.65,
+            phi: 1.18,
+            radius: 7.2,
+            panX: 0,
+            panY: 1.4,
+            panZ: 0,
+            targetTheta: 0.65,
+            targetPhi: 1.18,
+            targetRadius: 7.2,
+            targetPanX: 0,
+            targetPanY: 1.4,
+            targetPanZ: 0,
+            isDragging: false,
+            isPanning: false,
+            prevX: 0,
+            prevY: 0,
+            pinchDist: 0
+        };
+
+        function initScene() {
+            const container = document.getElementById('canvas-container');
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color('#0b1116');
+            scene.fog = null;
+
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 120);
+            updateCameraPosition();
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.15;
+            container.appendChild(renderer.domElement);
+
+            // Işıklar
+            ambientLight = new THREE.HemisphereLight('#c7e6ff', '#1e2b1d', 0.65);
+            scene.add(ambientLight);
+
+            dirLight = new THREE.DirectionalLight('#fff5e4', 1.35);
+            dirLight.position.set(6, 10, 5);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 2048;
+            dirLight.shadow.mapSize.height = 2048;
+            dirLight.shadow.camera.near = 1;
+            dirLight.shadow.camera.far = 36;
+            const d = 11;
+            dirLight.shadow.camera.left = -d;
+            dirLight.shadow.camera.right = d;
+            dirLight.shadow.camera.top = d;
+            dirLight.shadow.camera.bottom = -d;
+            dirLight.shadow.bias = -0.0005;
+            scene.add(dirLight);
+
+            // Arka kenar (Rim) ışığı
+            rimLight = new THREE.DirectionalLight('#4fd1c5', 0.55);
+            rimLight.position.set(-6, 4, -6);
+            scene.add(rimLight);
+
+            // Biyolüminesans nokta ışığı
+            glowPointLight = new THREE.PointLight('#22d3ee', 0, 9);
+            glowPointLight.position.set(0, 1.8, 0);
+            scene.add(glowPointLight);
+
+            // Gruplar
+            rootGroup = new THREE.Group();
+            mushroomGroup = new THREE.Group();
+            groundGroup = new THREE.Group();
+            rootGroup.add(mushroomGroup);
+            rootGroup.add(groundGroup);
+            scene.add(rootGroup);
+
+            buildGround();
+            buildSpores();
+            rebuildMushrooms();
+
+            setupEvents(container);
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        // ==========================================
+        // 3. YOSUNLU ORMAN ZEMİNİ VE SPORLAR
+        // ==========================================
+        function getGroundHeightAt(x, z) {
+            if (!state.showGround) return 0;
+            const maxR = state.showAllForest ? 8.2 : 3.2;
+            const dist = Math.hypot(x, z);
+            const dome = Math.max(0, 1 - (dist / maxR) ** 2) * (state.showAllForest ? 0.32 : 0.25);
+            return dome;
+        }
+
+        function buildGround() {
+            clearGroup(groundGroup);
+            const lod = POLY_CONFIGS[state.polyLevel] || POLY_CONFIGS.high;
+            const isForest = state.showAllForest;
+            const topR = isForest ? 8.0 : 3.1;
+            const botR = isForest ? 8.8 : 3.6;
+            const segs = isForest ? Math.max(20, lod.groundSegs) : lod.groundSegs;
+
+            // Ana yosunlu tepecik
+            const moundGeo = new THREE.CylinderGeometry(topR, botR, 0.55, segs, Math.max(2, Math.round(segs / 8)));
+            const pos = moundGeo.attributes.position;
+            const domeSpan = isForest ? 8.2 : 3.2;
+            const domePeak = isForest ? 0.42 : 0.35;
+            for (let i = 0; i < pos.count; i++) {
+                const x = pos.getX(i);
+                const y = pos.getY(i);
+                const z = pos.getZ(i);
+                const dist = Math.sqrt(x * x + z * z);
+                if (y > 0) {
+                    const dome = Math.max(0, 1 - (dist / domeSpan) ** 2) * domePeak;
+                    const bump = (Math.sin(x * 1.4) * Math.cos(z * 1.3) + Math.sin(x * 3.1 + z * 2.4) * 0.4) * 0.06;
+                    pos.setY(i, y + dome + bump);
+                }
+            }
+            moundGeo.computeVertexNormals();
+
+            const moundMat = new THREE.MeshStandardMaterial({
+                color: '#253b26',
+                roughness: 0.92,
+                metalness: 0.02,
+                flatShading: state.flatShading
+            });
+            const mound = new THREE.Mesh(moundGeo, moundMat);
+            mound.position.y = -0.25;
+            mound.receiveShadow = true;
+            groundGroup.add(mound);
+
+            // Alt toprak katmanı
+            const dirtGeo = new THREE.CylinderGeometry(botR - 0.05, botR * 0.82, 0.5, segs);
+            const dirtMat = new THREE.MeshStandardMaterial({
+                color: '#2b1f17',
+                roughness: 0.96,
+                flatShading: state.flatShading
+            });
+            const dirt = new THREE.Mesh(dirtGeo, dirtMat);
+            dirt.position.y = -0.68;
+            groundGroup.add(dirt);
+
+            // Dekoratif küçük çakıl taşları
+            const rng = createRNG(9012);
+            const pebbleGeo = new THREE.DodecahedronGeometry(0.14, (state.polyLevel === 'ultraLow' || state.polyLevel === 'low') ? 0 : 1);
+            const pebbleMat = new THREE.MeshStandardMaterial({
+                color: '#475569',
+                roughness: 0.85,
+                flatShading: state.flatShading
+            });
+            const pebbleCount = isForest ? 34 : 14;
+            for (let i = 0; i < pebbleCount; i++) {
+                const angle = rng() * Math.PI * 2;
+                const r = isForest ? (1.4 + rng() * 6.0) : (1.2 + rng() * 1.75);
+                const px = Math.cos(angle) * r;
+                const pz = Math.sin(angle) * r;
+                const pebble = new THREE.Mesh(pebbleGeo, pebbleMat);
+                pebble.position.set(px, 0.02 + getGroundHeightAt(px, pz) * 0.85, pz);
+                pebble.scale.set(0.7 + rng() * 1.1, 0.4 + rng() * 0.45, 0.7 + rng() * 1.1);
+                pebble.rotation.set(rng() * 3, rng() * 3, rng() * 3);
+                pebble.castShadow = true;
+                pebble.receiveShadow = true;
+                groundGroup.add(pebble);
+            }
+        }
+
+        function buildSpores() {
+            const count = 90;
+            const positions = new Float32Array(count * 3);
+            const rng = createRNG(1337);
+            sporeData = [];
+
+            for (let i = 0; i < count; i++) {
+                const angle = rng() * Math.PI * 2;
+                const radius = 0.4 + rng() * 3.8;
+                const y = 0.2 + rng() * 4.6;
+                positions[i * 3] = Math.cos(angle) * radius;
+                positions[i * 3 + 1] = y;
+                positions[i * 3 + 2] = Math.sin(angle) * radius;
+
+                sporeData.push({
+                    speedY: 0.002 + rng() * 0.005,
+                    drift: 0.002 + rng() * 0.004,
+                    phase: rng() * Math.PI * 2
+                });
+            }
+
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+            const mat = new THREE.PointsMaterial({
+                color: '#d9f99d',
+                size: 0.055,
+                transparent: true,
+                opacity: 0.55,
+                depthWrite: false,
+                blending: THREE.AdditiveBlending
+            });
+
+            sporesSystem = new THREE.Points(geo, mat);
+            scene.add(sporesSystem);
+        }
+
+        // ==========================================
+        // 4. PROSEDÜREL MANTAR GEOMETRİ ÜRETİCİLERİ
+        // ==========================================
+
+        /**
+         * Prosedürel parametrik benek/desen dokusu (Decal projeksiyonu için).
+         * Seçilen desen tipine ve kenar yumuşaklığına göre önbellekli CanvasTexture üretir.
+         */
+        const _decalTextureCache = new Map();
+        function getSpotDecalTexture(pattern = 'organic', softness = 0.35) {
+            const softKey = Math.round(softness * 20);
+            const cacheKey = `${pattern}_${softKey}`;
+            if (_decalTextureCache.has(cacheKey)) return _decalTextureCache.get(cacheKey);
+
+            const size = 128;
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+
+            const cx = size / 2;
+            const cy = size / 2;
+            const baseR = size * 0.36;
+            const innerStop = Math.max(0.12, 0.92 - softness * 0.72);
+            const midStop = Math.min(0.96, innerStop + (1 - innerStop) * 0.55);
+
+            ctx.clearRect(0, 0, size, size);
+
+            if (pattern === 'dots') {
+                const grad = ctx.createRadialGradient(cx, cy, baseR * 0.05, cx, cy, baseR * 1.12);
+                grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+                grad.addColorStop(innerStop, 'rgba(255, 255, 255, 0.96)');
+                grad.addColorStop(midStop, 'rgba(255, 255, 255, 0.45)');
+                grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.arc(cx, cy, baseR * 1.12, 0, Math.PI * 2);
+                ctx.fill();
+            } else if (pattern === 'ring') {
+                const outerR = baseR * 1.15;
+                const innerR = baseR * 0.46;
+                const bandMid = (innerR + outerR) * 0.5 / outerR;
+                const halfBand = ((outerR - innerR) * 0.5 / outerR) * (1.0 - softness * 0.35);
+                const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, outerR);
+                grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+                grad.addColorStop(Math.max(0.05, bandMid - halfBand * 1.35), 'rgba(255, 255, 255, 0.0)');
+                grad.addColorStop(Math.max(0.1, bandMid - halfBand * 0.4), 'rgba(255, 255, 255, 0.95)');
+                grad.addColorStop(Math.min(0.92, bandMid + halfBand * 0.4), 'rgba(255, 255, 255, 0.95)');
+                grad.addColorStop(Math.min(0.99, bandMid + halfBand * 1.35), 'rgba(255, 255, 255, 0.0)');
+                grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+                ctx.fill();
+            } else if (pattern === 'scales') {
+                // Doğal pul / kabuk dokusu (1:1 izotropik, esnetilmiş elips değil)
+                ctx.save();
+                ctx.beginPath();
+                const corners = 7;
+                for (let i = 0; i <= corners; i++) {
+                    const a = (i / corners) * Math.PI * 2 + 0.35;
+                    const r = baseR * (0.86 + Math.sin(i * 2.7) * 0.14);
+                    const x = cx + Math.cos(a) * r;
+                    const y = cy + Math.sin(a) * r;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }
+                ctx.closePath();
+                const grad = ctx.createRadialGradient(cx, cy, baseR * 0.08, cx, cy, baseR * 1.1);
+                grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+                grad.addColorStop(Math.min(0.88, innerStop + 0.1), 'rgba(255, 255, 255, 0.94)');
+                grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+                ctx.fillStyle = grad;
+                ctx.fill();
+                ctx.restore();
+            } else if (pattern === 'speckle') {
+                // Kütle merkezi tam (0, 0) olacak şekilde dengelenmiş serpme noktaları
+                const flecks = [
+                    { x: 0.0, y: 0.0, r: 0.34 },
+                    { x: -0.42, y: -0.28, r: 0.23 },
+                    { x: 0.42, y: -0.28, r: 0.22 },
+                    { x: -0.34, y: 0.34, r: 0.22 },
+                    { x: 0.34, y: 0.34, r: 0.23 },
+                    { x: 0.0, y: -0.46, r: 0.18 },
+                    { x: 0.0, y: 0.46, r: 0.18 }
+                ];
+                for (const f of flecks) {
+                    const fx = cx + f.x * baseR;
+                    const fy = cy + f.y * baseR;
+                    const fr = f.r * baseR * (1.05 + softness * 0.25);
+                    const grad = ctx.createRadialGradient(fx, fy, fr * 0.05, fx, fy, fr);
+                    grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+                    grad.addColorStop(innerStop, 'rgba(255, 255, 255, 0.92)');
+                    grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+                    ctx.fillStyle = grad;
+                    ctx.beginPath();
+                    ctx.arc(fx, fy, fr, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            } else {
+                // Organik benek (tam merkezli gradyan)
+                ctx.save();
+                ctx.beginPath();
+                const steps = 48;
+                for (let i = 0; i <= steps; i++) {
+                    const a = (i / steps) * Math.PI * 2;
+                    const wobble = 1 + Math.sin(a * 3 + 0.4) * 0.07 + Math.cos(a * 5 - 1.1) * 0.05 + Math.sin(a * 7) * 0.03;
+                    const r = baseR * wobble;
+                    const x = cx + Math.cos(a) * r;
+                    const y = cy + Math.sin(a) * r;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }
+                ctx.closePath();
+
+                const grad = ctx.createRadialGradient(cx, cy, baseR * 0.08, cx, cy, baseR * 1.16);
+                grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+                grad.addColorStop(innerStop, 'rgba(255, 255, 255, 0.96)');
+                grad.addColorStop(midStop, 'rgba(240, 240, 240, 0.50)');
+                grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+                ctx.fillStyle = grad;
+                ctx.fill();
+                ctx.restore();
+            }
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.needsUpdate = true;
+            _decalTextureCache.set(cacheKey, tex);
+            return tex;
+        }
+
+        /**
+         * Tepe / Orta / Uç yoğunluk parametrelerinden kümülatif olasılık dağılımı (CDF) oluşturur.
+         * Verilen [0..1] örnek değerini şapka üzerindeki u (0.03..0.85) koordinatına dönüştürür.
+         */
+        function buildRegionalDensitySampler(dTop, dMid, dEdge) {
+            const totalWeight = dTop + dMid + dEdge;
+            if (totalWeight <= 0.0001) return null;
+
+            const bins = 100;
+            const uMin = 0.03;
+            const uMax = 0.75; // Kenar yuvarlatma kıvrımının (uRim=0.78) içine taşmadan üst yüzeyde kalır
+            const uMid = 0.40;
+            const cdf = new Float32Array(bins + 1);
+            let sum = 0;
+
+            for (let i = 0; i < bins; i++) {
+                const u = uMin + ((i + 0.5) / bins) * (uMax - uMin);
+                let zoneW;
+                if (u <= uMid) {
+                    const t = (u - uMin) / (uMid - uMin);
+                    const s = t * t * (3 - 2 * t);
+                    zoneW = dTop * (1 - s) + dMid * s;
+                } else {
+                    const t = (u - uMid) / (uMax - uMid);
+                    const s = t * t * (3 - 2 * t);
+                    zoneW = dMid * (1 - s) + dEdge * s;
+                }
+                // Alan dengesi: tepe tamamen boş kalmasın, kenar çevre uzunluğuyla orantılı olsun
+                const areaFactor = 0.22 + u * 0.95;
+                sum += Math.max(0, zoneW) * areaFactor;
+                cdf[i + 1] = sum;
+            }
+
+            if (sum <= 1e-6) return null;
+            for (let i = 1; i <= bins; i++) cdf[i] /= sum;
+
+            return function sampleU(p) {
+                const target = Math.max(0, Math.min(0.99999, p));
+                let lo = 0, hi = bins;
+                while (lo < hi) {
+                    const mid = (lo + hi) >> 1;
+                    if (cdf[mid] < target) lo = mid + 1;
+                    else hi = mid;
+                }
+                const idx = Math.max(1, lo);
+                const c0 = cdf[idx - 1];
+                const c1 = cdf[idx];
+                const frac = (c1 - c0) > 1e-8 ? (target - c0) / (c1 - c0) : 0.5;
+                return uMin + ((idx - 1 + frac) / bins) * (uMax - uMin);
+            };
+        }
+
+        /**
+         * Möller-Trumbore ışın-üçgen kesişimi: Decal merkezini doğrudan düşük/yüksek poligonlu
+         * gerçek şapka yüzeyine oturtarak merkez kaymasını önler.
+         */
+        function intersectRayTriangle(orig, dir, a, b, c) {
+            const EPS = 1e-7;
+            const e1x = b.x - a.x, e1y = b.y - a.y, e1z = b.z - a.z;
+            const e2x = c.x - a.x, e2y = c.y - a.y, e2z = c.z - a.z;
+            const hx = dir.y * e2z - dir.z * e2y;
+            const hy = dir.z * e2x - dir.x * e2z;
+            const hz = dir.x * e2y - dir.y * e2x;
+            const det = e1x * hx + e1y * hy + e1z * hz;
+            if (det > -EPS && det < EPS) return null;
+            const invDet = 1.0 / det;
+            const sx = orig.x - a.x, sy = orig.y - a.y, sz = orig.z - a.z;
+            const u = (sx * hx + sy * hy + sz * hz) * invDet;
+            if (u < -1e-4 || u > 1.0001) return null;
+            const qx = sy * e1z - sz * e1y;
+            const qy = sz * e1x - sx * e1z;
+            const qz = sx * e1y - sy * e1x;
+            const v = (dir.x * qx + dir.y * qy + dir.z * qz) * invDet;
+            if (v < -1e-4 || u + v > 1.0001) return null;
+            const t = (e2x * qx + e2y * qy + e2z * qz) * invDet;
+            if (t <= EPS) return null;
+            return t;
+        }
+
+        /**
+         * N-boyutlu Ramer-Douglas-Peucker eğrilik tabanlı sadeleştirme.
+         * Düz veya sabit yarıçaplı bölümlerdeki gereksiz kenar döngülerini temizler.
+         */
+        function simplifyAdaptiveIndices(pts, tolerance) {
+            const n = pts.length;
+            if (n <= 2) return pts.map((_, i) => i);
+            const dim = pts[0].length;
+            const keep = new Uint8Array(n);
+            keep[0] = 1;
+            keep[n - 1] = 1;
+            const tolSq = tolerance * tolerance;
+
+            function rdp(start, end) {
+                if (end - start <= 1) return;
+                const a = pts[start];
+                const b = pts[end];
+                let abLenSq = 0;
+                for (let d = 0; d < dim; d++) {
+                    const diff = b[d] - a[d];
+                    abLenSq += diff * diff;
+                }
+
+                let maxDistSq = -1;
+                let maxIdx = -1;
+                for (let i = start + 1; i < end; i++) {
+                    const p = pts[i];
+                    let t = 0;
+                    if (abLenSq > 1e-12) {
+                        let dot = 0;
+                        for (let d = 0; d < dim; d++) dot += (p[d] - a[d]) * (b[d] - a[d]);
+                        t = Math.max(0, Math.min(1, dot / abLenSq));
+                    }
+                    let distSq = 0;
+                    for (let d = 0; d < dim; d++) {
+                        const proj = a[d] + t * (b[d] - a[d]);
+                        const diff = p[d] - proj;
+                        distSq += diff * diff;
+                    }
+                    if (distSq > maxDistSq) {
+                        maxDistSq = distSq;
+                        maxIdx = i;
+                    }
+                }
+
+                if (maxDistSq > tolSq && maxIdx !== -1) {
+                    keep[maxIdx] = 1;
+                    rdp(start, maxIdx);
+                    rdp(maxIdx, end);
+                }
+            }
+
+            rdp(0, n - 1);
+            const result = [];
+            for (let i = 0; i < n; i++) {
+                if (keep[i]) result.push(i);
+            }
+            return result;
+        }
+
+        /**
+         * Sutherland-Hodgman poligon kırpma (Decal projeksiyon kutusu için).
+         */
+        function clipPolyAgainstPlane(poly, axis, limit, keepLess) {
+            if (poly.length === 0) return poly;
+            const out = [];
+            const isInside = p => keepLess ? (p[axis] <= limit) : (p[axis] >= limit);
+
+            for (let i = 0; i < poly.length; i++) {
+                const curr = poly[i];
+                const prev = poly[(i + poly.length - 1) % poly.length];
+                const currIn = isInside(curr);
+                const prevIn = isInside(prev);
+
+                if (currIn !== prevIn) {
+                    const denom = curr[axis] - prev[axis];
+                    const t = Math.abs(denom) > 1e-8 ? (limit - prev[axis]) / denom : 0.5;
+                    out.push([
+                        prev[0] + t * (curr[0] - prev[0]),
+                        prev[1] + t * (curr[1] - prev[1]),
+                        prev[2] + t * (curr[2] - prev[2])
+                    ]);
+                }
+                if (currIn) out.push(curr);
+            }
+            return out;
+        }
+
+        /**
+         * Verilen benek transformlarından (pos, normal, size, rot) mantar şapkasına bakan (-normal) eksende
+         * imaj projeksiyonu yapan tekil birleştirilmiş Decal geometrisi üretir.
+         */
+        function buildProjectedSpotDecals(capGeo, spots) {
+            const posAttr = capGeo.attributes.position;
+            const idxAttr = capGeo.index;
+            const triCount = idxAttr ? idxAttr.count / 3 : posAttr.count / 3;
+
+            // Şapka üçgenlerini ve normallerini önbelleğe al
+            const tris = [];
+            const vA = new THREE.Vector3();
+            const vB = new THREE.Vector3();
+            const vC = new THREE.Vector3();
+            const e1 = new THREE.Vector3();
+            const e2 = new THREE.Vector3();
+
+            for (let t = 0; t < triCount; t++) {
+                const i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3;
+                const i1 = idxAttr ? idxAttr.getX(t * 3 + 1) : t * 3 + 1;
+                const i2 = idxAttr ? idxAttr.getX(t * 3 + 2) : t * 3 + 2;
+
+                vA.fromBufferAttribute(posAttr, i0);
+                vB.fromBufferAttribute(posAttr, i1);
+                vC.fromBufferAttribute(posAttr, i2);
+
+                e1.subVectors(vB, vA);
+                e2.subVectors(vC, vA);
+                const n = new THREE.Vector3().crossVectors(e1, e2);
+                const len = n.length();
+                if (len < 1e-8) continue;
+                n.divideScalar(len);
+
+                tris.push({
+                    a: vA.clone(),
+                    b: vB.clone(),
+                    c: vC.clone(),
+                    normal: n
+                });
+            }
+
+            const outPositions = [];
+            const outNormals = [];
+            const outUvs = [];
+            const outColors = [];
+
+            const axisX = new THREE.Vector3();
+            const axisY = new THREE.Vector3();
+            const axisZ = new THREE.Vector3();
+            const upRef = new THREE.Vector3();
+            const rel = new THREE.Vector3();
+            const rayOrig = new THREE.Vector3();
+            const rayDir = new THREE.Vector3();
+            const projPos = new THREE.Vector3();
+
+            for (const sp of spots) {
+                // Projeksiyon ekseni: -axisZ mantar yüzeyine bakar
+                axisZ.copy(sp.normal).normalize();
+
+                // Decal merkezini gerçek üçgen ağ (mesh) yüzeyine ışınla oturt (Low-Poly kaymasını önler)
+                projPos.copy(sp.pos);
+                const rayOffset = 0.65;
+                rayOrig.copy(sp.pos).addScaledVector(axisZ, rayOffset);
+                rayDir.copy(axisZ).negate();
+                let bestDist = Infinity;
+                let hitTri = null;
+                let hitT = null;
+
+                for (const tri of tris) {
+                    if (tri.normal.dot(axisZ) < 0.35) continue;
+                    const t = intersectRayTriangle(rayOrig, rayDir, tri.a, tri.b, tri.c);
+                    if (t !== null) {
+                        const distToExpected = Math.abs(t - rayOffset);
+                        if (distToExpected < bestDist && distToExpected < 0.55) {
+                            bestDist = distToExpected;
+                            hitT = t;
+                            hitTri = tri;
+                        }
+                    }
+                }
+
+                if (hitTri !== null && hitT !== null) {
+                    projPos.copy(rayOrig).addScaledVector(rayDir, hitT);
+                    // Yüzey normalini gerçek üçgen normaline yaklaştırarak projeksiyon sünmesini engelle
+                    axisZ.lerp(hitTri.normal, 0.85).normalize();
+                }
+
+                if (Math.abs(axisZ.y) < 0.98) upRef.set(0, 1, 0);
+                else upRef.set(1, 0, 0);
+                axisX.crossVectors(upRef, axisZ).normalize();
+                axisX.applyAxisAngle(axisZ, sp.rot);
+                axisY.crossVectors(axisZ, axisX).normalize();
+
+                const halfW = sp.halfW;
+                const halfH = sp.halfH;
+                const halfD = sp.halfD;
+
+                for (const tri of tris) {
+                    // Dik açıdan sapan (sünmeye yol açan) üçgenleri ele
+                    if (tri.normal.dot(axisZ) < 0.45) continue;
+
+                    const pts = [tri.a, tri.b, tri.c];
+                    const localTri = [];
+                    let minX = Infinity, maxX = -Infinity;
+                    let minY = Infinity, maxY = -Infinity;
+                    let minZ = Infinity, maxZ = -Infinity;
+
+                    for (let k = 0; k < 3; k++) {
+                        rel.subVectors(pts[k], projPos);
+                        const lx = rel.dot(axisX);
+                        const ly = rel.dot(axisY);
+                        const lz = rel.dot(axisZ);
+                        localTri.push([lx, ly, lz]);
+                        if (lx < minX) minX = lx;
+                        if (lx > maxX) maxX = lx;
+                        if (ly < minY) minY = ly;
+                        if (ly > maxY) maxY = ly;
+                        if (lz < minZ) minZ = lz;
+                        if (lz > maxZ) maxZ = lz;
+                    }
+
+                    // Hızlı AABB elemesi
+                    if (maxX < -halfW || minX > halfW || maxY < -halfH || minY > halfH || maxZ < -halfD || minZ > halfD) {
+                        continue;
+                    }
+
+                    // 6 kutu düzlemine göre kırp
+                    let poly = localTri;
+                    poly = clipPolyAgainstPlane(poly, 0, -halfW, false);
+                    poly = clipPolyAgainstPlane(poly, 0, halfW, true);
+                    poly = clipPolyAgainstPlane(poly, 1, -halfH, false);
+                    poly = clipPolyAgainstPlane(poly, 1, halfH, true);
+                    poly = clipPolyAgainstPlane(poly, 2, -halfD, false);
+                    poly = clipPolyAgainstPlane(poly, 2, halfD, true);
+
+                    if (poly.length < 3) continue;
+
+                    // Kırpılmış poligonu üçgenle ve UV'leri projeksiyondan hesapla
+                    const bias = 0.0025;
+                    const spCol = sp.color || new THREE.Color(1, 1, 1);
+                    for (let k = 1; k < poly.length - 1; k++) {
+                        const triPts = [poly[0], poly[k], poly[k + 1]];
+                        for (let p = 0; p < 3; p++) {
+                            const [lx, ly, lz] = triPts[p];
+                            const wx = projPos.x + axisX.x * lx + axisY.x * ly + axisZ.x * lz + tri.normal.x * bias;
+                            const wy = projPos.y + axisX.y * lx + axisY.y * ly + axisZ.y * lz + tri.normal.y * bias;
+                            const wz = projPos.z + axisX.z * lx + axisY.z * ly + axisZ.z * lz + tri.normal.z * bias;
+
+                            outPositions.push(wx, wy, wz);
+                            outNormals.push(tri.normal.x, tri.normal.y, tri.normal.z);
+                            outUvs.push(0.5 + lx / (2 * halfW), 0.5 + ly / (2 * halfH));
+                            outColors.push(spCol.r, spCol.g, spCol.b);
+                        }
+                    }
+                }
+            }
+
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(outPositions, 3));
+            geo.setAttribute('normal', new THREE.Float32BufferAttribute(outNormals, 3));
+            geo.setAttribute('uv', new THREE.Float32BufferAttribute(outUvs, 2));
+            geo.setAttribute('color', new THREE.Float32BufferAttribute(outColors, 3));
+            return geo;
+        }
+
+        /**
+         * Ana şapka profilinin (merkezden kenar yuvarlatma başlangıcına kadar, s: 0..1) 2D (r, y) koordinatını hesaplar.
+         */
+        function evalRawCapProfile(s, params, rBody, hBody) {
+            let res;
+            switch (params.capType) {
+                case 'dome':
+                    res = {
+                        r: Math.sin(s * Math.PI * 0.46) * rBody,
+                        y: Math.cos(s * Math.PI * 0.46) * hBody
+                    };
+                    break;
+                case 'bell':
+                    res = {
+                        r: Math.pow(s, 0.85) * rBody * (1 + 0.14 * Math.pow(s, 4)),
+                        y: Math.cos(s * Math.PI * 0.5) * hBody * 1.15 - Math.pow(s, 2.2) * hBody * 0.25
+                    };
+                    break;
+                case 'flat':
+                    res = {
+                        r: s * rBody,
+                        y: (1 - Math.pow(s, 2.8)) * hBody * 0.65
+                    };
+                    break;
+                case 'funnel':
+                    res = {
+                        r: Math.pow(s, 0.78) * rBody,
+                        y: Math.pow(s, 1.5) * hBody * 0.95 - (1 - s) * hBody * 0.25
+                    };
+                    break;
+                case 'cone': {
+                    const k = 0.30;
+                    const maxD = Math.sqrt(1 + k * k);
+                    res = {
+                        r: s * rBody,
+                        y: ((maxD - Math.sqrt(s * s + k * k)) / (maxD - k)) * hBody
+                    };
+                    break;
+                }
+                default:
+                    res = {
+                        r: Math.sin(s * Math.PI * 0.46) * rBody,
+                        y: Math.cos(s * Math.PI * 0.46) * hBody
+                    };
+            }
+
+            // Tepe Uzantısı / Basık Omuz (Umbo) Modifier:
+            // Tepesi uzun, tepeden kenarlara doğru olan omuz kısmı basık ve yayvan profil üretir.
+            const umbo = params.capUmbo || 0;
+            if (umbo > 0.001) {
+                const shoulder = Math.min(1, Math.max(0, (s - 0.10) / 0.62));
+                const shoulderSmooth = shoulder * shoulder * (3 - 2 * shoulder);
+                const flattenFactor = 1 - umbo * 0.62 * shoulderSmooth;
+                const apexPeak = Math.exp(-Math.pow(s / 0.26, 2)) * hBody * 0.92 * umbo;
+                res.y = res.y * flattenFactor + apexPeak;
+            }
+            return res;
+        }
+
+        /**
+         * Şapka üst ve kenar (C1 teğetsel radiuslu) yüzey noktasını hesaplar.
+         * u: 0 (tepe) -> 0.78 (ana gövde sonu) -> 1.0 (alt kenar yuvarlatma sonu)
+         */
+        function evaluateCapSurface(u, theta, params) {
+            const uRim = 0.78;
+            const filletR = Math.min(params.capRadius, Math.max(0.25, params.capHeight)) * 0.17;
+            const rBody = Math.max(0.12, params.capRadius - filletR * 0.55);
+            const hBody = params.capHeight;
+
+            let r, y;
+            if (u <= uRim) {
+                const s = u / uRim;
+                const p = evalRawCapProfile(s, params, rBody, hBody);
+                r = p.r;
+                y = p.y;
+            } else {
+                const p1 = evalRawCapProfile(1.0, params, rBody, hBody);
+                const p0 = evalRawCapProfile(0.985, params, rBody, hBody);
+                let tr = p1.r - p0.r;
+                let ty = p1.y - p0.y;
+                const tLen = Math.hypot(tr, ty) || 1;
+                tr /= tLen;
+                ty /= tLen;
+
+                // Profil teğetine dik içe kıvrılan normal (saat yönünde 90°: ty, -tr)
+                const nr = ty;
+                const ny = -tr;
+                const cr = p1.r + filletR * nr;
+                const cy = p1.y + filletR * ny;
+
+                const tArc = (u - uRim) / (1 - uRim);
+                const arcAngle = Math.PI * 0.80;
+                const phi = tArc * arcAngle;
+
+                r = cr + filletR * (-Math.cos(phi) * nr + Math.sin(phi) * tr);
+                y = cy + filletR * (-Math.cos(phi) * ny + Math.sin(phi) * ty);
+            }
+
+            // Doğal organik kenar dalgalanması
+            const waveAmt = params.capWave || 0;
+            if (waveAmt > 0.0001) {
+                const wMask = u * u;
+                const wave = Math.sin(theta * 5 + 0.4) * 0.55 + Math.cos(theta * 3 - 0.9) * 0.45;
+                y += wave * waveAmt * params.capRadius * 0.42 * wMask;
+                r += Math.cos(theta * 4 + 0.7) * waveAmt * params.capRadius * 0.12 * wMask;
+            }
+
+            r = Math.max(0, r);
+            return new THREE.Vector3(Math.cos(theta) * r, y, Math.sin(theta) * r);
+        }
+
+        /**
+         * Tek bir mantar (sap, sap yüzüğü, şapka, alt kapak, lameller ve decal/3D benekler) üretir.
+         */
+        function createSingleMushroom(params, rng) {
+            const grp = new THREE.Group();
+            const lod = POLY_CONFIGS[params.polyLevel] || POLY_CONFIGS.low;
+
+            function attachWireOverlay(mesh, parentGrp) {
+                if (!params.wireframeOverlay || params.wireframe) return;
+                const wireMat = new THREE.MeshBasicMaterial({
+                    color: '#ffffff',
+                    wireframe: true,
+                    transparent: true,
+                    opacity: 0.22,
+                    depthWrite: false
+                });
+                const wireMesh = new THREE.Mesh(mesh.geometry, wireMat);
+                wireMesh.position.copy(mesh.position);
+                wireMesh.quaternion.copy(mesh.quaternion);
+                wireMesh.scale.copy(mesh.scale);
+                wireMesh.userData.isWireOverlay = true;
+                parentGrp.add(wireMesh);
+            }
+
+            // ------------------------------------------
+            // A. SAP (GÖVDE) GEOMETRİSİ
+            // ------------------------------------------
+            // Kümedeki yan mantarlar için merkezden dışa yönlendirilmiş eğilme açısı
+            let bendAngle = rng() * Math.PI * 2;
+            if (typeof params.outwardAngle === 'number') {
+                const outwardStrength = Math.max(0, Math.min(1, params.outwardBias ?? 0.7));
+                const maxJitter = (1 - outwardStrength) * Math.PI;
+                bendAngle = params.outwardAngle + (rng() - 0.5) * 2 * maxJitter;
+            }
+            const bendMag = params.stemBend * params.stemHeight * 0.26;
+            const bendX = Math.cos(bendAngle) * bendMag;
+            const bendZ = Math.sin(bendAngle) * bendMag;
+
+            function getStemCenter(t) {
+                const bend = Math.sin(t * Math.PI * 0.85);
+                return new THREE.Vector3(bendX * bend, t * params.stemHeight, bendZ * bend);
+            }
+
+            function getStemRadius(t) {
+                const bulbFactor = 1 + (params.stemBulb - 1) * Math.exp(-Math.pow(t / 0.28, 2));
+                const taper = 1 - 0.18 * t;
+                return Math.max(0.03, params.stemRadius * bulbFactor * taper);
+            }
+
+            // Eğrilik tabanlı adaptif dikey örnekler (gereksiz düz edge loop'lar elenir)
+            const denseN = 40;
+            const denseT = [];
+            const densePts4D = [];
+            for (let i = 0; i <= denseN; i++) {
+                const t = i / denseN;
+                const c = getStemCenter(t);
+                const r = getStemRadius(t);
+                denseT.push(t);
+                densePts4D.push([c.x, c.y, c.z, r * 1.4]);
+            }
+            const keptIdx = simplifyAdaptiveIndices(densePts4D, lod.stemTolerance);
+            const stemRings = [];
+
+            // Yuvarlatılmış (radiuslu) kapalı sap tabanı
+            const r0 = getStemRadius(0);
+            const c0 = getStemCenter(0);
+            const baseDrop = Math.min(r0 * 0.42, params.stemHeight * 0.12);
+            const baseSteps = (params.polyLevel === 'ultraLow') ? 1 : 2;
+            for (let b = baseSteps; b >= 1; b--) {
+                const ang = (b / (baseSteps + 1)) * (Math.PI * 0.5);
+                const br = r0 * Math.cos(ang);
+                const by = c0.y - baseDrop * Math.sin(ang);
+                stemRings.push({
+                    center: new THREE.Vector3(c0.x, by, c0.z),
+                    radius: br,
+                    t: 0,
+                    normalY: -Math.sin(ang)
+                });
+            }
+
+            for (const idx of keptIdx) {
+                const t = denseT[idx];
+                stemRings.push({
+                    center: getStemCenter(t),
+                    radius: getStemRadius(t),
+                    t
+                });
+            }
+
+            const radialSegs = lod.stemRadialSegs;
+            const stemPositions = [];
+            const stemColors = [];
+            const stemIndices = [];
+
+            const colStemTop = new THREE.Color(params.stemColor);
+            const colStemBot = new THREE.Color(params.useGradient ? params.stemColor2 : params.stemColor);
+            const tmpCol = new THREE.Color();
+
+            // Alt merkez vertex (tabanı kapatır)
+            const bottomCenterIdx = 0;
+            stemPositions.push(c0.x, c0.y - baseDrop, c0.z);
+            stemColors.push(colStemBot.r, colStemBot.g, colStemBot.b);
+
+            const ringOffset = 1;
+            const upVec = new THREE.Vector3(0, 1, 0);
+            const refVec = new THREE.Vector3();
+            const sideVec = new THREE.Vector3();
+            const fwdVec = new THREE.Vector3();
+            const tanVec = new THREE.Vector3();
+
+            for (let i = 0; i < stemRings.length; i++) {
+                const ring = stemRings[i];
+                const tNext = Math.min(1, ring.t + 0.02);
+                const tPrev = Math.max(0, ring.t - 0.02);
+                tanVec.subVectors(getStemCenter(tNext), getStemCenter(tPrev)).normalize();
+                if (tanVec.lengthSq() < 0.001) tanVec.copy(upVec);
+
+                // Sağ-el kuralına göre (sideVec × fwdVec = +tanVec) dışa bakan eksenler
+                if (Math.abs(tanVec.z) < 0.9) refVec.set(0, 0, 1);
+                else refVec.set(1, 0, 0);
+                sideVec.crossVectors(tanVec, refVec).normalize();
+                fwdVec.crossVectors(tanVec, sideVec).normalize();
+
+                tmpCol.copy(colStemBot).lerp(colStemTop, Math.pow(ring.t, 0.75));
+                for (let j = 0; j < radialSegs; j++) {
+                    const theta = (j / radialSegs) * Math.PI * 2;
+                    const cosT = Math.cos(theta);
+                    const sinT = Math.sin(theta);
+                    const vx = ring.center.x + (sideVec.x * cosT + fwdVec.x * sinT) * ring.radius;
+                    const vy = ring.center.y + (sideVec.y * cosT + fwdVec.y * sinT) * ring.radius;
+                    const vz = ring.center.z + (sideVec.z * cosT + fwdVec.z * sinT) * ring.radius;
+                    stemPositions.push(vx, vy, vz);
+                    stemColors.push(tmpCol.r, tmpCol.g, tmpCol.b);
+                }
+            }
+
+            // Taban yelpazesi (dışa/aşağı bakan doğru sarım)
+            for (let j = 0; j < radialSegs; j++) {
+                const jNext = (j + 1) % radialSegs;
+                stemIndices.push(bottomCenterIdx, ringOffset + jNext, ringOffset + j);
+            }
+
+            // Sap yan yüzleri (dışa bakan normaller: a, b, d ve b, c, d; dikişsiz kaynaklı)
+            for (let i = 0; i < stemRings.length - 1; i++) {
+                const rowA = ringOffset + i * radialSegs;
+                const rowB = ringOffset + (i + 1) * radialSegs;
+                for (let j = 0; j < radialSegs; j++) {
+                    const jNext = (j + 1) % radialSegs;
+                    const a = rowA + j;
+                    const b = rowA + jNext;
+                    const c = rowB + jNext;
+                    const d = rowB + j;
+                    stemIndices.push(a, b, d);
+                    stemIndices.push(b, c, d);
+                }
+            }
+
+            const stemGeo = new THREE.BufferGeometry();
+            stemGeo.setAttribute('position', new THREE.Float32BufferAttribute(stemPositions, 3));
+            stemGeo.setAttribute('color', new THREE.Float32BufferAttribute(stemColors, 3));
+            stemGeo.setIndex(stemIndices);
+            stemGeo.computeVertexNormals();
+
+            const stemMat = new THREE.MeshStandardMaterial({
+                color: '#ffffff',
+                vertexColors: true,
+                roughness: Math.min(0.95, params.roughness + 0.2),
+                metalness: 0.02,
+                wireframe: params.wireframe,
+                flatShading: params.flatShading,
+                emissive: params.biolum ? new THREE.Color(params.glowColor) : new THREE.Color('#000000'),
+                emissiveIntensity: params.biolum ? 0.18 : 0
+            });
+            const stemMesh = new THREE.Mesh(stemGeo, stemMat);
+            stemMesh.castShadow = true;
+            stemMesh.receiveShadow = true;
+            grp.add(stemMesh);
+            attachWireOverlay(stemMesh, grp);
+
+            // ------------------------------------------
+            // B. SAP YÜZÜĞÜ (ETEK / ANNULUS)
+            // ------------------------------------------
+            if (params.hasRing) {
+                const ringT = 0.66;
+                const rCenter = getStemCenter(ringT);
+                const rBase = getStemRadius(ringT);
+                const rTan = new THREE.Vector3().subVectors(getStemCenter(ringT + 0.03), getStemCenter(ringT - 0.03)).normalize();
+
+                const ringProfile = lod.ringSimple
+                    ? [
+                        { r: rBase * 0.96, y: 0.06 },
+                        { r: rBase * 1.78, y: -0.14 },
+                        { r: rBase * 1.55, y: -0.22 }
+                    ]
+                    : [
+                        { r: rBase * 0.96, y: 0.08 },
+                        { r: rBase * 1.38, y: -0.02 },
+                        { r: rBase * 1.85, y: -0.15 },
+                        { r: rBase * 1.68, y: -0.24 },
+                        { r: rBase * 1.05, y: -0.14 }
+                    ];
+
+                const rSegs = lod.ringSegs;
+                const rPos = [];
+                const rIdx = [];
+                for (let i = 0; i < ringProfile.length; i++) {
+                    const prof = ringProfile[i];
+                    for (let j = 0; j < rSegs; j++) {
+                        const th = (j / rSegs) * Math.PI * 2;
+                        const wave = Math.sin(th * 5) * 0.025 * (i > 0 ? 1 : 0);
+                        rPos.push(Math.cos(th) * prof.r, prof.y + wave, Math.sin(th) * prof.r);
+                    }
+                }
+                for (let i = 0; i < ringProfile.length - 1; i++) {
+                    for (let j = 0; j < rSegs; j++) {
+                        const jNext = (j + 1) % rSegs;
+                        const a = i * rSegs + j;
+                        const b = i * rSegs + jNext;
+                        const c = (i + 1) * rSegs + jNext;
+                        const d = (i + 1) * rSegs + j;
+                        rIdx.push(a, b, d);
+                        rIdx.push(b, c, d);
+                    }
+                }
+                const ringGeo = new THREE.BufferGeometry();
+                ringGeo.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
+                ringGeo.setIndex(rIdx);
+                ringGeo.computeVertexNormals();
+
+                const ringMat = new THREE.MeshStandardMaterial({
+                    color: params.stemColor,
+                    roughness: 0.72,
+                    side: THREE.DoubleSide,
+                    wireframe: params.wireframe,
+                    flatShading: params.flatShading
+                });
+                const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+                ringMesh.position.copy(rCenter);
+                ringMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), rTan);
+                ringMesh.castShadow = true;
+                grp.add(ringMesh);
+                attachWireOverlay(ringMesh, grp);
+            }
+
+            // ------------------------------------------
+            // C. ŞAPKA GEOMETRİSİ (ADAPTİF + C1 RADİUSLU KENAR)
+            // ------------------------------------------
+            const capContainer = new THREE.Group();
+            const topCenter = getStemCenter(1.0);
+            const topTan = new THREE.Vector3().subVectors(topCenter, getStemCenter(0.92)).normalize();
+            const stemTopR = getStemRadius(1.0);
+
+            // Ana şapka gövdesi (u: 0..0.78) eğrilik tabanlı sadeleştirilir, kenar radiusu (0.78..1.0) korunur
+            const uRim = 0.78;
+            const bodySamples = 32;
+            const bodyPts2D = [];
+            for (let i = 0; i <= bodySamples; i++) {
+                const u = (i / bodySamples) * uRim;
+                const p = evaluateCapSurface(u, 0, { ...params, capWave: 0 });
+                bodyPts2D.push([Math.hypot(p.x, p.z), p.y]);
+            }
+            const keptBodyIdx = simplifyAdaptiveIndices(bodyPts2D, lod.capTolerance);
+            const uValues = [];
+            for (const idx of keptBodyIdx) {
+                const u = (idx / bodySamples) * uRim;
+                if (u > 0.001) uValues.push(u);
+            }
+            if (uValues.length === 0 || uValues[uValues.length - 1] < uRim - 0.001) {
+                uValues.push(uRim);
+            }
+            for (let k = 1; k <= lod.rimSegs; k++) {
+                uValues.push(uRim + (k / lod.rimSegs) * (1 - uRim));
+            }
+
+            const capTSegs = lod.capTSegs;
+            const capPositions = [];
+            const capColors = [];
+            const capIndices = [];
+
+            const colCapCenter = new THREE.Color(params.capColor);
+            const colCapEdge = new THREE.Color(params.useGradient ? params.capColor2 : params.capColor);
+            const gradBal = Math.max(0.15, Math.min(0.85, params.gradientBalance || 0.5));
+            const gradExp = Math.log(0.5) / Math.log(gradBal);
+
+            // Tekil tepe noktası (apex)
+            const apexPt = evaluateCapSurface(0, 0, params);
+            capPositions.push(apexPt.x, apexPt.y, apexPt.z);
+            capColors.push(colCapCenter.r, colCapCenter.g, colCapCenter.b);
+
+            const rimVerts = [];
+            for (let i = 0; i < uValues.length; i++) {
+                const u = uValues[i];
+                const gT = Math.pow(Math.min(1, u / uRim), gradExp);
+                tmpCol.copy(colCapCenter).lerp(colCapEdge, gT);
+
+                for (let j = 0; j < capTSegs; j++) {
+                    const theta = (j / capTSegs) * Math.PI * 2;
+                    const pt = evaluateCapSurface(u, theta, params);
+                    capPositions.push(pt.x, pt.y, pt.z);
+                    capColors.push(tmpCol.r, tmpCol.g, tmpCol.b);
+                    if (i === uValues.length - 1) rimVerts.push(pt);
+                }
+            }
+
+            // Tepe üçgen yelpazesi (dikişsiz, tek apex)
+            for (let j = 0; j < capTSegs; j++) {
+                const jNext = (j + 1) % capTSegs;
+                capIndices.push(0, 1 + jNext, 1 + j);
+            }
+
+            // Şapka halkaları (dikişsiz kaynaklı)
+            for (let i = 0; i < uValues.length - 1; i++) {
+                const rowA = 1 + i * capTSegs;
+                const rowB = 1 + (i + 1) * capTSegs;
+                for (let j = 0; j < capTSegs; j++) {
+                    const jNext = (j + 1) % capTSegs;
+                    const a = rowA + j;
+                    const b = rowA + jNext;
+                    const c = rowB + jNext;
+                    const d = rowB + j;
+                    capIndices.push(a, b, d);
+                    capIndices.push(b, c, d);
+                }
+            }
+
+            const capGeo = new THREE.BufferGeometry();
+            capGeo.setAttribute('position', new THREE.Float32BufferAttribute(capPositions, 3));
+            capGeo.setAttribute('color', new THREE.Float32BufferAttribute(capColors, 3));
+            capGeo.setIndex(capIndices);
+            capGeo.computeVertexNormals();
+
+            const capMat = new THREE.MeshStandardMaterial({
+                color: '#ffffff',
+                vertexColors: true,
+                roughness: params.roughness,
+                metalness: 0.04,
+                wireframe: params.wireframe,
+                flatShading: params.flatShading,
+                emissive: params.biolum ? new THREE.Color(params.glowColor) : new THREE.Color('#000000'),
+                emissiveIntensity: params.biolum ? 0.32 : 0
+            });
+            const capMesh = new THREE.Mesh(capGeo, capMat);
+            capMesh.castShadow = true;
+            capMesh.receiveShadow = true;
+            capContainer.add(capMesh);
+            attachWireOverlay(capMesh, capContainer);
+
+            // ------------------------------------------
+            // D. ALT KAPAK (UNDERSIDE) VE RADYAL LAMELLER (GILLS)
+            // ------------------------------------------
+            const isFunnel = params.capType === 'funnel';
+            const minRimY = rimVerts.reduce((acc, v) => Math.min(acc, v.y), Infinity);
+            const neckR = stemTopR * 0.92;
+            const underCenterY = isFunnel
+                ? Math.min(apexPt.y - Math.max(0.14, stemTopR * 0.65), minRimY - params.capHeight * 0.55)
+                : Math.min(minRimY + params.capHeight * 0.14, apexPt.y - Math.max(0.08, params.capHeight * 0.22));
+
+            // Alt kapak yüzey yüksekliği: huni şapkalarda dış alt eğriyi takip ederek çanağa girmeyi önler
+            function evalUnderY(rimY, s) {
+                if (isFunnel) {
+                    const curve = Math.pow(s, 1.35);
+                    return underCenterY + (rimY - underCenterY) * curve;
+                }
+                return underCenterY + (rimY - underCenterY) * s;
+            }
+
+            const underRings = Math.max(1, parseInt(params.underSegs, 10) || 1);
+            const uPos = [];
+            const uIdx = [];
+
+            // Alt merkez (sapın içine gömülü)
+            uPos.push(0, underCenterY, 0);
+
+            for (let rIdx = 0; rIdx < underRings; rIdx++) {
+                const s = (rIdx + 1) / underRings; // 0'a yakın -> 1 (dış kenar)
+                for (let j = 0; j < capTSegs; j++) {
+                    const rv = rimVerts[j];
+                    const rimR = Math.hypot(rv.x, rv.z);
+                    const curR = neckR + (rimR - neckR) * s;
+                    const scaleR = rimR > 1e-5 ? curR / rimR : 0;
+                    const ux = rv.x * scaleR;
+                    const uz = rv.z * scaleR;
+                    const uy = evalUnderY(rv.y, s);
+                    uPos.push(ux, uy, uz);
+                }
+            }
+
+            // İç halka -> merkez
+            for (let j = 0; j < capTSegs; j++) {
+                const jNext = (j + 1) % capTSegs;
+                uIdx.push(0, 1 + j, 1 + jNext);
+            }
+            // Ara halkalar
+            for (let rIdx = 0; rIdx < underRings - 1; rIdx++) {
+                const rowA = 1 + rIdx * capTSegs;
+                const rowB = 1 + (rIdx + 1) * capTSegs;
+                for (let j = 0; j < capTSegs; j++) {
+                    const jNext = (j + 1) % capTSegs;
+                    const a = rowA + j;
+                    const b = rowA + jNext;
+                    const c = rowB + jNext;
+                    const d = rowB + j;
+                    uIdx.push(a, d, b);
+                    uIdx.push(b, d, c);
+                }
+            }
+
+            const underGeo = new THREE.BufferGeometry();
+            underGeo.setAttribute('position', new THREE.Float32BufferAttribute(uPos, 3));
+            underGeo.setIndex(uIdx);
+            underGeo.computeVertexNormals();
+
+            const gillMat = new THREE.MeshStandardMaterial({
+                color: params.gillColor,
+                roughness: 0.72,
+                side: THREE.DoubleSide,
+                wireframe: params.wireframe,
+                flatShading: params.flatShading,
+                emissive: params.biolum ? new THREE.Color(params.glowColor) : new THREE.Color('#000000'),
+                emissiveIntensity: params.biolum ? 0.65 : 0
+            });
+            const underMesh = new THREE.Mesh(underGeo, gillMat);
+            underMesh.receiveShadow = true;
+            capContainer.add(underMesh);
+            attachWireOverlay(underMesh, capContainer);
+
+            // Radyal Lameller (poligonal kenar kirişine tam oturur, taşmaz)
+            const gillCount = Math.max(0, parseInt(params.gillCount, 10) || 0);
+            const gillSegs = Math.max(1, parseInt(params.gillSegs, 10) || 2);
+            if (gillCount > 0) {
+                const gPos = [];
+                const gIdx = [];
+                let vCursor = 0;
+
+                for (let g = 0; g < gillCount; g++) {
+                    const theta = (g / gillCount) * Math.PI * 2;
+                    // Poligonal kenar kirişi üzerinde bu açıya karşılık gelen gerçek kenar noktası
+                    const segF = (g / gillCount) * capTSegs;
+                    const j0 = Math.floor(segF) % capTSegs;
+                    const j1 = (j0 + 1) % capTSegs;
+                    const frac = segF - Math.floor(segF);
+                    const rv0 = rimVerts[j0];
+                    const rv1 = rimVerts[j1];
+                    const edgeX = rv0.x + (rv1.x - rv0.x) * frac;
+                    const edgeY = rv0.y + (rv1.y - rv0.y) * frac;
+                    const edgeZ = rv0.z + (rv1.z - rv0.z) * frac;
+
+                    const edgeR = Math.hypot(edgeX, edgeZ);
+                    const startR = Math.min(edgeR * 0.4, neckR * 0.96);
+                    const endR = edgeR * 0.985;
+                    if (endR <= startR + 0.01) continue;
+
+                    const dirX = edgeX / (edgeR || 1);
+                    const dirZ = edgeZ / (edgeR || 1);
+                    const gillDepth = Math.min(params.capHeight * 0.24, Math.max(0.04, (endR - startR) * 0.18));
+
+                    const baseIdx = vCursor;
+                    for (let k = 0; k <= gillSegs; k++) {
+                        const s = k / gillSegs;
+                        const rr = startR + (endR - startR) * s;
+                        const topY = evalUnderY(edgeY, s) + 0.004;
+                        const arch = Math.sin(s * Math.PI);
+                        const botY = topY - gillDepth * arch;
+
+                        gPos.push(dirX * rr, topY, dirZ * rr);
+                        gPos.push(dirX * rr, botY, dirZ * rr);
+                        vCursor += 2;
+                    }
+
+                    for (let k = 0; k < gillSegs; k++) {
+                        const a = baseIdx + k * 2;
+                        const b = a + 1;
+                        const c = a + 2;
+                        const d = a + 3;
+                        gIdx.push(a, b, c);
+                        gIdx.push(b, d, c);
+                    }
+                }
+
+                if (gPos.length > 0) {
+                    const gillGeo = new THREE.BufferGeometry();
+                    gillGeo.setAttribute('position', new THREE.Float32BufferAttribute(gPos, 3));
+                    gillGeo.setIndex(gIdx);
+                    gillGeo.computeVertexNormals();
+                    const gillMesh = new THREE.Mesh(gillGeo, gillMat);
+                    capContainer.add(gillMesh);
+                    attachWireOverlay(gillMesh, capContainer);
+                }
+            }
+
+            // ------------------------------------------
+            // E. BENEKLER / SİĞİLLER (DECAL VEYA 3D MESH)
+            // ------------------------------------------
+            if (params.hasSpots && params.spotCount > 0) {
+                const sampler = buildRegionalDensitySampler(
+                    params.spotDensityTop,
+                    params.spotDensityMid,
+                    params.spotDensityEdge
+                );
+
+                if (sampler) {
+                    const baseSpotCol1 = new THREE.Color(params.spotColor);
+                    const baseSpotCol2 = new THREE.Color(params.spotColor2 || params.spotColor);
+                    const spots = [];
+                    const goldenAngle = 2.39996323;
+                    const phaseOffset = rng() * Math.PI * 2;
+
+                    for (let i = 0; i < params.spotCount; i++) {
+                        const p = (i + 0.35 + rng() * 0.30) / params.spotCount;
+                        const u = sampler(p);
+                        const theta = phaseOffset + i * goldenAngle + (rng() - 0.5) * 0.32;
+
+                        const pos = evaluateCapSurface(u, theta, params);
+                        const du = 0.015;
+                        const dt = 0.025;
+                        const pU = evaluateCapSurface(Math.min(uRim, u + du), theta, params);
+                        const pT = evaluateCapSurface(u, theta + dt, params);
+                        const vU = new THREE.Vector3().subVectors(pU, pos);
+                        const vT = new THREE.Vector3().subVectors(pT, pos);
+                        const normal = new THREE.Vector3().crossVectors(vT, vU).normalize();
+                        if (normal.lengthSq() < 0.01) normal.set(0, 1, 0);
+
+                        const sizeScale = (0.72 + rng() * 0.56) * (1.08 - u * 0.32);
+                        const spRadius = params.spotSize * sizeScale;
+
+                        // Renk modu
+                        const spColor = new THREE.Color();
+                        if (params.spotColorMode === 'dual') {
+                            spColor.copy(rng() < 0.5 ? baseSpotCol1 : baseSpotCol2);
+                        } else if (params.spotColorMode === 'gradient') {
+                            const gRatio = Math.max(0, Math.min(1, (u - 0.03) / 0.72));
+                            spColor.copy(baseSpotCol1).lerp(baseSpotCol2, gRatio);
+                        } else if (params.spotColorMode === 'varied') {
+                            spColor.copy(baseSpotCol1).lerp(baseSpotCol2, rng() * 0.45);
+                            spColor.offsetHSL((rng() - 0.5) * 0.04, (rng() - 0.5) * 0.08, (rng() - 0.5) * 0.12);
+                        } else {
+                            spColor.copy(baseSpotCol1);
+                        }
+
+                        spots.push({
+                            pos,
+                            normal,
+                            rot: rng() * Math.PI * 2,
+                            halfW: spRadius * 1.45,
+                            halfH: spRadius * 1.45,
+                            halfD: spRadius * 1.35 + 0.12,
+                            radius: spRadius,
+                            color: spColor
+                        });
+                    }
+
+                    if (params.spotMode === 'decal') {
+                        const decalGeo = buildProjectedSpotDecals(capGeo, spots);
+                        if (decalGeo.attributes.position.count > 0) {
+                            const decalTex = getSpotDecalTexture(params.spotPattern, params.spotSoftness);
+                            const decalMat = new THREE.MeshStandardMaterial({
+                                map: decalTex,
+                                color: '#ffffff',
+                                vertexColors: true,
+                                transparent: true,
+                                alphaTest: 0.05,
+                                roughness: Math.min(0.95, params.roughness + 0.15),
+                                depthWrite: false,
+                                polygonOffset: true,
+                                polygonOffsetFactor: -2,
+                                wireframe: params.wireframe,
+                                emissive: params.biolum ? new THREE.Color(params.glowColor) : new THREE.Color('#000000'),
+                                emissiveIntensity: params.biolum ? 0.55 : 0
+                            });
+                            const decalMesh = new THREE.Mesh(decalGeo, decalMat);
+                            capContainer.add(decalMesh);
+                        }
+                    } else {
+                        const spotGeo = new THREE.SphereGeometry(1, lod.spotSegsW, lod.spotSegsH);
+                        const upAxis = new THREE.Vector3(0, 1, 0);
+                        for (const sp of spots) {
+                            const spotMat = new THREE.MeshStandardMaterial({
+                                color: sp.color,
+                                roughness: 0.65,
+                                wireframe: params.wireframe,
+                                flatShading: params.flatShading,
+                                emissive: params.biolum ? new THREE.Color(params.glowColor) : new THREE.Color('#000000'),
+                                emissiveIntensity: params.biolum ? 0.55 : 0
+                            });
+                            const spotMesh = new THREE.Mesh(spotGeo, spotMat);
+                            spotMesh.position.copy(sp.pos);
+                            spotMesh.quaternion.setFromUnitVectors(upAxis, sp.normal);
+                            spotMesh.scale.set(sp.radius, sp.radius * 0.42, sp.radius);
+                            spotMesh.castShadow = true;
+                            capContainer.add(spotMesh);
+                            attachWireOverlay(spotMesh, capContainer);
+                        }
+                    }
+                }
+            }
+
+            // Gravitropizm: Özellikle sivri/uzun veya eğik mantarların kafası (şapkası) yukarı bakar
+            const worldUp = new THREE.Vector3(0, 1, 0);
+            const tiltAngle = worldUp.angleTo(topTan);
+            const isPointy = (
+                params.capType === 'cone' ||
+                params.capType === 'bell' ||
+                (params.capUmbo || 0) > 0.12 ||
+                (params.capHeight / Math.max(0.2, params.capRadius)) > 0.8
+            );
+            const uprightBlend = isPointy
+                ? 0.96
+                : Math.min(0.88, 0.55 + tiltAngle * 0.55);
+            const capUp = topTan.clone().lerp(worldUp, uprightBlend).normalize();
+
+            // Şapkayı sapın ucuna boşluksuz oturt
+            const embedOffset = Math.max(0.08, stemTopR * 0.32 + tiltAngle * stemTopR * 0.4);
+            capContainer.position.copy(topCenter).addScaledVector(capUp, -underCenterY - embedOffset);
+            capContainer.quaternion.setFromUnitVectors(worldUp, capUp);
+            grp.add(capContainer);
+
+            return grp;
+        }
+
+        /**
+         * Tek bir tür için şekil parametrelerine uyumlu öbek (cluster) oluşturur.
+         * Şapkaların birbirine girmemesi için yan mantarları büyük olandan uzaklaştırır ve merkezden dışa eğer.
+         */
+        function buildSpeciesCluster(baseParams, count, mainRng, clusterRng, originX, originZ, maxSpread) {
+            const clusterGrp = new THREE.Group();
+            const shapeDefaults = getClusterDefaultsForShape(baseParams.capType);
+            const spreadFactor = baseParams.clusterSpread ?? shapeDefaults.clusterSpread;
+            const outwardAmount = baseParams.clusterOutward ?? shapeDefaults.clusterOutward;
+            const subScaleBase = baseParams.clusterSubScale ?? shapeDefaults.clusterSubScale;
+            const avoidOverlap = baseParams.clusterAvoidOverlap !== false;
+
+            // Küme modunda yalnızca ana mantarın yarıçapı hafifçe büyür
+            const mainParams = count > 1
+                ? { ...baseParams, capRadius: baseParams.capRadius * (1.06 + Math.min(0.10, (count - 1) * 0.02)) }
+                : baseParams;
+
+            const mainMushroom = createSingleMushroom(mainParams, mainRng);
+            mainMushroom.position.set(originX, getGroundHeightAt(originX, originZ), originZ);
+            clusterGrp.add(mainMushroom);
+
+            if (count <= 1) return clusterGrp;
+
+            const innerRingCount = Math.min(count - 1, 6);
+            const outerRingCount = Math.max(0, count - 1 - innerRingCount);
+            // Merkeze/dışa bakan radyal aks boyunca kaydırma (dairesel açıyı çevirmek yerine radyal ekseni kaydırır)
+            const radialShiftFactor = baseParams.clusterRadialSpin || 0;
+            const placedCaps = [{ x: 0, z: 0, r: mainParams.capRadius }];
+
+            for (let i = 1; i < count; i++) {
+                const isOuter = i > innerRingCount;
+                const ringIdx = isOuter ? (i - 1 - innerRingCount) : (i - 1);
+                const ringTotal = isOuter ? Math.max(1, outerRingCount) : Math.max(1, innerRingCount);
+                const angle = (ringIdx / ringTotal) * Math.PI * 2 + (isOuter ? 0.52 : 0) + (clusterRng() - 0.5) * 0.36;
+
+                // Yan mantar ölçeği (şekle ve kullanıcı parametresine göre)
+                const scale = Math.max(0.20, Math.min(0.90, subScaleBase + (clusterRng() - 0.5) * 0.16));
+                const subCapMul = 0.88 + (clusterRng() - 0.5) * 0.14;
+                const effectiveSubCapR = baseParams.capRadius * subCapMul * scale;
+                // Merkezden dışa doğru eğilme miktarı: şapkayı ana mantardan dışarı taşır
+                const outwardBend = Math.min(
+                    1.2,
+                    Math.max(baseParams.stemBend, 0.15) + outwardAmount * (isOuter ? 0.55 : 0.42) + clusterRng() * 0.14
+                );
+                // Sapın dışa eğilmesiyle şapkanın kazandığı yatay açıklık (sin(0.85π) ≈ 0.454)
+                const bendShiftR = outwardBend * baseParams.stemHeight * 0.26 * Math.sin(0.85 * Math.PI) * scale * outwardAmount;
+
+                // Temel uzaklaşma mesafesi + merkeze/dışa bakan radyal aks boyunca kaydırma
+                const ringMul = isOuter ? (1.42 + clusterRng() * 0.32) : (0.78 + clusterRng() * 0.28);
+                const radialAxisOffset = radialShiftFactor * Math.max(0.45, baseParams.capRadius * 0.65) * (isOuter ? 1.25 : 1.0);
+                let dist = Math.max(baseParams.stemRadius * 1.4, ringMul * spreadFactor * Math.max(0.55, baseParams.capRadius * 0.78) + radialAxisOffset);
+
+                // Şapka çakışmasını önleme: ana mantar ve daha önce yerleşen şapkalarla güvenli açıklık
+                if (avoidOverlap) {
+                    const minFromMain = (mainParams.capRadius + effectiveSubCapR) * 0.92 - bendShiftR;
+                    dist = Math.max(dist, Math.max(baseParams.stemRadius * 1.8, minFromMain));
+
+                    for (let step = 0; step < 6; step++) {
+                        const capX = Math.cos(angle) * (dist + bendShiftR);
+                        const capZ = Math.sin(angle) * (dist + bendShiftR);
+                        let collided = false;
+                        for (const p of placedCaps) {
+                            const dCap = Math.hypot(capX - p.x, capZ - p.z);
+                            const needed = (p.r + effectiveSubCapR) * 0.86;
+                            if (dCap < needed) {
+                                dist += (needed - dCap) * 0.65;
+                                collided = true;
+                            }
+                        }
+                        if (!collided) break;
+                    }
+                }
+
+                dist = Math.min(maxSpread, dist);
+                placedCaps.push({
+                    x: Math.cos(angle) * (dist + bendShiftR),
+                    z: Math.sin(angle) * (dist + bendShiftR),
+                    r: effectiveSubCapR
+                });
+
+                const subParams = {
+                    ...baseParams,
+                    stemBend: outwardBend,
+                    outwardAngle: angle,
+                    outwardBias: outwardAmount,
+                    capRadius: baseParams.capRadius * subCapMul,
+                    spotCount: Math.round(baseParams.spotCount * 0.72)
+                };
+
+                const sub = createSingleMushroom(subParams, clusterRng);
+                const sx = originX + Math.cos(angle) * dist;
+                const sz = originZ + Math.sin(angle) * dist;
+                sub.position.set(sx, getGroundHeightAt(sx, sz), sz);
+                sub.scale.setScalar(scale);
+                // outwardAngle dünya koordinatıyla hizalı kalsın diye rotation.y uygulanmaz
+                const isPointySub = (
+                    subParams.capType === 'cone' ||
+                    subParams.capType === 'bell' ||
+                    (subParams.capUmbo || 0) > 0.12 ||
+                    (subParams.capHeight / Math.max(0.2, subParams.capRadius)) > 0.8
+                );
+                const maxWholeTilt = isPointySub ? 0.0 : 0.05;
+                sub.rotation.z = (clusterRng() - 0.5) * maxWholeTilt;
+                sub.rotation.x = (clusterRng() - 0.5) * maxWholeTilt;
+                clusterGrp.add(sub);
+            }
+
+            return clusterGrp;
+        }
+
+        /**
+         * Tüm mantar grubunu (tekil, küme veya tüm türler bir arada öbek öbek) yeniden oluşturur.
+         */
+        function rebuildMushrooms() {
+            clearGroup(mushroomGroup);
+            const rng = createRNG(state.seed);
+            const clusterRng = createRNG(state.clusterSeed);
+
+            if (state.showAllForest) {
+                // Tüm 10 türü aynı orman zemininde öbek öbek yerleştir.
+                // Büyük türler birbirinden uzak konumlandırılır ve öbekleri 2–3 mantar (1 büyük + 1–2 küçük) ile dengelenir.
+                const baseAngle = clusterRng() * Math.PI * 2;
+                const forestLayout = [
+                    // İç halka (3 öbek: 1 büyük, 1 orta, 1 minik)
+                    { key: 'amanita',     r: 2.35, ang: baseAngle + 0.0,               count: 3, spread: 1.35 },
+                    { key: 'chanterelle', r: 2.20, ang: baseAngle + Math.PI * 2 / 3,   count: 4, spread: 1.15 },
+                    { key: 'biolum',      r: 2.15, ang: baseAngle + Math.PI * 4 / 3,   count: 5, spread: 0.95 },
+                    // Dış halka (7 öbek: büyük ve küçük türler dönüşümlü dizilir)
+                    { key: 'parasol',     r: 5.35, ang: baseAngle + 0.25 + (0 / 7) * Math.PI * 2, count: 2, spread: 1.65 },
+                    { key: 'skyblue',     r: 5.05, ang: baseAngle + 0.25 + (1 / 7) * Math.PI * 2, count: 5, spread: 0.90 },
+                    { key: 'milkcap',     r: 5.20, ang: baseAngle + 0.25 + (2 / 7) * Math.PI * 2, count: 3, spread: 1.30 },
+                    { key: 'porcini',     r: 5.45, ang: baseAngle + 0.25 + (3 / 7) * Math.PI * 2, count: 2, spread: 1.55 },
+                    { key: 'amethyst',    r: 4.95, ang: baseAngle + 0.25 + (4 / 7) * Math.PI * 2, count: 5, spread: 1.00 },
+                    { key: 'inkcap',      r: 5.25, ang: baseAngle + 0.25 + (5 / 7) * Math.PI * 2, count: 3, spread: 1.10 },
+                    { key: 'shiitake',    r: 5.15, ang: baseAngle + 0.25 + (6 / 7) * Math.PI * 2, count: 4, spread: 1.25 }
+                ];
+
+                forestLayout.forEach((slot, idx) => {
+                    const preset = PRESETS[slot.key];
+                    const jitterR = slot.r + (clusterRng() - 0.5) * 0.45;
+                    const jitterAng = slot.ang + (clusterRng() - 0.5) * 0.16;
+                    const ox = Math.cos(jitterAng) * jitterR;
+                    const oz = Math.sin(jitterAng) * jitterR;
+
+                    const patchParams = {
+                        ...state,
+                        ...preset,
+                        // Her tür kendi şapka şeklinin küme yerleşim parametrelerini kullanır
+                        ...getClusterDefaultsForShape(preset.capType),
+                        clusterAvoidOverlap: state.clusterAvoidOverlap,
+                        // Kullanıcının seçtiği teknik görünüm ayarlarını koru
+                        polyLevel: state.polyLevel,
+                        flatShading: state.flatShading,
+                        wireframe: state.wireframe,
+                        wireframeOverlay: state.wireframeOverlay,
+                        spotMode: state.spotMode,
+                        gillSegs: state.gillSegs,
+                        underSegs: state.underSegs
+                    };
+
+                    const patchRng = createRNG(state.seed + (idx + 1) * 7919);
+                    const patchClusterRng = createRNG(state.clusterSeed + (idx + 1) * 3571);
+                    const patch = buildSpeciesCluster(patchParams, slot.count, patchRng, patchClusterRng, ox, oz, slot.spread * 1.25);
+                    mushroomGroup.add(patch);
+                });
+            } else {
+                const count = parseInt(state.clusterCount, 10);
+                const singleCluster = buildSpeciesCluster(state, count, rng, clusterRng, 0, 0, 3.8);
+                mushroomGroup.add(singleCluster);
+            }
+
+            updateAtmosphere();
+            updatePolyCount();
+        }
+
+        function updateAtmosphere() {
+            if (state.biolum) {
+                scene.background.set('#050912');
+                if (scene.fog) scene.fog.color.set('#050912');
+                ambientLight.intensity = 0.28;
+                dirLight.intensity = 0.42;
+                rimLight.color.set(state.glowColor);
+                rimLight.intensity = 0.95;
+                glowPointLight.color.set(state.glowColor);
+                glowPointLight.intensity = 2.4;
+                glowPointLight.position.y = state.stemHeight * 0.85;
+                if (sporesSystem) {
+                    sporesSystem.material.color.set(state.glowColor);
+                    sporesSystem.material.opacity = 0.9;
+                }
+            } else {
+                scene.background.set('#0b1116');
+                if (scene.fog) scene.fog.color.set('#0b1116');
+                ambientLight.intensity = 0.68;
+                dirLight.intensity = 1.35;
+                rimLight.color.set('#4fd1c5');
+                rimLight.intensity = 0.52;
+                glowPointLight.intensity = 0;
+                if (sporesSystem) {
+                    sporesSystem.material.color.set('#d9f99d');
+                    sporesSystem.material.opacity = 0.55;
+                }
+            }
+            if (groundGroup) groundGroup.visible = state.showGround;
+            if (sporesSystem) sporesSystem.visible = state.showSpores;
+        }
+
+        function clearGroup(grp) {
+            while (grp.children.length > 0) {
+                const obj = grp.children[0];
+                obj.traverse(child => {
+                    if (child.geometry) child.geometry.dispose();
+                    if (child.material) {
+                        if (Array.isArray(child.material)) child.material.forEach(m => m.dispose());
+                        else child.material.dispose();
+                    }
+                });
+                grp.remove(obj);
+            }
+        }
+
+        function updatePolyCount() {
+            let tris = 0;
+            mushroomGroup.traverse(obj => {
+                if (obj.isMesh && obj.geometry && !obj.userData.isWireOverlay) {
+                    const geo = obj.geometry;
+                    tris += geo.index ? geo.index.count / 3 : geo.attributes.position.count / 3;
+                }
+            });
+            const triCount = Math.round(tris);
+            const polyCount = Math.round(tris / 2);
+            const label = `Poligon: ${polyCount.toLocaleString('tr-TR')} • Üçgen: ${triCount.toLocaleString('tr-TR')}`;
+            document.getElementById('poly-count').textContent = label;
+            const hudEl = document.getElementById('hud-poly-count');
+            if (hudEl) hudEl.textContent = label;
+        }
+
+        // ==========================================
+        // 5. KAMERA VE ETKİLEŞİM (FARE + DOKUNMATİK)
+        // ==========================================
+        const _panRight = new THREE.Vector3();
+        const _panUp = new THREE.Vector3();
+
+        function updateCameraPosition() {
+            const r = camControl.radius;
+            const sinP = Math.sin(camControl.phi);
+            camera.position.set(
+                camControl.panX + r * sinP * Math.sin(camControl.theta),
+                camControl.panY + r * Math.cos(camControl.phi),
+                camControl.panZ + r * sinP * Math.cos(camControl.theta)
+            );
+            camera.lookAt(camControl.panX, camControl.panY, camControl.panZ);
+        }
+
+        function setupEvents(el) {
+            // Sağ tık menüsünü engelle (RMB pan için)
+            el.addEventListener('contextmenu', e => e.preventDefault());
+
+            el.addEventListener('mousedown', e => {
+                if (e.button === 1 || e.button === 2) {
+                    e.preventDefault();
+                    camControl.isPanning = true;
+                    camControl.isDragging = false;
+                } else if (e.button === 0) {
+                    camControl.isDragging = true;
+                    camControl.isPanning = false;
+                }
+                camControl.prevX = e.clientX;
+                camControl.prevY = e.clientY;
+            });
+
+            window.addEventListener('mousemove', e => {
+                if (!camControl.isDragging && !camControl.isPanning) return;
+                const dx = e.clientX - camControl.prevX;
+                const dy = e.clientY - camControl.prevY;
+                camControl.prevX = e.clientX;
+                camControl.prevY = e.clientY;
+
+                if (camControl.isPanning) {
+                    const panSpeed = camControl.radius * 0.0014;
+                    camera.updateMatrixWorld();
+                    _panRight.setFromMatrixColumn(camera.matrixWorld, 0);
+                    _panUp.setFromMatrixColumn(camera.matrixWorld, 1);
+
+                    camControl.targetPanX += (-_panRight.x * dx + _panUp.x * dy) * panSpeed;
+                    camControl.targetPanY += (-_panRight.y * dx + _panUp.y * dy) * panSpeed;
+                    camControl.targetPanZ += (-_panRight.z * dx + _panUp.z * dy) * panSpeed;
+                } else {
+                    camControl.targetTheta -= dx * 0.008;
+                    camControl.targetPhi = Math.max(0.18, Math.min(Math.PI - 0.18, camControl.targetPhi - dy * 0.008));
+                }
+            });
+
+            window.addEventListener('mouseup', () => {
+                camControl.isDragging = false;
+                camControl.isPanning = false;
+            });
+
+            el.addEventListener('wheel', e => {
+                e.preventDefault();
+                camControl.targetRadius = Math.max(2.6, Math.min(24, camControl.targetRadius + e.deltaY * 0.008));
+            }, { passive: false });
+
+            el.addEventListener('touchstart', e => {
+                if (e.touches.length === 1) {
+                    camControl.isDragging = true;
+                    camControl.prevX = e.touches[0].clientX;
+                    camControl.prevY = e.touches[0].clientY;
+                } else if (e.touches.length === 2) {
+                    camControl.isDragging = false;
+                    camControl.pinchDist = Math.hypot(
+                        e.touches[0].clientX - e.touches[1].clientX,
+                        e.touches[0].clientY - e.touches[1].clientY
+                    );
+                }
+            }, { passive: true });
+
+            el.addEventListener('touchmove', e => {
+                if (e.touches.length === 1 && camControl.isDragging) {
+                    const dx = e.touches[0].clientX - camControl.prevX;
+                    const dy = e.touches[0].clientY - camControl.prevY;
+                    camControl.prevX = e.touches[0].clientX;
+                    camControl.prevY = e.touches[0].clientY;
+
+                    camControl.targetTheta -= dx * 0.009;
+                    camControl.targetPhi = Math.max(0.18, Math.min(Math.PI - 0.18, camControl.targetPhi - dy * 0.009));
+                } else if (e.touches.length === 2) {
+                    const dist = Math.hypot(
+                        e.touches[0].clientX - e.touches[1].clientX,
+                        e.touches[0].clientY - e.touches[1].clientY
+                    );
+                    const delta = camControl.pinchDist - dist;
+                    camControl.pinchDist = dist;
+                    camControl.targetRadius = Math.max(2.6, Math.min(24, camControl.targetRadius + delta * 0.025));
+                }
+            }, { passive: true });
+
+            el.addEventListener('touchend', () => {
+                camControl.isDragging = false;
+            });
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // ==========================================
+        // 6. ANİMASYON DÖNGÜSÜ
+        // ==========================================
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const t = clock.getElapsedTime();
+
+            if (state.autoRotate && !camControl.isDragging && !camControl.isPanning) {
+                camControl.targetTheta += 0.0035;
+            }
+
+            camControl.theta += (camControl.targetTheta - camControl.theta) * 0.12;
+            camControl.phi += (camControl.targetPhi - camControl.phi) * 0.12;
+            camControl.radius += (camControl.targetRadius - camControl.radius) * 0.12;
+            camControl.panX += (camControl.targetPanX - camControl.panX) * 0.15;
+            camControl.panY += (camControl.targetPanY - camControl.panY) * 0.15;
+            camControl.panZ += (camControl.targetPanZ - camControl.panZ) * 0.15;
+            updateCameraPosition();
+
+            if (mushroomGroup) {
+                mushroomGroup.rotation.z = Math.sin(t * 0.9) * 0.015;
+                mushroomGroup.rotation.x = Math.cos(t * 0.7) * 0.01;
+            }
+
+            if (state.biolum && glowPointLight) {
+                glowPointLight.intensity = 2.1 + Math.sin(t * 2.2) * 0.45;
+            }
+
+            if (sporesSystem && state.showSpores) {
+                const pos = sporesSystem.geometry.attributes.position;
+                for (let i = 0; i < sporeData.length; i++) {
+                    const d = sporeData[i];
+                    let x = pos.getX(i) + Math.sin(t + d.phase) * d.drift;
+                    let y = pos.getY(i) + d.speedY;
+                    let z = pos.getZ(i) + Math.cos(t * 0.8 + d.phase) * d.drift;
+                    if (y > 5.0) y = 0.2;
+                    pos.setXYZ(i, x, y, z);
+                }
+                pos.needsUpdate = true;
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // ==========================================
+        // 7. DIŞA AKTARMA (PNG & 3D .OBJ)
+        // ==========================================
+        function exportPNG() {
+            renderer.render(scene, camera);
+            const link = document.createElement('a');
+            link.download = `mantar-3d-${Date.now()}.png`;
+            link.href = renderer.domElement.toDataURL('image/png');
+            link.click();
+            showToast('PNG görseli indirildi!');
+        }
+
+        function exportOBJ() {
+            try {
+                let output = '# 3D Mantar Olusturucu - OBJ Export\n';
+                let vertexOffset = 1;
+                const v = new THREE.Vector3();
+
+                mushroomGroup.updateMatrixWorld(true);
+                mushroomGroup.traverse(obj => {
+                    if (!obj.isMesh || !obj.geometry || obj.userData.isWireOverlay) return;
+                    const geo = obj.geometry;
+                    const pos = geo.attributes.position;
+                    if (!pos) return;
+
+                    output += `o Mesh_${vertexOffset}\n`;
+                    for (let i = 0; i < pos.count; i++) {
+                        v.fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld);
+                        output += `v ${v.x.toFixed(4)} ${v.y.toFixed(4)} ${v.z.toFixed(4)}\n`;
+                    }
+
+                    if (geo.index) {
+                        const idx = geo.index;
+                        for (let i = 0; i < idx.count; i += 3) {
+                            const a = idx.getX(i) + vertexOffset;
+                            const b = idx.getX(i + 1) + vertexOffset;
+                            const c = idx.getX(i + 2) + vertexOffset;
+                            output += `f ${a} ${b} ${c}\n`;
+                        }
+                    } else {
+                        for (let i = 0; i < pos.count; i += 3) {
+                            const a = i + vertexOffset;
+                            const b = i + 1 + vertexOffset;
+                            const c = i + 2 + vertexOffset;
+                            output += `f ${a} ${b} ${c}\n`;
+                        }
+                    }
+                    vertexOffset += pos.count;
+                });
+
+                const blob = new Blob([output], { type: 'text/plain;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.download = `mantar-3d-${Date.now()}.obj`;
+                link.href = url;
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                showToast('3D .OBJ modeli başarıyla indirildi!');
+            } catch (err) {
+                showToast('Model dışa aktarılırken bir hata oluştu.');
+            }
+        }
+
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.classList.remove('hidden');
+            toast.classList.add('toast-enter');
+            clearTimeout(window._toastTimer);
+            window._toastTimer = setTimeout(() => {
+                toast.classList.add('hidden');
+            }, 2600);
+        }
+
+        // ==========================================
+        // 8. ARAYÜZ BAĞLANTILARI (UI BINDINGS)
+        // ==========================================
+        function syncUIFromState() {
+            const rangeKeys = [
+                'capRadius', 'capHeight', 'capWave', 'capUmbo', 'stemHeight', 'stemRadius', 'stemBulb', 'stemBend',
+                'gradientBalance', 'spotCount', 'spotSize', 'spotSoftness', 'spotDensityTop', 'spotDensityMid', 'spotDensityEdge',
+                'gillCount', 'gillSegs', 'underSegs', 'roughness', 'clusterCount',
+                'clusterSpread', 'clusterOutward', 'clusterRadialSpin', 'clusterSubScale'
+            ];
+            rangeKeys.forEach(k => {
+                const el = document.getElementById(k);
+                const valEl = document.getElementById('val-' + k);
+                if (el) el.value = state[k];
+                if (valEl) valEl.textContent = Number.isInteger(state[k]) ? state[k] : Number(state[k]).toFixed(2);
+            });
+
+            document.getElementById('capType').value = state.capType;
+            document.getElementById('spotMode').value = state.spotMode;
+            document.getElementById('spotColorMode').value = state.spotColorMode;
+            document.getElementById('spotPattern').value = state.spotPattern;
+            document.getElementById('useGradient').checked = state.useGradient;
+            document.getElementById('hasRing').checked = state.hasRing;
+            document.getElementById('hasSpots').checked = state.hasSpots;
+            document.getElementById('biolum').checked = state.biolum;
+            document.getElementById('clusterAvoidOverlap').checked = state.clusterAvoidOverlap;
+            document.getElementById('showAllForest').checked = state.showAllForest;
+            document.getElementById('showGround').checked = state.showGround;
+            document.getElementById('showSpores').checked = state.showSpores;
+            document.getElementById('autoRotate').checked = state.autoRotate;
+            document.getElementById('wireframe').checked = state.wireframe;
+            document.getElementById('wireframeOverlay').checked = state.wireframeOverlay;
+            document.getElementById('flatShading').checked = state.flatShading;
+
+            const allForestBtn = document.getElementById('btn-all-forest');
+            if (allForestBtn) {
+                allForestBtn.classList.toggle('bg-emerald-500/25', state.showAllForest);
+                allForestBtn.classList.toggle('border-emerald-400/70', state.showAllForest);
+                allForestBtn.classList.toggle('text-emerald-300', state.showAllForest);
+            }
+
+            ['capColor', 'capColor2', 'stemColor', 'stemColor2', 'gillColor', 'spotColor', 'spotColor2', 'glowColor'].forEach(k => {
+                const el = document.getElementById(k);
+                if (el) el.value = state[k];
+            });
+
+            document.querySelectorAll('.lod-btn').forEach(btn => {
+                const isAct = btn.dataset.lod === state.polyLevel;
+                btn.classList.toggle('active', isAct);
+                btn.classList.toggle('border-emerald-400/70', isAct);
+                btn.classList.toggle('bg-emerald-500/20', isAct);
+                btn.classList.toggle('text-emerald-300', isAct);
+                btn.classList.toggle('border-white/10', !isAct);
+                btn.classList.toggle('bg-white/5', !isAct);
+            });
+
+            document.querySelectorAll('.spot-zone-btn').forEach(btn => {
+                const isAct = btn.dataset.zone === state.spotZone;
+                btn.classList.toggle('active', isAct);
+                btn.classList.toggle('border-emerald-400/70', isAct);
+                btn.classList.toggle('bg-emerald-500/20', isAct);
+                btn.classList.toggle('text-emerald-300', isAct);
+                btn.classList.toggle('border-white/10', !isAct);
+                btn.classList.toggle('bg-white/5', !isAct);
+                btn.classList.toggle('text-slate-300', !isAct);
+            });
+        }
+
+        function bindUI() {
+            // Sekme geçişleri
+            document.querySelectorAll('.tab-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    document.querySelectorAll('.tab-btn').forEach(b => {
+                        b.classList.remove('active', 'bg-emerald-500/20', 'text-emerald-300');
+                        b.classList.add('text-slate-400');
+                    });
+                    btn.classList.add('active', 'bg-emerald-500/20', 'text-emerald-300');
+                    btn.classList.remove('text-slate-400');
+
+                    document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
+                    const target = document.getElementById('tab-' + btn.dataset.tab);
+                    if (target) target.classList.remove('hidden');
+                });
+            });
+
+            // Kontrol paneli aç/kapat
+            const panel = document.getElementById('control-panel');
+            let panelOpen = true;
+            document.getElementById('btn-toggle-panel').addEventListener('click', () => {
+                panelOpen = !panelOpen;
+                if (panelOpen) {
+                    panel.classList.remove('translate-x-[115%]', 'opacity-0', 'pointer-events-none');
+                } else {
+                    panel.classList.add('translate-x-[115%]', 'opacity-0', 'pointer-events-none');
+                }
+            });
+
+            // Hazır türler
+            document.querySelectorAll('.preset-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    const wasForest = state.showAllForest;
+                    state.showAllForest = false;
+                    const preset = PRESETS[btn.dataset.preset];
+                    Object.assign(state, preset, getClusterDefaultsForShape(preset.capType));
+                    state.seed = Math.floor(Math.random() * 99999);
+                    syncUIFromState();
+                    if (wasForest) {
+                        buildGround();
+                        camControl.targetRadius = 7.2;
+                        camControl.targetPhi = 1.18;
+                        camControl.targetPanX = 0;
+                        camControl.targetPanY = 1.4;
+                        camControl.targetPanZ = 0;
+                    }
+                    rebuildMushrooms();
+                });
+            });
+
+            // Tüm türler bir arada (öbek öbek) görünüm geçişi
+            function toggleAllForest(enabled) {
+                state.showAllForest = enabled;
+                syncUIFromState();
+                buildGround();
+                rebuildMushrooms();
+                if (enabled) {
+                    camControl.targetRadius = 15.5;
+                    camControl.targetPhi = 1.06;
+                    camControl.targetPanX = 0;
+                    camControl.targetPanY = 1.1;
+                    camControl.targetPanZ = 0;
+                    showToast('Tüm türler öbek öbek sahnede!');
+                } else {
+                    camControl.targetRadius = 7.2;
+                    camControl.targetPhi = 1.18;
+                    camControl.targetPanX = 0;
+                    camControl.targetPanY = 1.4;
+                    camControl.targetPanZ = 0;
+                }
+            }
+
+            document.getElementById('showAllForest').addEventListener('change', e => {
+                toggleAllForest(e.target.checked);
+            });
+            document.getElementById('btn-all-forest').addEventListener('click', () => {
+                toggleAllForest(!state.showAllForest);
+            });
+
+            // Poligon Seviyesi (LOD) butonları
+            document.querySelectorAll('.lod-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    state.polyLevel = btn.dataset.lod;
+                    const lod = POLY_CONFIGS[state.polyLevel] || POLY_CONFIGS.high;
+                    state.gillSegs = lod.gillSteps;
+                    state.underSegs = lod.underUSegs;
+                    syncUIFromState();
+                    buildGround();
+                    rebuildMushrooms();
+                });
+            });
+
+            document.getElementById('flatShading').addEventListener('change', e => {
+                state.flatShading = e.target.checked;
+                buildGround();
+                rebuildMushrooms();
+            });
+
+            // Slider kontrolleri
+            const floatSliders = [
+                'capRadius', 'capHeight', 'capWave', 'capUmbo', 'stemHeight', 'stemRadius', 'stemBulb', 'stemBend',
+                'gradientBalance', 'spotSize', 'spotSoftness', 'spotDensityTop', 'spotDensityMid', 'spotDensityEdge', 'roughness',
+                'clusterSpread', 'clusterOutward', 'clusterRadialSpin', 'clusterSubScale'
+            ];
+            floatSliders.forEach(k => {
+                document.getElementById(k).addEventListener('input', e => {
+                    state[k] = parseFloat(e.target.value);
+                    document.getElementById('val-' + k).textContent = state[k].toFixed(2);
+                    rebuildMushrooms();
+                });
+            });
+
+            const intSliders = ['spotCount', 'gillCount', 'gillSegs', 'underSegs', 'clusterCount'];
+            intSliders.forEach(k => {
+                document.getElementById(k).addEventListener('input', e => {
+                    state[k] = parseInt(e.target.value, 10);
+                    document.getElementById('val-' + k).textContent = state[k];
+                    rebuildMushrooms();
+                });
+            });
+
+            // Select ve Checkboxlar
+            document.getElementById('capType').addEventListener('change', e => {
+                state.capType = e.target.value;
+                Object.assign(state, getClusterDefaultsForShape(state.capType));
+                syncUIFromState();
+                rebuildMushrooms();
+            });
+
+            document.getElementById('spotMode').addEventListener('change', e => {
+                state.spotMode = e.target.value;
+                rebuildMushrooms();
+            });
+
+            document.getElementById('spotColorMode').addEventListener('change', e => {
+                state.spotColorMode = e.target.value;
+                rebuildMushrooms();
+            });
+
+            document.getElementById('spotPattern').addEventListener('change', e => {
+                state.spotPattern = e.target.value;
+                rebuildMushrooms();
+            });
+
+            // Yoğunlaşma alanı hızlı butonları
+            document.querySelectorAll('.spot-zone-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const zone = btn.dataset.zone;
+                    state.spotZone = zone;
+                    const preset = SPOT_ZONE_PRESETS[zone];
+                    if (preset) {
+                        state.spotDensityTop = preset.top;
+                        state.spotDensityMid = preset.mid;
+                        state.spotDensityEdge = preset.edge;
+                    }
+                    syncUIFromState();
+                    rebuildMushrooms();
+                });
+            });
+
+            // Hızlı renk paletleri
+            document.querySelectorAll('.palette-chip').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const pal = COLOR_PALETTES[btn.dataset.palette];
+                    if (!pal) return;
+                    Object.assign(state, pal);
+                    syncUIFromState();
+                    rebuildMushrooms();
+                });
+            });
+
+            ['useGradient', 'hasRing', 'hasSpots', 'biolum', 'clusterAvoidOverlap', 'wireframe', 'wireframeOverlay'].forEach(k => {
+                document.getElementById(k).addEventListener('change', e => {
+                    state[k] = e.target.checked;
+                    rebuildMushrooms();
+                });
+            });
+
+            document.getElementById('showGround').addEventListener('change', e => {
+                state.showGround = e.target.checked;
+                rebuildMushrooms();
+            });
+            document.getElementById('showSpores').addEventListener('change', e => {
+                state.showSpores = e.target.checked;
+                updateAtmosphere();
+            });
+            document.getElementById('autoRotate').addEventListener('change', e => {
+                state.autoRotate = e.target.checked;
+            });
+
+            // Renk seçiciler
+            ['capColor', 'capColor2', 'stemColor', 'stemColor2', 'gillColor', 'spotColor', 'spotColor2', 'glowColor'].forEach(k => {
+                document.getElementById(k).addEventListener('input', e => {
+                    state[k] = e.target.value;
+                    rebuildMushrooms();
+                });
+            });
+
+            // Rastgele oluşturucu
+            document.getElementById('btn-randomize').addEventListener('click', () => {
+                document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+                const types = ['dome', 'bell', 'flat', 'funnel', 'cone'];
+                const patterns = ['organic', 'dots', 'ring', 'scales', 'speckle'];
+                const zones = ['balanced', 'top', 'midBand', 'edge'];
+                const colorModes = ['single', 'dual', 'gradient', 'varied'];
+                const palettes = [
+                    { cap: '#b91c1c', cap2: '#f97316', stem: '#fef3c7', stem2: '#c8b38a', gill: '#fde68a', spot: '#ffffff', spot2: '#fde047', glow: '#fb7185' },
+                    { cap: '#5b21b6', cap2: '#ec4899', stem: '#ddd6fe', stem2: '#6d28d9', gill: '#38bdf8', spot: '#e0f2fe', spot2: '#f472b6', glow: '#38bdf8' },
+                    { cap: '#c2410c', cap2: '#facc15', stem: '#ffedd5', stem2: '#d97706', gill: '#fed7aa', spot: '#fff7ed', spot2: '#facc15', glow: '#fb923c' },
+                    { cap: '#065f46', cap2: '#84cc16', stem: '#d1fae5', stem2: '#047857', gill: '#34d399', spot: '#a7f3d0', spot2: '#bef264', glow: '#34d399' },
+                    { cap: '#5c3317', cap2: '#b07b49', stem: '#f5f5f4', stem2: '#a89274', gill: '#d6d3d1', spot: '#fef3c7', spot2: '#d97706', glow: '#f59e0b' },
+                    { cap: '#be185d', cap2: '#fbcfe8', stem: '#fce7f3', stem2: '#f472b6', gill: '#f9a8d4', spot: '#ffffff', spot2: '#fde68a', glow: '#f472b6' },
+                    { cap: '#1e1b4b', cap2: '#06b6d4', stem: '#bfdbfe', stem2: '#334155', gill: '#22d3ee', spot: '#67e8f9', spot2: '#a855f7', glow: '#22d3ee' }
+                ];
+                const pal = palettes[Math.floor(Math.random() * palettes.length)];
+
+                state.seed = Math.floor(Math.random() * 999999);
+                state.capType = types[Math.floor(Math.random() * types.length)];
+                // Küme yerleşim parametrelerini seçilen şapka şeklinden al
+                Object.assign(state, getClusterDefaultsForShape(state.capType));
+                state.capRadius = +(0.45 + Math.random() * 1.75).toFixed(2);
+                state.capHeight = +(0.30 + Math.random() * 1.35).toFixed(2);
+                state.capWave = +(Math.random() * 0.28).toFixed(2);
+                state.capUmbo = Math.random() < 0.38 ? +(0.25 + Math.random() * 0.70).toFixed(2) : 0;
+                state.stemHeight = +(1.3 + Math.random() * 2.2).toFixed(2);
+                state.stemRadius = +(0.16 + Math.random() * 0.36).toFixed(2);
+                state.stemBulb = +(0.9 + Math.random() * 1.1).toFixed(2);
+                state.stemBend = +(Math.random() * 0.85).toFixed(2);
+                state.hasRing = Math.random() > 0.45;
+                const subtleDecals = Math.random() < 0.32;
+                state.hasSpots = true;
+                state.spotZone = zones[Math.floor(Math.random() * zones.length)];
+                state.spotColorMode = colorModes[Math.floor(Math.random() * colorModes.length)];
+                state.spotPattern = patterns[Math.floor(Math.random() * patterns.length)];
+                state.spotCount = subtleDecals
+                    ? Math.floor(6 + Math.random() * 9)
+                    : Math.floor(16 + Math.random() * 50);
+                state.spotSize = subtleDecals
+                    ? +(0.05 + Math.random() * 0.05).toFixed(2)
+                    : +(0.06 + Math.random() * 0.10).toFixed(2);
+                state.spotSoftness = subtleDecals
+                    ? +(0.45 + Math.random() * 0.35).toFixed(2)
+                    : +(0.15 + Math.random() * 0.65).toFixed(2);
+                state.useGradient = true;
+                state.gradientBalance = +(0.35 + Math.random() * 0.35).toFixed(2);
+                state.capColor = pal.cap;
+                state.capColor2 = pal.cap2;
+                state.stemColor = pal.stem;
+                state.stemColor2 = pal.stem2;
+                state.gillColor = pal.gill;
+                state.spotColor = pal.spot;
+                state.spotColor2 = pal.spot2;
+                state.glowColor = pal.glow;
+
+                syncUIFromState();
+                rebuildMushrooms();
+                showToast('Yeni rastgele mantar oluşturuldu!');
+            });
+
+            // Kamera sıfırlama
+            document.getElementById('btn-reset-cam').addEventListener('click', () => {
+                camControl.targetTheta = 0.65;
+                camControl.targetPhi = state.showAllForest ? 1.06 : 1.18;
+                camControl.targetRadius = state.showAllForest ? 15.5 : 7.2;
+                camControl.targetPanX = 0;
+                camControl.targetPanY = state.showAllForest ? 1.1 : 1.4;
+                camControl.targetPanZ = 0;
+            });
+
+            // Küme yerleşimini sıfırlama / yenileme
+            document.getElementById('btn-reset-cluster').addEventListener('click', () => {
+                state.clusterSeed = Math.floor(Math.random() * 999999);
+                rebuildMushrooms();
+                showToast('Küme yerleşimi sıfırlandı!');
+            });
+
+            // Dışa aktarma butonları
+            document.getElementById('btn-export-png').addEventListener('click', exportPNG);
+            document.getElementById('btn-export-obj').addEventListener('click', exportOBJ);
+        }
+
+        // ==========================================
+        // 9. BAŞLATMA (WINDOW ONLOAD)
+        // ==========================================
+        window.onload = function () {
+            initScene();
+            bindUI();
+            syncUIFromState();
+            animate();
+        };
+    </script>
+</body>
+</html>
