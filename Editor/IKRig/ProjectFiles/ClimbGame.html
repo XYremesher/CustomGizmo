@@ -765,13 +765,23 @@
             /* Voxel level, landscape (this is what a PC browser window
                actually renders under, since it's wide/short rather than
                tall/narrow - see the PC/mobile parity note above). B takes
-               Mine's row spot (right hand); Mine drops to its own row
-               just under it. object-place-btn/delete/rotate mirror that
-               same row - B/Mine are mutually exclusive (by request), so
-               object-place-btn/delete/rotate reuse Dig/Place's own slots
-               in that row instead of needing their own. */
+               Mine's row spot (right hand). object-place-btn/delete/
+               rotate mirror that same row - B/Mine are mutually exclusive
+               (by request), so object-place-btn/delete/rotate reuse Dig/
+               Place's own slots in that row instead of needing their own.
+               Kaan: "pcde UI mobildeki gibi olsun. şuanda biraz
+               buttonlar üstüste biniyor" - Mine used to just drop to
+               bottom:195px here ("its own row just under" B), which reads
+               fine on the short landscape-phone height this was tuned
+               against, but is a FIXED px value independent of window
+               height, and punch-btn's own row (bottom:190px) sits right
+               on top of it regardless of window size - every voxel level
+               had this overlap, just unnoticed until Voxel (new decor)
+               became the level that loads by default. Docked under map
+               instead (same right:12px lane, a clear gap below it) so it
+               never shares a row with punch no matter the window shape. */
             body.ui-alt.voxel-build-ui #build-btn { bottom: 245px; right: 65px; }
-            body.ui-alt.voxel-build-ui #mine-btn  { bottom: 195px; }
+            body.ui-alt.voxel-build-ui #mine-btn  { bottom: 245px; right: 12px; }
             body.ui-alt.voxel-build-ui #object-place-btn { bottom: 245px; right: 120px; left: auto; }
             /* A row just above object-place-btn, by request (they sat
                level with it and half under it). Confirm (run) takes the
