@@ -14638,17 +14638,26 @@ export function startGame(CharacterClass) {
                 _voxelDecor.push(tree);
                 if (!s.proc && s.sand) markSandTree(tree);
             });
-            if (voxelDecorVariant === 'new') scatterVoxelAcorns();
+            if (voxelDecorVariant === 'new') {
+                scatterVoxelAcorns();
+                scatterVoxelMushrooms();
+                scatterVoxelResourcePickups(root, groundRoot);
+                scatterVoxelReeds(root, groundRoot);
+            }
         } else if (voxelDecorVariant === 'new') {
             // Kaan: "klonda ağaçlar yerine yeni ağaçlar çanta ve
             // toplanabilen itemler olsun" - new procedural trees instead of
             // the old Tree.glb, plus a carryable bag and acorn pickups near
-            // the oak-preset trees.
+            // the oak-preset trees. "voxel new decorda flint wood reed stone
+            // mushroom bulunsun" added the other four (2026-12-09).
             _savedTrees = [];
             scatterVoxelTreesProcedural(root, VOXEL_TREE_MAX_PLATFORM, null);
             if (groundRoot) scatterVoxelTreesProcedural(groundRoot, VOXEL_TREE_MAX_GROUND, pbLifted);
             scatterVoxelBags(root, VOXEL_BAG_COUNT);
             scatterVoxelAcorns();
+            scatterVoxelMushrooms();
+            scatterVoxelResourcePickups(root, groundRoot);
+            scatterVoxelReeds(root, groundRoot);
         } else {
             _savedTrees = [];
             scatterVoxelTrees(root, VOXEL_TREE_MAX_PLATFORM, null);
@@ -15148,94 +15157,7 @@ export function startGame(CharacterClass) {
         });
     }
 
-    const _voxelCamDir = new THREE.Vector3();
-    const _voxelCamNear = new THREE.Vector3();
-    const _voxelCamPoint = new THREE.Vector3();
-    const _voxelCamCandidate = new THREE.Vector3();
-    const _voxelCamBest = new THREE.Vector3();
     const _voxelCamDesired = new THREE.Vector3();
-    const _voxelCamRay = new THREE.Raycaster();
-    let _voxelCamNoExit = false;
-    _voxelCamRay.firstHitOnly = true;
-    function voxelCameraPositionClear(cam, point) {
-        const near = cam.near + 0.05;
-        const halfHeight = Math.tan(THREE.MathUtils.degToRad(cam.fov * 0.5)) * near;
-        const pad = Math.hypot(near, halfHeight, halfHeight * cam.aspect);
-        if (voxelSolidAt(point.x, point.y, point.z)) return false;
-        for (let x = -1; x <= 1; x += 2) {
-            for (let y = -1; y <= 1; y += 2) {
-                for (let z = -1; z <= 1; z += 2) {
-                    if (voxelSolidAt(point.x + x * pad, point.y + y * pad, point.z + z * pad)) return false;
-                }
-            }
-        }
-        return true;
-    }
-    function keepCameraOutOfVoxels(cam, playerPoint, position = cam.position, report = true) {
-        const mesh = voxelMeshBuilder.getMesh();
-        if (!(currentLevel === 'local_voxel' || isGridVoxelLevel()) || !mesh) return false;
-        _voxelCamDir.copy(playerPoint).sub(position);
-        const distance = _voxelCamDir.length();
-        if (distance >= 0.01) _voxelCamDir.divideScalar(distance);
-        let roofHitDistance = Infinity;
-        // A clear camera can still be outside a cave, looking through its roof.
-        if (distance >= 0.01 && voxelHasRoof(char.group.position)) {
-            _voxelCamRay.set(playerPoint, _voxelCamNear.copy(_voxelCamDir).negate());
-            _voxelCamRay.far = distance;
-            const hits = _voxelCamRay.intersectObject(mesh, false);
-            if (hits.length) roofHitDistance = hits[0].distance;
-        }
-        if (voxelCameraPositionClear(cam, position) && roofHitDistance === Infinity) {
-            if (report) _voxelCamNoExit = false;
-            return false;
-        }
-        const steps = Math.ceil(distance / Math.max(0.05, voxelMeshBuilder.cubeSize * 0.1));
-        let found = false;
-        for (let i = 1; i <= steps; i++) {
-            const fromPlayer = roofHitDistance < Infinity
-                ? Math.max(0, roofHitDistance * (1 - i / steps))
-                : distance * (1 - i / steps);
-            _voxelCamPoint.copy(playerPoint).addScaledVector(_voxelCamDir, -fromPlayer);
-            const x = _voxelCamPoint.x, y = _voxelCamPoint.y, z = _voxelCamPoint.z;
-            if (voxelCameraPositionClear(cam, _voxelCamPoint)) {
-                _voxelCamBest.set(x, y, z);
-                found = true;
-                break;
-            }
-        }
-        // Avoid placing the camera inside the character when the only exit
-        // along the original view line is very close to the player.
-        if (!found || _voxelCamBest.distanceToSquared(playerPoint) < 4) {
-            let alternativeFound = false;
-            const baseAngle = Math.atan2(position.z - playerPoint.z, position.x - playerPoint.x);
-            for (let radius = 3; radius <= 5 && !alternativeFound; radius += 2) {
-                for (let i = 0; i < 16; i++) {
-                    const offset = i === 0 ? 0 : Math.ceil(i / 2) * (i % 2 ? 1 : -1);
-                    const angle = baseAngle + offset * Math.PI / 8;
-                    _voxelCamCandidate.set(playerPoint.x + Math.cos(angle) * radius,
-                        playerPoint.y + 1, playerPoint.z + Math.sin(angle) * radius);
-                    if (!voxelCameraPositionClear(cam, _voxelCamCandidate)) continue;
-                    _voxelCamNear.copy(playerPoint).sub(_voxelCamCandidate);
-                    const length = _voxelCamNear.length();
-                    _voxelCamRay.set(_voxelCamCandidate, _voxelCamNear.multiplyScalar(1 / length));
-                    _voxelCamRay.far = length - 0.3;
-                    if (_voxelCamRay.intersectObject(mesh, false).length) continue;
-                    _voxelCamBest.copy(_voxelCamCandidate);
-                    found = true;
-                    alternativeFound = true;
-                    break;
-                }
-            }
-        }
-        if (!found) {
-            if (report && !_voxelCamNoExit) console.warn('[Voxel camera] No clear position found between the camera and player.');
-            if (report) _voxelCamNoExit = true;
-            return false;
-        }
-        if (report) _voxelCamNoExit = false;
-        position.copy(_voxelCamBest);
-        return true;
-    }
     function voxelHasRoof(point) {
         if (!(currentLevel === 'local_voxel' || isGridVoxelLevel()) || !voxelMeshBuilder.getMesh()) return false;
         const cs = voxelMeshBuilder.cubeSize;
@@ -17875,22 +17797,45 @@ export function startGame(CharacterClass) {
         }
     }
     // A simple carryable satchel - no existing bag/sack asset in the
-    // project, so a primitive prop (sack body + tied neck), toon-shaded to
-    // match the campfire/torch/jar look rather than a flat placeholder color.
-    const _bagBodyGeo = new THREE.CapsuleGeometry(0.28, 0.3, 4, 8);
-    const _bagNeckGeo = new THREE.CylinderGeometry(0.1, 0.17, 0.16, 8);
+    // project, so a primitive prop, toon-shaded to match the campfire/
+    // torch/jar look rather than a flat placeholder color.
+    //
+    // Kaan: "taşınabilir acorn koymuşsun" - the first version (a plain
+    // CapsuleGeometry body with a centered, upright cylinder "neck") read
+    // as another acorn next to the real acorn pickups: round body, round
+    // cap, dead centered, same silhouette a seed has. A sack is squashed
+    // by its own weight (wide and short, not tall and round) and its tied
+    // top leans toward whichever side it was cinched from rather than
+    // sitting centered and upright - both are deliberately broken here.
+    const _bagBodyGeo = new THREE.SphereGeometry(0.34, 10, 8);
+    const _bagKnotGeo = new THREE.ConeGeometry(0.11, 0.24, 6);
+    const _bagStrapGeo = new THREE.TorusGeometry(0.24, 0.035, 6, 12, Math.PI * 1.1);
     const _bagMat = new THREE.MeshToonMaterial({ color: 0x8a5a34, gradientMap: threeTone });
     const _bagStrapMat = new THREE.MeshToonMaterial({ color: 0x5c3a20, gradientMap: threeTone });
     function makeBagProp() {
         const g = new THREE.Group();
         const body = new THREE.Mesh(_bagBodyGeo, _bagMat);
-        body.position.y = 0.43; // half the capsule's total height (0.3 + 2*0.28), so its base sits at the group's own origin
+        // Squashed flat (wide, short) rather than the sphere's own round
+        // profile - a sack slumping under its own weight, not a nut.
+        body.scale.set(1.15, 0.62, 1.0);
+        body.position.y = 0.34 * 0.62;
         body.castShadow = true; body.receiveShadow = true;
         g.add(body);
-        const neck = new THREE.Mesh(_bagNeckGeo, _bagStrapMat);
-        neck.position.y = 0.43 + 0.43 + 0.05;
-        neck.castShadow = true; neck.receiveShadow = true;
-        g.add(neck);
+        // The gathered/tied opening, offset off-center and tilted rather
+        // than centered and upright - the one feature that most read as
+        // "acorn cap" before.
+        const knot = new THREE.Mesh(_bagKnotGeo, _bagStrapMat);
+        knot.position.set(0.1, 0.34 * 0.62 * 1.75, -0.06);
+        knot.rotation.set(0.55, 0.4, 0.3);
+        knot.castShadow = true;
+        g.add(knot);
+        // A carry strap arching over the top breaks the smooth round
+        // silhouette further and reads as "something with a handle".
+        const strap = new THREE.Mesh(_bagStrapGeo, _bagStrapMat);
+        strap.position.set(-0.04, 0.34 * 0.62 * 1.3, 0);
+        strap.rotation.set(Math.PI / 2, 0, Math.PI / 2 - 0.3);
+        strap.scale.set(1, 1, 0.55);
+        g.add(strap);
         return g;
     }
     const VOXEL_BAG_COUNT = 3;
@@ -17950,6 +17895,158 @@ export function startGame(CharacterClass) {
                 _resourcePickups.push({ mesh: acornMesh, kind: 'acorn' });
             }
         });
+    }
+
+    // Flint/wood/stone/reed/mushroom for Voxel (new decor) - Kaan: "voxel
+    // new decorda flint wood reed stone mushroom bulunsun" (2026-12-09).
+    // Same walk-up-collectible pattern the forest already uses
+    // (RESOURCE_PICKUP_GEO/RESOURCE_KINDS for the first three, reedModel
+    // for reed, buildMushroomCluster/mergeMushroomPatches for mushroom),
+    // just scattered across THIS level's root/groundRoot boxes instead of
+    // gated to currentLevel === 'local_forest_linear_voxel'.
+    const VOXEL_RESOURCE_BUDGET_PER_KIND = 6;
+    const VOXEL_RESOURCE_MIN_GAP = 1.2;
+    const VOXEL_RESOURCE_TRIES = 200;
+    function scatterVoxelResourcePickupsIn(root, budgetPerKind) {
+        const box = new THREE.Box3().setFromObject(root);
+        const placed = [];
+        RESOURCE_KINDS.forEach(kind => {
+            let got = 0;
+            for (let i = 0; i < VOXEL_RESOURCE_TRIES && got < budgetPerKind; i++) {
+                const x = THREE.MathUtils.lerp(box.min.x, box.max.x, Math.random());
+                const z = THREE.MathUtils.lerp(box.min.z, box.max.z, Math.random());
+                rayDown.set(_tempVec1.set(x, box.max.y + 5, z), _downVec);
+                const hits = rayDown.intersectObject(root, true);
+                if (!hits.length || !hits[0].face || !hits[0].object.userData.isVoxelDigMesh) continue;
+                _voxelTreeNormal.copy(hits[0].face.normal).transformDirection(hits[0].object.matrixWorld);
+                if (_voxelTreeNormal.y < GRASS_MIN_UP) continue;
+                const p = hits[0].point;
+                const onVoxel = voxelMeshBuilder.voxelAtTriangle(Math.floor(hits[0].face.a / 3));
+                // Sand is left for reeds (scatterVoxelReeds) - the same split
+                // the forest's own two scatters already keep.
+                const surf = onVoxel ? voxelMeshBuilder.surfaceKind(`${onVoxel.x},${onVoxel.y},${onVoxel.z}`) : null;
+                if (surf === 'stone' || surf === 'sand') continue;
+                if (window._voxelWaterY != null && p.y < window._voxelWaterY + 0.1) continue;
+                if (_voxelKeepPlayer && Math.hypot(p.x - char.group.position.x, p.z - char.group.position.z) < 3) continue;
+                let tooClose = false;
+                for (let k = 0; k < placed.length; k++) {
+                    if (placed[k].distanceTo(p) < VOXEL_RESOURCE_MIN_GAP) { tooClose = true; break; }
+                }
+                if (tooClose) continue;
+                const s = 0.85 + Math.random() * 0.3;
+                const inst = new THREE.Mesh(RESOURCE_PICKUP_GEO[kind], resourcePickupMats[kind]);
+                inst.scale.setScalar(s);
+                inst.rotation.y = Math.random() * Math.PI * 2;
+                inst.position.set(p.x, p.y + RESOURCE_PICKUP_OFFSET[kind] * s, p.z);
+                inst.castShadow = true;
+                levelGroup.add(inst);
+                _voxelDecor.push(inst);
+                _resourcePickups.push({ mesh: inst, kind });
+                placed.push(p.clone());
+                got++;
+            }
+        });
+    }
+    function scatterVoxelResourcePickups(root, groundRoot) {
+        scatterVoxelResourcePickupsIn(root, VOXEL_RESOURCE_BUDGET_PER_KIND);
+        if (groundRoot) scatterVoxelResourcePickupsIn(groundRoot, VOXEL_RESOURCE_BUDGET_PER_KIND);
+    }
+
+    const VOXEL_REED_BUDGET_PLATFORM = 10;
+    const VOXEL_REED_BUDGET_GROUND = 24;
+    function scatterVoxelReedsIn(root, budget, placed) {
+        const box = new THREE.Box3().setFromObject(root);
+        for (let i = 0; i < REED_TRIES && placed.length < budget; i++) {
+            const x = THREE.MathUtils.lerp(box.min.x, box.max.x, Math.random());
+            const z = THREE.MathUtils.lerp(box.min.z, box.max.z, Math.random());
+            rayDown.set(_tempVec1.set(x, box.max.y + 5, z), _downVec);
+            const hits = rayDown.intersectObject(root, true);
+            if (!hits.length || !hits[0].face || !hits[0].object.userData.isVoxelDigMesh) continue;
+            const onVoxel = voxelMeshBuilder.voxelAtTriangle(Math.floor(hits[0].face.a / 3));
+            if (!onVoxel || voxelMeshBuilder.surfaceKind(`${onVoxel.x},${onVoxel.y},${onVoxel.z}`) !== 'sand') continue;
+            const p = hits[0].point;
+            let tooClose = false;
+            for (let k = 0; k < placed.length; k++) {
+                if (placed[k].distanceTo(p) < REED_MIN_GAP) { tooClose = true; break; }
+            }
+            if (tooClose) continue;
+            const clump = reedModel.clone(true);
+            clump.userData.isVoxelReed = true;
+            clump.scale.setScalar(REED_SCALE_MIN + Math.random() * REED_SCALE_RANGE);
+            clump.rotation.y = Math.random() * Math.PI * 2;
+            clump.position.copy(p);
+            clump.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; c.raycast = () => {}; c.customDepthMaterial = _reedDepthMat; } });
+            levelGroup.add(clump);
+            _voxelDecor.push(clump);
+            _resourcePickups.push({ mesh: clump, kind: 'reed' });
+            placed.push(p.clone());
+        }
+    }
+    // reedModel loads async (bamboo.glb) - the same short retry
+    // scatterForestLinearReeds already uses, in case this level finishes
+    // building before that load lands.
+    function scatterVoxelReeds(root, groundRoot, tries = 0) {
+        if (!reedModel) { if (tries < 40) setTimeout(() => scatterVoxelReeds(root, groundRoot, tries + 1), 500); return; }
+        const placed = [];
+        scatterVoxelReedsIn(root, VOXEL_REED_BUDGET_PLATFORM, placed);
+        if (groundRoot) scatterVoxelReedsIn(groundRoot, VOXEL_REED_BUDGET_PLATFORM + VOXEL_REED_BUDGET_GROUND, placed);
+    }
+
+    // Shiitake patches anchored to this level's own 'oak' procedural trees -
+    // same anchor-to-oak idea scatterVoxelAcorns and the forest's own
+    // spawnShiitakePatches both use, just reading _voxelDecor's oaks
+    // instead of _proceduralTreeDecor's.
+    function scatterVoxelMushrooms() {
+        const mesh = voxelMeshBuilder.getMesh();
+        if (!mesh) return;
+        const oaks = _voxelDecor.filter(g => g.userData && g.userData.presetName === 'oak');
+        if (!oaks.length) return;
+        const box = new THREE.Box3().setFromObject(mesh);
+        function groundHeightAt(x, z) {
+            rayDown.set(_tempVec1.set(x, box.max.y + 5, z), _downVec);
+            const hits = rayDown.intersectObject(mesh, true);
+            return (hits.length && hits[0].face) ? hits[0].point.y : null;
+        }
+        let seedCursor = 0;
+        function trySpawnPatchAt(oak) {
+            const ang = Math.random() * Math.PI * 2, dist = 0.55 + Math.random() * 0.75;
+            const ox = oak.position.x + Math.cos(ang) * dist;
+            const oz = oak.position.z + Math.sin(ang) * dist;
+            const oy = groundHeightAt(ox, oz);
+            if (oy === null) return false;
+            const isCluster = Math.random() < 0.6;
+            const count = isCluster ? (2 + Math.floor(Math.random() * 3)) : 1;
+            const patch = buildMushroomCluster({ presetName: 'shiitake', count, seedOffset: seedCursor++, maxSpread: 3.2 });
+            patch.group.position.set(ox, oy, oz);
+            patch.group.rotation.y = Math.random() * Math.PI * 2;
+            patch.group.scale.setScalar(window.mushroomWorldScale * (0.85 + Math.random() * 0.35));
+            const merged = mergeMushroomPatches([patch]);
+            merged.userData.isMushroomPatch = true;
+            levelGroup.add(merged);
+            _voxelDecor.push(merged);
+            warmMushroomShaders(merged);
+            // Same marker-at-anchor trick spawnShiitakePatches uses: the
+            // merged group bakes world matrices into its geometry and stays
+            // at the origin, so tickResourcePickups (which reads
+            // item.mesh.position) needs a plain Object3D standing at the
+            // real anchor instead.
+            const marker = new THREE.Object3D();
+            marker.position.set(ox, oy, oz);
+            marker.userData.mushroomRenderGroup = merged;
+            levelGroup.add(marker);
+            _voxelDecor.push(marker);
+            _resourcePickups.push({ mesh: marker, kind: 'mushroom' });
+            return true;
+        }
+        let placedAny = false;
+        oaks.forEach(oak => {
+            if (Math.random() > (window.shiitakeOakChance ?? 0.55)) return;
+            if (trySpawnPatchAt(oak)) placedAny = true;
+        });
+        if (!placedAny) {
+            const shuffled = [...oaks].sort(() => Math.random() - 0.5);
+            for (const oak of shuffled) { if (trySpawnPatchAt(oak)) break; }
+        }
     }
 
     // ---- Scripted progression ----
@@ -26501,7 +26598,6 @@ export function startGame(CharacterClass) {
         if (idx === -1) return;
         buildObjectIdx = idx;
         updateBuildBtnLook();
-        if (!buildPlacingMode && enemyNearForBuild()) return;
         buildPlacingMode = true;
         buildBtn.classList.add('active');
         _buildAimFacingTheta = cameraTheta;
@@ -27146,7 +27242,6 @@ export function startGame(CharacterClass) {
             // there's no height-adjust equivalent for B the way mine-btn
             // has one, so an accidental drag just cancels back to nothing.
             if (Math.abs(e.clientY - buildTapStartY) < 8) {
-                if (!buildPlacingMode && enemyNearForBuild()) return;
                 buildPlacingMode = !buildPlacingMode;
                 buildBtn.classList.toggle('active', buildPlacingMode);
                 _buildAimFacingTheta = buildPlacingMode ? cameraTheta : null;
@@ -28054,19 +28149,6 @@ export function startGame(CharacterClass) {
         const dy = e.clientY - _minePointerStartY;
         voxelEditYOffset = _mineYAtDrag - Math.round(dy / 55);
     });
-    // B and the pickaxe are for quiet moments: with an enemy up and within
-    // ENEMY_BUILD_LOCK_RANGE of the player both are switched off and their
-    // buttons dimmed and ignored, until no enemy is that close.
-    const ENEMY_BUILD_LOCK_RANGE = 10;
-    function enemyNearForBuild() {
-        const p = char.group.position;
-        for (let i = 0; i < aiBots.length; i++) {
-            const b = aiBots[i].bot;
-            if (!b || !b.isLoaded || b.isRagdoll) continue;
-            if (b.group.position.distanceToSquared(p) < ENEMY_BUILD_LOCK_RANGE * ENEMY_BUILD_LOCK_RANGE) return true;
-        }
-        return false;
-    }
     function turnMineOff() {
         voxelEditMode = false;
         mineBtn.classList.remove('active');
@@ -28078,22 +28160,25 @@ export function startGame(CharacterClass) {
         digTargetVoxel = null;
         placeTargetVoxel = null;
     }
-    let _enemyBuildLocked = false;
-    function tickEnemyBuildLock() {
-        const locked = onVoxelLevel() && enemyNearForBuild();
-        if (locked) {
-            if (buildPlacingMode) { buildPlacingMode = false; buildBtn.classList.remove('active'); _buildAimFacingTheta = null; }
-            if (voxelEditMode) turnMineOff();
-        }
-        if (locked === _enemyBuildLocked) return;
-        _enemyBuildLocked = locked;
-        for (const b of [buildBtn, mineBtn]) b.style.opacity = locked ? '0.35' : '';
-    }
+    // Kaan: "enemyler yakındayken build yapamama ile ilgili, bunu
+    // kaldıralım. karakter punch yaparsa build buttonu veya pickaxe
+    // buttonu çanta açıksa kapansın. ama tekrar açılabilsin." - the old
+    // enemyNearForBuild()/tickEnemyBuildLock() pre-emptively BLOCKED and
+    // auto-closed B/Mine the instant an enemy came within range, even if
+    // the player had no intention of fighting. Replaced with a reactive
+    // close instead: ClimbGame.html's punchBtn calls this the moment a
+    // punch actually starts (ragdoll/charge guards already passed there),
+    // so build/mine/the bag close only on real combat, never just on
+    // proximity - and nothing stops reopening them right after.
+    window.closeBuildOnPunch = function() {
+        if (buildPlacingMode) { buildPlacingMode = false; buildBtn.classList.remove('active'); _buildAimFacingTheta = null; }
+        if (voxelEditMode) turnMineOff();
+        if (_bagOpen) setBagOpen(false);
+    };
     mineBtn.addEventListener('pointerup', (e) => {
         if (!_minePointerDown) return;
         _minePointerDown = false;
         const dy = e.clientY - _minePointerStartY;
-        if (!voxelEditMode && enemyNearForBuild()) return;
         // A mostly-vertical drag from off: open the pickaxe, keeping the
         // layer the drag chose (a sideways drag only turns the camera).
         if (!voxelEditMode && Math.abs(dy) >= 8 && Math.abs(dy) >= Math.abs(e.clientX - _mineStartX)) {
@@ -33685,7 +33770,6 @@ export function startGame(CharacterClass) {
         updateVoxelDayCycle(delta);
         tickCampfireLight();
         tickCampfireFuel(delta);
-        tickEnemyBuildLock();
         tickBag();
         tickResourcePickups(delta);
         tickDigAutoWalk(delta);
@@ -37670,17 +37754,8 @@ export function startGame(CharacterClass) {
             camera.lookAt(window._dialogueCamLookNow);
         } else {
             _voxelCamDesired.set(targetCamX, targetCamY, targetCamZ);
-            keepCameraOutOfVoxels(camera, trackingPoint, _voxelCamDesired, false);
             camera.position.lerp(_voxelCamDesired, Math.min(1, 15 * delta));
             camera.lookAt(camTarget.x, camTarget.y, camTarget.z);
-        }
-        if (keepCameraOutOfVoxels(camera, trackingPoint)) {
-            // An interpolation across solid terrain must not repeatedly choose
-            // a different exit from the already-resolved camera target.
-            if (!window._dialogueCamPos && voxelCameraPositionClear(camera, _voxelCamDesired)) {
-                camera.position.copy(_voxelCamDesired);
-            }
-            camera.lookAt(window._dialogueCamLookNow || camTarget);
         }
         camera.updateMatrixWorld();
         orthoCamera.position.copy(camera.position);

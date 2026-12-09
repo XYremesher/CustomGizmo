@@ -4217,6 +4217,10 @@
             if (window.isClimbing) return;
             if (!window.combat || window.combat.char.isRagdoll || window.combat.char.isStandingUp) return;
             e.preventDefault();
+            // Kaan: "karakter punch yaparsa build buttonu veya pickaxe
+            // buttonu çanta açıksa kapansın. ama tekrar açılabilsin." -
+            // see closeBuildOnPunch's own comment in game_js.js.
+            if (window.closeBuildOnPunch) window.closeBuildOnPunch();
             isChargingPunch = false;
             charPunchButtonPressed = true;
             punchPressTimer = setTimeout(() => {
