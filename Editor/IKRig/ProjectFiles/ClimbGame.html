@@ -1335,6 +1335,14 @@
         #bag-panel .bag-craft-cell { cursor: pointer; }
         #bag-panel .bag-craft-cell-locked { opacity: 0.45; cursor: default; }
         #bag-panel .bag-cost { font-size: 8px; opacity: 0.65; margin-top: 1px; }
+        /* Kaan: "craft itemlarının altında kaç tane neye ihtiyaç varsa
+           onların iconlarıyla göster" - replaces the plain "3W 2S" text with
+           a row of the same real material icons the BAG grid above already
+           uses (_itemIconCache, reused rather than duplicated). */
+        #bag-panel .bag-cost-icons { display: flex; justify-content: center; gap: 3px; margin-top: 2px; }
+        #bag-panel .bag-cost-item { display: flex; align-items: center; gap: 1px; }
+        #bag-panel .bag-cost-item img { width: 12px; height: 12px; object-fit: contain; display: block; }
+        #bag-panel .bag-cost-item span { font-size: 8px; opacity: 0.85; }
         /* Kaan: "ateşe odun eklemezsek sönsün" - appears near any placed
            fire/torch that isn't full while you're carrying WOOD (see
            tickCampfireFuel in game_js.js). Bottom-centre, deliberately off

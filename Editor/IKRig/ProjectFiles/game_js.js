@@ -2930,6 +2930,20 @@ export function startGame(CharacterClass) {
     const char = new CharacterClass(scene, threeTone);
     window.localChar = char;
     let currentLevel = "local_stairs";   // set again from window.startLevel below
+    // Kaan: "şimdi voxel authored u klonla ve klonundan başlasın oyun.
+    // klonda ağaçlar yerine yeni ağaçlar çanta ve toplanabilen itemler
+    // olsun." - rather than cloning the whole level (buildVoxelLevel's
+    // ~25 "currentLevel === 'local_voxel'" checks are spread across dig,
+    // regrowth, grid-voxel and save logic - every one would need touching
+    // and re-verifying), the dropdown's "Voxel (new decor)" entry maps to
+    // the SAME currentLevel ('local_voxel') so none of that shared
+    // terrain/physics code needs to know the clone exists at all - only
+    // this flag, read once in buildVoxelLevel's own decor-scattering
+    // section, decides whether old-style Tree.glb trees or the new
+    // procedural trees + bag + acorn pickups get scattered. See
+    // populateLevelsAndLoad and the level-select 'change' handler for
+    // where it's actually set.
+    let voxelDecorVariant = 'classic';
 
     const network = new MultiplayerClient(scene, threeTone);
     window.multiplayerClient = network;
@@ -13996,6 +14010,7 @@ export function startGame(CharacterClass) {
         { id: 'stone', label: 'Stone' },
         { id: 'reed', label: 'Reed' },
         { id: 'mushroom', label: 'Mushroom' },
+        { id: 'acorn', label: 'Acorn' },
     ];
     let _viewerItemIndex = 0;
     const _viewerItemModels = {};
@@ -14616,11 +14631,24 @@ export function startGame(CharacterClass) {
         if (_voxelKeepPlayer && _savedTrees.length) {
             // A shape reload: the same trees in the same places.
             _savedTrees.forEach(s => {
-                const tree = spawnStandaloneTree(s.x, s.z, s.rot, s.scale, s.y);
+                const tree = s.proc
+                    ? spawnStandaloneProceduralTree(s.presetName, s.x, s.z, s.rot, s.scale, s.y)
+                    : spawnStandaloneTree(s.x, s.z, s.rot, s.scale, s.y);
                 if (!tree) return;
                 _voxelDecor.push(tree);
-                if (s.sand) markSandTree(tree);
+                if (!s.proc && s.sand) markSandTree(tree);
             });
+            if (voxelDecorVariant === 'new') scatterVoxelAcorns();
+        } else if (voxelDecorVariant === 'new') {
+            // Kaan: "klonda ağaçlar yerine yeni ağaçlar çanta ve
+            // toplanabilen itemler olsun" - new procedural trees instead of
+            // the old Tree.glb, plus a carryable bag and acorn pickups near
+            // the oak-preset trees.
+            _savedTrees = [];
+            scatterVoxelTreesProcedural(root, VOXEL_TREE_MAX_PLATFORM, null);
+            if (groundRoot) scatterVoxelTreesProcedural(groundRoot, VOXEL_TREE_MAX_GROUND, pbLifted);
+            scatterVoxelBags(root, VOXEL_BAG_COUNT);
+            scatterVoxelAcorns();
         } else {
             _savedTrees = [];
             scatterVoxelTrees(root, VOXEL_TREE_MAX_PLATFORM, null);
@@ -17546,9 +17574,13 @@ export function startGame(CharacterClass) {
         flint: new THREE.ConeGeometry(0.3, 0.68, 5),
         wood: new THREE.CylinderGeometry(0.26, 0.29, 1.3, 6),
         stone: new THREE.DodecahedronGeometry(0.44, 0),
+        // Voxel (new decor)'s own collectible - see scatterVoxelAcorns.
+        // Not in RESOURCE_KINDS below (that array drives the FOREST's own
+        // scatterForestResourcePickups, which has nothing to do with this).
+        acorn: new THREE.SphereGeometry(0.22, 8, 6),
     };
     RESOURCE_PICKUP_GEO.wood.rotateZ(Math.PI / 2); // a log lying flat, not standing
-    const RESOURCE_PICKUP_COLOR = { flint: 0x46484f, wood: 0x8c5a32, stone: 0x8c8c8c };
+    const RESOURCE_PICKUP_COLOR = { flint: 0x46484f, wood: 0x8c5a32, stone: 0x8c8c8c, acorn: 0x7a5230 };
     const resourcePickupMats = {};
     // How far above the raycast's ground point each kind's ORIGIN has to
     // sit so its underside rests on the ground rather than half-burying it -
@@ -17766,6 +17798,158 @@ export function startGame(CharacterClass) {
                 if (kind === 'sand') voxelMeshBuilder.soilUnder(onVoxel.x, onVoxel.y, onVoxel.z);
             }
         }
+    }
+
+    // ---- Voxel (new decor) - Kaan: "klonda ağaçlar yerine yeni ağaçlar
+    // çanta ve toplanabilen itemler olsun" (2026-12-09). Same terrain as
+    // the classic Voxel (authored) level (see voxelDecorVariant's own
+    // comment on currentLevel), different decor: the NEW procedural tree
+    // system (procedural_tree.js - already used by the forest, full
+    // trunk/dome collision) instead of the old Tree.glb, plus a carryable
+    // bag prop and collectible acorn pickups near the oak-preset trees
+    // (same "anchor to oak" idea spawnShiitakePatches already uses).
+    function spawnStandaloneProceduralTree(presetName, x, z, rotY = 0, scale = 1, y = 0) {
+        const { group: treeGroup } = buildProceduralTree(presetName, {}, Math.floor(Math.random() * 100000));
+        treeGroup.position.set(x, y, z);
+        treeGroup.rotation.y = rotY;
+        treeGroup.scale.setScalar(scale);
+        treeGroup.userData.presetName = presetName;
+        treeGroup.updateMatrixWorld(true);
+        treeGroup.traverse(o => {
+            if (!o.isMesh) return;
+            o.receiveShadow = true;
+            // Same collision roles as placeClumpMembers' own forest
+            // copies - trunk and dome are solid/climbable, everything
+            // else (leaf cards, twigs, fronds) is cosmetic only.
+            if (o.name === 'ProcTreeTrunk' || o.name === 'ProcTreeDome') {
+                o.castShadow = true;
+                o.userData.softObstacle = true;
+                o.userData.isTreeCollider = true;
+                collidables.push(o);
+                return;
+            }
+            o.raycast = () => {};
+        });
+        levelGroup.add(treeGroup);
+        return treeGroup;
+    }
+    function scatterVoxelTreesProcedural(root, budget, avoid) {
+        const presetNames = Object.keys(TREE_PRESETS).filter(p => p !== 'palm');
+        const box = new THREE.Box3().setFromObject(root);
+        const placed = [];
+        for (let i = 0; i < VOXEL_TREE_TRIES && placed.length < budget; i++) {
+            const x = THREE.MathUtils.lerp(box.min.x, box.max.x, Math.random());
+            const z = THREE.MathUtils.lerp(box.min.z, box.max.z, Math.random());
+            if (avoid && x > avoid.min.x - VOXEL_TREE_MIN_GAP && x < avoid.max.x + VOXEL_TREE_MIN_GAP
+                && z > avoid.min.z - VOXEL_TREE_MIN_GAP && z < avoid.max.z + VOXEL_TREE_MIN_GAP) continue;
+            rayDown.set(_tempVec1.set(x, box.max.y + 5, z), _downVec);
+            const hits = rayDown.intersectObject(root, true);
+            if (!hits.length || !hits[0].face) continue;
+            _voxelTreeNormal.copy(hits[0].face.normal).transformDirection(hits[0].object.matrixWorld);
+            if (_voxelTreeNormal.y < GRASS_MIN_UP) continue;
+            const p = hits[0].point.clone();
+            const onVoxel = hits[0].object.userData.isVoxelDigMesh
+                ? voxelMeshBuilder.voxelAtTriangle(Math.floor(hits[0].face.a / 3)) : null;
+            const kind = onVoxel ? voxelMeshBuilder.surfaceKind(`${onVoxel.x},${onVoxel.y},${onVoxel.z}`) : null;
+            if (kind === 'stone') continue;
+            if (onVoxel) {
+                if (Math.hypot(p.x - (box.min.x + box.max.x) * 0.5, p.z - (box.min.z + box.max.z) * 0.5) < 9) continue;
+                if (!voxelFlatAt(onVoxel.x, onVoxel.y, onVoxel.z)) continue;
+                const cs = voxelMeshBuilder.cubeSize, off = voxelMeshBuilder.getMesh().parent.position;
+                p.set(onVoxel.x * cs + off.x, (onVoxel.y + 0.5) * cs + off.y, onVoxel.z * cs + off.z);
+            }
+            if (_voxelKeepPlayer && Math.hypot(p.x - char.group.position.x, p.z - char.group.position.z) < 3) continue;
+            let tooClose = false;
+            for (let k = 0; k < placed.length; k++) {
+                if (placed[k].distanceTo(p) < (onVoxel ? 8 : VOXEL_TREE_MIN_GAP)) { tooClose = true; break; }
+            }
+            if (tooClose) continue;
+            const scale = THREE.MathUtils.lerp(window.forestMinScale, window.forestMaxScale, Math.random());
+            const rot = Math.random() * Math.PI * 2;
+            const presetName = presetNames[Math.floor(Math.random() * presetNames.length)];
+            const tree = spawnStandaloneProceduralTree(presetName, p.x, p.z, rot, scale, p.y);
+            if (tree) {
+                placed.push(p.clone()); _voxelDecor.push(tree);
+                _savedTrees.push({ x: p.x, y: p.y, z: p.z, rot, scale, sand: kind === 'sand', proc: true, presetName });
+            }
+        }
+    }
+    // A simple carryable satchel - no existing bag/sack asset in the
+    // project, so a primitive prop (sack body + tied neck), toon-shaded to
+    // match the campfire/torch/jar look rather than a flat placeholder color.
+    const _bagBodyGeo = new THREE.CapsuleGeometry(0.28, 0.3, 4, 8);
+    const _bagNeckGeo = new THREE.CylinderGeometry(0.1, 0.17, 0.16, 8);
+    const _bagMat = new THREE.MeshToonMaterial({ color: 0x8a5a34, gradientMap: threeTone });
+    const _bagStrapMat = new THREE.MeshToonMaterial({ color: 0x5c3a20, gradientMap: threeTone });
+    function makeBagProp() {
+        const g = new THREE.Group();
+        const body = new THREE.Mesh(_bagBodyGeo, _bagMat);
+        body.position.y = 0.43; // half the capsule's total height (0.3 + 2*0.28), so its base sits at the group's own origin
+        body.castShadow = true; body.receiveShadow = true;
+        g.add(body);
+        const neck = new THREE.Mesh(_bagNeckGeo, _bagStrapMat);
+        neck.position.y = 0.43 + 0.43 + 0.05;
+        neck.castShadow = true; neck.receiveShadow = true;
+        g.add(neck);
+        return g;
+    }
+    const VOXEL_BAG_COUNT = 3;
+    function scatterVoxelBags(root, budget) {
+        const box = new THREE.Box3().setFromObject(root);
+        const placed = [];
+        for (let i = 0; i < VOXEL_TREE_TRIES && placed.length < budget; i++) {
+            const x = THREE.MathUtils.lerp(box.min.x, box.max.x, Math.random());
+            const z = THREE.MathUtils.lerp(box.min.z, box.max.z, Math.random());
+            rayDown.set(_tempVec1.set(x, box.max.y + 5, z), _downVec);
+            const hits = rayDown.intersectObject(root, true);
+            if (!hits.length || !hits[0].face) continue;
+            _voxelTreeNormal.copy(hits[0].face.normal).transformDirection(hits[0].object.matrixWorld);
+            if (_voxelTreeNormal.y < GRASS_MIN_UP) continue;
+            const p = hits[0].point.clone();
+            const onVoxel = hits[0].object.userData.isVoxelDigMesh
+                ? voxelMeshBuilder.voxelAtTriangle(Math.floor(hits[0].face.a / 3)) : null;
+            const kind = onVoxel ? voxelMeshBuilder.surfaceKind(`${onVoxel.x},${onVoxel.y},${onVoxel.z}`) : null;
+            if (kind === 'stone') continue;
+            if (Math.hypot(p.x - (box.min.x + box.max.x) * 0.5, p.z - (box.min.z + box.max.z) * 0.5) < 6) continue;
+            let tooClose = false;
+            for (let k = 0; k < placed.length; k++) if (placed[k].distanceTo(p) < 10) { tooClose = true; break; }
+            if (tooClose) continue;
+            const bagMesh = makeBagProp();
+            bagMesh.position.set(p.x, p.y, p.z);
+            bagMesh.rotation.y = Math.random() * Math.PI * 2;
+            bagMesh.userData.isCarryable = true;
+            levelGroup.add(bagMesh);
+            collidables.push(bagMesh);
+            const carryBag = { mesh: bagMesh, velocity: new THREE.Vector3(), isCarried: false, wasThrown: false, netId: nextCarryNetId++, restStatic: true };
+            carryables.push(carryBag);
+            addCarryableDebugHelper(carryBag);
+            _voxelDecor.push(bagMesh);
+            placed.push(p.clone());
+        }
+    }
+    // Acorn pickups: the same walk-into-it collectible pattern as flint/
+    // wood/stone (RESOURCE_PICKUP_GEO/_resourcePickups), anchored near this
+    // level's own 'oak' procedural trees - same idea as shiitake anchoring
+    // to oak in the forest.
+    const VOXEL_ACORN_PER_OAK = 2;
+    function scatterVoxelAcorns() {
+        const oaks = _voxelDecor.filter(g => g.userData && g.userData.presetName === 'oak');
+        oaks.forEach(oak => {
+            for (let n = 0; n < VOXEL_ACORN_PER_OAK; n++) {
+                const ang = Math.random() * Math.PI * 2, dist = 0.6 + Math.random() * 1.4;
+                const x = oak.position.x + Math.cos(ang) * dist;
+                const z = oak.position.z + Math.sin(ang) * dist;
+                rayDown.set(_tempVec1.set(x, oak.position.y + 5, z), _downVec);
+                const hits = rayDown.intersectObject(oak.parent, true);
+                if (!hits.length || !hits[0].face) continue;
+                const acornMesh = new THREE.Mesh(RESOURCE_PICKUP_GEO.acorn, resourcePickupMats.acorn);
+                acornMesh.position.set(x, hits[0].point.y + RESOURCE_PICKUP_OFFSET.acorn, z);
+                acornMesh.castShadow = true;
+                levelGroup.add(acornMesh);
+                _voxelDecor.push(acornMesh);
+                _resourcePickups.push({ mesh: acornMesh, kind: 'acorn' });
+            }
+        });
     }
 
     // ---- Scripted progression ----
@@ -25207,7 +25391,7 @@ export function startGame(CharacterClass) {
     async function populateLevelsAndLoad() {
         console.log('[Init] populateLevelsAndLoad called, window.startLevel=' + window.startLevel);
         const select = document.getElementById('level-select');
-        select.innerHTML = '<option value="local_stairs">Level 1 (Stairs)</option><option value="local_glb">Level 2 (Model)</option><option value="local_json">Level 3 (JSON)</option><option value="local_water">Water Test</option><option value="local_island_cave">Island Cave (prototype)</option><option value="local_village">Village</option><option value="local_forest">Forest</option><option value="local_forest_free">Forest (no story)</option><option value="local_forest_linear">Forest (linear)</option><option value="local_forest_linear_voxel">Forest linear (voxel)</option><option value="local_voxel">Voxel (authored)</option><option value="local_voxel_inf">Voxel (endless)</option><option value="local_voxel_stages">Voxel (stages)</option><option value="local_voxel_big_s">Voxel big S</option><option value="local_voxel_big_m">Voxel big M</option><option value="local_voxel_big_l">Voxel big L</option><option value="local_blank">Blank (UI screenshots)</option>';
+        select.innerHTML = '<option value="local_stairs">Level 1 (Stairs)</option><option value="local_glb">Level 2 (Model)</option><option value="local_json">Level 3 (JSON)</option><option value="local_water">Water Test</option><option value="local_island_cave">Island Cave (prototype)</option><option value="local_village">Village</option><option value="local_forest">Forest</option><option value="local_forest_free">Forest (no story)</option><option value="local_forest_linear">Forest (linear)</option><option value="local_forest_linear_voxel">Forest linear (voxel)</option><option value="local_voxel">Voxel (authored)</option><option value="local_voxel_new">Voxel (new decor)</option><option value="local_voxel_inf">Voxel (endless)</option><option value="local_voxel_stages">Voxel (stages)</option><option value="local_voxel_big_s">Voxel big S</option><option value="local_voxel_big_m">Voxel big M</option><option value="local_voxel_big_l">Voxel big L</option><option value="local_blank">Blank (UI screenshots)</option>';
         try {
             const res = await fetch('https://api.github.com/repos/XYremesher/CustomGizmo/contents/Levels');
             if (res.ok) {
@@ -25222,14 +25406,22 @@ export function startGame(CharacterClass) {
                 });
             }
         } catch (e) {}
-        // Forest linear (voxel) on load (Kaan's call, 2026-12-04). ?level=...
-        // or window.startLevel overrides this without an edit. (This used to
-        // open Island Cave, before that the linear forest, before that the
-        // authored voxel level.) For the forest,
+        // Voxel (new decor) on load (Kaan's call, 2026-12-09 - "klonundan
+        // başlasın oyun"). ?level=... or window.startLevel overrides this
+        // without an edit. (This used to open Forest linear (voxel),
+        // before that Island Cave, before that the linear forest, before
+        // that the authored voxel level.) For the forest,
         // window.forestDebugEnd = true skips ahead to the foot of the stairs
         // with two of them already collected (see forestDebugStartAtEnd).
-        select.value = window.startLevel || new URLSearchParams(location.search).get('level') || 'local_forest_linear_voxel'; currentLevel = select.value;
-        console.log('[Init] currentLevel set to:', currentLevel);
+        let _startLevel = window.startLevel || new URLSearchParams(location.search).get('level') || 'local_voxel_new';
+        // 'local_voxel_new' is a dropdown-only id - see voxelDecorVariant's
+        // own comment for why it maps onto the SAME currentLevel as the
+        // classic 'local_voxel' rather than being a level of its own.
+        if (_startLevel === 'local_voxel_new') { voxelDecorVariant = 'new'; _startLevel = 'local_voxel'; }
+        else if (_startLevel === 'local_voxel') { voxelDecorVariant = 'classic'; }
+        select.value = (voxelDecorVariant === 'new' && _startLevel === 'local_voxel') ? 'local_voxel_new' : _startLevel;
+        currentLevel = _startLevel;
+        console.log('[Init] currentLevel set to:', currentLevel, 'voxelDecorVariant:', voxelDecorVariant);
         buildLevel(); // async, but initial load doesn't need to await
     }
     populateLevelsAndLoad();
@@ -25242,7 +25434,15 @@ export function startGame(CharacterClass) {
     document.getElementById('btn-apply-json').addEventListener('pointerdown', () => {
         try { buildLevelFromJson(JSON.parse(document.getElementById('json-textarea').value)); document.getElementById('json-modal').style.display = 'none'; } catch (e) {}
     });
-    document.getElementById('level-select').addEventListener('change', (e) => { currentLevel = e.target.value; buildLevel(); });
+    document.getElementById('level-select').addEventListener('change', (e) => {
+        // 'local_voxel_new' isn't a real currentLevel - see voxelDecorVariant's comment.
+        if (e.target.value === 'local_voxel_new') { voxelDecorVariant = 'new'; currentLevel = 'local_voxel'; }
+        else {
+            if (e.target.value === 'local_voxel') voxelDecorVariant = 'classic';
+            currentLevel = e.target.value;
+        }
+        buildLevel();
+    });
     function syncIslandCaveSettings() {
         const radius = Number(document.getElementById('island-cave-radius').value);
         const backface = Number(document.getElementById('island-cave-backface').value);
@@ -26125,8 +26325,11 @@ export function startGame(CharacterClass) {
         { kind: 'jar',   label: 'JAR',   liftY: 0.5, make: () => jarTemplate ? jarTemplate.clone() : makeFallbackJar() },
         // craftedKind: unlike fence/jar these aren't free - see CRAFT_RECIPES
         // and placeBuildObject's crafted-charge check further down.
-        { kind: 'campfire', label: 'FIRE', liftY: 0, make: () => makeCampfire(), craftedKind: 'campfire' },
-        { kind: 'torch', label: 'TORCH', liftY: 0, make: () => makeTorch(), craftedKind: 'torch' },
+        // canRotate: false - neither has a facing direction yet (nothing in
+        // the game is rotatable so far - Kaan: "döndürmeli bişeyimiz hanüz
+        // yok"), so the rotate button has nothing to do for them.
+        { kind: 'campfire', label: 'Camp Fire', liftY: 0, make: () => makeCampfire(), craftedKind: 'campfire', canRotate: false },
+        { kind: 'torch', label: 'TORCH', liftY: 0, make: () => makeTorch(), craftedKind: 'torch', canRotate: false },
     ];
     // Every point worth snapping an object to on the voxel's TOP face
     // only - its own center, its 4 side-edge midpoints, its 4 corners.
@@ -26285,6 +26488,32 @@ export function startGame(CharacterClass) {
     function cycleBuildObject(dir) {
         buildObjectIdx = (buildObjectIdx + dir + PLACE_OBJECTS.length) % PLACE_OBJECTS.length;
         updateBuildBtnLook();
+    }
+    // Kaan: "eğer inşaa olursa o buttona tekrar basarak konabilsin obje. b
+    // buttonunu açar." - tapping an already-crafted CRAFT_RECIPES cell in the
+    // bag a second time (see the bag click handler further down) jumps
+    // straight into B's own placement mode with that object preselected,
+    // instead of making the player go find it by hand in the object-place
+    // cycle. Mirrors buildBtn's own pointerup "turn on" sequence exactly.
+    function enterBuildPlacementFor(craftedKind) {
+        if (!onVoxelLevel()) return;
+        const idx = PLACE_OBJECTS.findIndex(o => o.craftedKind === craftedKind);
+        if (idx === -1) return;
+        buildObjectIdx = idx;
+        updateBuildBtnLook();
+        if (!buildPlacingMode && enemyNearForBuild()) return;
+        buildPlacingMode = true;
+        buildBtn.classList.add('active');
+        _buildAimFacingTheta = cameraTheta;
+        if (voxelEditMode) {
+            voxelEditMode = false;
+            mineBtn.classList.remove('active');
+            digBtn.style.display = 'none'; digBtn.style.opacity = '';
+            placeBtn.style.display = 'none'; placeBtn.style.opacity = '';
+            if (_digIndicator) _digIndicator.visible = false;
+            digTargetVoxel = null; placeTargetVoxel = null;
+        }
+        setBagOpen(false);
     }
     // Tracks the camera as you turn, snapped to the nearest 45° (same
     // granularity the manual button steps in) - so walking around placing
@@ -27046,8 +27275,9 @@ export function startGame(CharacterClass) {
         { kind: 'stone', label: 'STONE', bg: 'rgba(140, 140, 140, 0.9)' },
         { kind: 'reed', label: 'REED', bg: 'rgba(180, 200, 110, 0.9)' },
         { kind: 'mushroom', label: 'MUSHROOM', bg: 'rgba(150, 95, 60, 0.9)' },
+        { kind: 'acorn', label: 'ACORN', bg: 'rgba(122, 82, 48, 0.9)' },
     ];
-    const inventory = { flint: 0, wood: 0, stone: 0, reed: 0, mushroom: 0 };
+    const inventory = { flint: 0, wood: 0, stone: 0, reed: 0, mushroom: 0, acorn: 0 };
     window.ppInventory = inventory;
     // Kaan: "Bag içinde Craft sekmesi de olsun. Orda camp fire ve torch
     // olsun. pickaxe olsun. bunları topladığımız recourcelarla yapıyoruz." -
@@ -27059,7 +27289,7 @@ export function startGame(CharacterClass) {
     // resources to craft one WITH, so gating mining there would be a
     // softlock).
     const CRAFT_RECIPES = [
-        { kind: 'campfire', label: 'FIRE', bg: 'rgba(200, 110, 40, 0.9)', cost: { wood: 3, stone: 2 } },
+        { kind: 'campfire', label: 'Camp Fire', bg: 'rgba(200, 110, 40, 0.9)', cost: { wood: 3, stone: 2 } },
         { kind: 'torch', label: 'TORCH', bg: 'rgba(210, 150, 60, 0.9)', cost: { wood: 1, flint: 1 } },
         { kind: 'pickaxe', label: 'PICKAXE', bg: 'rgba(140, 140, 150, 0.9)', cost: { stone: 2, flint: 1 } },
     ];
@@ -27067,9 +27297,6 @@ export function startGame(CharacterClass) {
     window.ppCrafted = crafted;
     function canAffordCraft(recipe) {
         return Object.keys(recipe.cost).every(k => inventory[k] >= recipe.cost[k]);
-    }
-    function craftCostText(recipe) {
-        return Object.keys(recipe.cost).map(k => `${recipe.cost[k]}${k.charAt(0).toUpperCase()}`).join(' ');
     }
     // Kaan: "icon yapabilir miyiz viewerdaki görüşlerden?" - the bag's own
     // swatches were flat placeholder colors (see BAG_ITEMS' own comment:
@@ -27110,13 +27337,22 @@ export function startGame(CharacterClass) {
         const cell = (bg, label, count, iconUrl) =>
             `<div class="bag-cell"><div class="bag-swatch" style="background:${bg}">${iconUrl ? `<img src="${iconUrl}" alt="" style="display:block; width:100%; height:100%; object-fit:contain;">` : ''}</div>` +
             `<div class="bag-name">${label}</div><div class="bag-count">${count}</div></div>`;
+        // Kaan: "craft itemlarının altında kaç tane neye ihtiyaç varsa
+        // onların iconlarıyla göster" - one small icon + count per
+        // ingredient, reusing the same real material icons the BAG grid
+        // above renders (_itemIconCache), instead of the old "3W 2S" text.
+        const craftCostIcons = r => Object.keys(r.cost).map(k => {
+            ensureItemIcon(k);
+            const icon = _itemIconCache[k];
+            return `<div class="bag-cost-item">${icon ? `<img src="${icon}" alt="">` : ''}<span>${r.cost[k]}</span></div>`;
+        }).join('');
         const craftCell = r => {
             const afford = canAffordCraft(r);
             return `<div class="bag-cell bag-craft-cell${afford ? '' : ' bag-craft-cell-locked'}" data-craft="${r.kind}">` +
                 `<div class="bag-swatch" style="background:${r.bg}"></div>` +
                 `<div class="bag-name">${r.label}</div>` +
                 `<div class="bag-count">${crafted[r.kind] || 0}</div>` +
-                `<div class="bag-cost">${craftCostText(r)}</div></div>`;
+                `<div class="bag-cost-icons">${craftCostIcons(r)}</div></div>`;
         };
         const freeBuildObjects = PLACE_OBJECTS.filter(o => !o.craftedKind);
         bagPanel.innerHTML =
@@ -27157,7 +27393,14 @@ export function startGame(CharacterClass) {
         bagPanel.addEventListener('click', e => {
             if (e.target.closest('[data-build-toggle]')) { _bagBuildOpen = !_bagBuildOpen; renderBag(); return; }
             const craftEl = e.target.closest('[data-craft]');
-            if (craftEl) craftItem(craftEl.dataset.craft);
+            if (craftEl) {
+                const kind = craftEl.dataset.craft;
+                // Already have one built: a second tap jumps straight into
+                // placing it instead of crafting another - see
+                // enterBuildPlacementFor's own comment.
+                if (crafted[kind] > 0) enterBuildPlacementFor(kind);
+                else craftItem(kind);
+            }
         });
     }
     function tickBag() {
@@ -35341,9 +35584,13 @@ export function startGame(CharacterClass) {
                 if (onVoxelLevel() && buildPlacingMode) {
                     objectPlaceBtn.style.display = 'flex';
                     if (buildDeleteEl) buildDeleteEl.style.display = 'flex';
-                    const isFence = PLACE_OBJECTS[buildObjectIdx].kind === 'fence';
+                    const curBuildEntry = PLACE_OBJECTS[buildObjectIdx];
+                    const isFence = curBuildEntry.kind === 'fence';
                     // Fence: confirm (✓) instead of rotate - see finishFenceRun.
-                    if (buildRotateEl) buildRotateEl.style.display = isFence ? 'none' : 'flex';
+                    // Anything else with canRotate: false (campfire, torch -
+                    // neither has a facing direction yet) just hides it, same
+                    // as fence but with nothing shown in its place.
+                    if (buildRotateEl) buildRotateEl.style.display = (isFence || curBuildEntry.canRotate === false) ? 'none' : 'flex';
                     if (buildRunEl) buildRunEl.style.display = isFence ? 'flex' : 'none';
                     if (isFence && buildRunStart && buildTargetPoint) {
                         // Same lattice path placeFenceRun will actually
