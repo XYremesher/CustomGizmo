@@ -14328,6 +14328,32 @@ export function startGame(CharacterClass) {
             return;
         }
 
+        // voxelMeshBuilder is one shared instance across every voxel-based
+        // level (forest linear voxel, Island Cave, this one, the endless/
+        // stages variants) - switching here via the level-select dropdown
+        // (not a fresh page load) leaves whichever OTHER level's mesh was
+        // last built still sitting in it, since only the dispatcher branches
+        // for those other levels dispose on their own way IN, never on the
+        // way out. "if (!voxelMeshBuilder.getMesh())" below then reads that
+        // foreign mesh as "mine is already built" and skips generating this
+        // level's own terrain entirely - the old level's terrain (and old
+        // trees) just stays on screen under the new level's name. Kaan:
+        // "voxel linear gibi çıkıyor eski ağaçlarla" (comes out looking like
+        // Forest linear (voxel), with its old trees) after switching from
+        // that level to this one - reproduced headless by doing exactly that
+        // switch (tris count literally doubled instead of being replaced).
+        // buildIslandCaveVoxelLevel already guards against this
+        // ("if (voxelBuilder.getMesh()) voxelBuilder.disposeMesh();" at its
+        // own top) - this level needs the same, but only for a FOREIGN mesh,
+        // not its own (that tag is what makes the fast "just re-scatter
+        // decor" revisit path above still work for this level specifically).
+        const existingMesh = voxelMeshBuilder.getMesh();
+        if (existingMesh && !existingMesh.userData.isVoxelAuthoredTerrain) {
+            console.log('[Voxel] buildVoxelLevel: foreign mesh from another level found - disposing before rebuild');
+            voxelMeshBuilder.disposeMesh();
+            _voxelArchipelagoData = null;
+        }
+
         // If terrain is already built and we're just re-scattering decor, skip generation
         if (_voxelArchipelagoData && voxelMeshBuilder.getMesh()) {
             console.log('[Voxel] buildVoxelLevel: terrain already built, only re-scattering decor');
@@ -14365,6 +14391,9 @@ export function startGame(CharacterClass) {
             console.time('archipelago: build mesh');
             voxelMeshBuilder.build(_voxelArchipelagoData);
             console.timeEnd('archipelago: build mesh');
+            // See the foreign-mesh check at the top of this function - this
+            // is the tag it looks for on a later revisit/switch.
+            voxelMeshBuilder.getMesh().userData.isVoxelAuthoredTerrain = true;
             if (overlay) { overlay.classList.add('hidden'); }
         }
 
