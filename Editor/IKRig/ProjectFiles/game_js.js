@@ -17878,6 +17878,16 @@ export function startGame(CharacterClass) {
     // to oak in the forest.
     const VOXEL_ACORN_PER_OAK = 2;
     function scatterVoxelAcorns() {
+        // Raycast against the TERRAIN only, never oak.parent (levelGroup) -
+        // that hit recursively against every mesh in the level, and since
+        // the ray starts right above the oak and the ray lands within the
+        // oak's own canopy radius, the first thing it usually found was
+        // that SAME tree's own dome mesh overhanging the trunk, not the
+        // ground. Kaan: "ağacın üstünde objeler ve grass var" - the acorn
+        // (and, via _voxelDecor, its placeTreeRings grass ring) was landing
+        // on top of the canopy instead of on the ground beneath it.
+        const mesh = voxelMeshBuilder.getMesh();
+        if (!mesh) return;
         const oaks = _voxelDecor.filter(g => g.userData && g.userData.presetName === 'oak');
         oaks.forEach(oak => {
             for (let n = 0; n < VOXEL_ACORN_PER_OAK; n++) {
@@ -17885,7 +17895,7 @@ export function startGame(CharacterClass) {
                 const x = oak.position.x + Math.cos(ang) * dist;
                 const z = oak.position.z + Math.sin(ang) * dist;
                 rayDown.set(_tempVec1.set(x, oak.position.y + 5, z), _downVec);
-                const hits = rayDown.intersectObject(oak.parent, true);
+                const hits = rayDown.intersectObject(mesh, true);
                 if (!hits.length || !hits[0].face) continue;
                 const acornMesh = new THREE.Mesh(RESOURCE_PICKUP_GEO.acorn, resourcePickupMats.acorn);
                 acornMesh.position.set(x, hits[0].point.y + RESOURCE_PICKUP_OFFSET.acorn, z);
