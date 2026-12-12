@@ -184,8 +184,8 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         // canopy at all, so 0.8.
         cut: {
             terrain: { size: 1.0, softIn: 0.35, softOut: 0.95, strength: 0.85, baseFill: 0.0 },
-            plant: { size: 0.8, softIn: 0.85, softOut: 1.35, strength: 0.6, baseFill: 0.0 },
-            decor: { size: 0.8, softIn: 0.85, softOut: 1.35, strength: 0.6, baseFill: 1.2 },
+            plant: { size: 0.8, softIn: 0.85, softOut: 1.35, strength: 0.85, baseFill: 0.0 },
+            decor: { size: 0.8, softIn: 0.85, softOut: 1.35, strength: 0.85, baseFill: 1.2 },
             trunk: { size: 1.0, softIn: 0.3, softOut: 0.6, strength: 0.45, baseFill: 1.2 },
         },
         // No rock cut while the HEAD is in plain view (looking down into a

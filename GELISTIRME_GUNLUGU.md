@@ -1,5 +1,11 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (33) — Yaprak kesiminin şiddeti
+
+Kaan yine: "mesela şuan ağaç yaprakları dihter olmuyor."
+
+Ölçüm: `_plantObjects` üzerinden ağaç türlerinin (sakura, autumn, oak, pine, GLB ağaçlar) tüm mesh'leri `islandCave` cache key'i taşıyor, yani hepsi kesime bağlı. Karakteri bir meşenin arkasına koyunca plant oklüzyonu 1, delik açılıyor. Ama strength 0.6'da birkaç yaprak katmanı üst üste binince her katman piksellerin %40'ını bırakıyor ve karakter neredeyse hiç görünmüyor, "dither olmuyor" gibi okunuyor. 0.6 ile 0.85 yan yana karşılaştırıldı; 0.85'te karakter net. Plant ve decor varsayılanı 0.85.
+
 ## 12 Aralık 2026 (32) — Katman başına kesim ayarları, yaprak kesimi geri büyüdü
 
 Kaan: "herşeye ayrı değer veriyorsak panelde bi liste olsun parametrelerini görelim seçince. elle deneyeyim bakalım" ve "mesela şuan ağaç yaprakları dihter olmuyor."
