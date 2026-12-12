@@ -1,5 +1,15 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (28) — Kesimde görünen taban
+
+- Kaan: "oyunun tabanında bi sarı obje var, zemin. bunu kesmiyor muyuz voksel içinde? kabak gibi çıkıyor".
+- Terrain gizlenip bakılınca iki şey çıktı:
+  - deniz tabanı (`voxelSeabed`, c9b27c, 210×210, en alt katmanın alt yüzünün 2 cm altında);
+  - `levelGround.glb`'nin plakası (`Box_1_copy*`, 8fa06a, y 0.6-2.5), platformun altına gömülü.
+- `islandInsideVoxel()` yalnızca bir vokselin içini tutuyor (yüz/bevel paylarıyla). İkisi de katmanın altında ya da yüzeyine çok yakın olduğu için hiç maskelenmiyordu.
+- Yeni `islandUnderVoxel()`: içinde VEYA tam üstündeki hücre dolu ise discard. Maskeye `floorMaterials` olarak deniz tabanı (her iki seviye) ve zemin modelinin materyalleri (voxel seviyesi) veriliyor; program anahtarı ayrı (`|islandVoxelFloor`).
+- Doğrulama: terrain gizlenince ada altı boş, kıyı dışındaki taban ve plaka duruyor. Normal görünümde delik yok.
+
 ## 12 Aralık 2026 (27) — Çift spawn, pixel outline, kısmi ağaç dither'ı
 
 - **Çift spawn**: Kaan: "oyun açıldığında iki tur spawn yapıyor, görünüp kayboluyorlar; eski konumlarına yaklaşınca outline çıkıyor". Açılış loglarına stack eklenince üç çağrı görüldü:

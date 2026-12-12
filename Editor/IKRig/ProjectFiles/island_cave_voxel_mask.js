@@ -79,7 +79,8 @@ export function insideInsetVoxel(has, p, cubeSize, bevel) {
 
 // bevelRadius: () => the mesh's largest bevel radius, re-read on every edit.
 export function createIslandCaveVoxelMask(
-    THREE, terrain, overlay, water, skyMesh, playerGroup, voxels, cubeSize, bevelRadius = () => 0.18, onlyMaterials = null) {
+    THREE, terrain, overlay, water, skyMesh, playerGroup, voxels, cubeSize, bevelRadius = () => 0.18, onlyMaterials = null, floorMaterials = []) {
+    const floors = new Set(floorMaterials);
     function createOccupancyTexture(volume) {
         const texture = new THREE.Data3DTexture(volume.data, volume.size[0], volume.size[1], volume.size[2]);
         texture.format = THREE.RedFormat;
@@ -134,6 +135,17 @@ export function createIslandCaveVoxelMask(
             if (e.x + e.y < reach || e.y + e.z < reach || e.x + e.z < reach) return false;
             if (e.x + e.y + e.z < 2.0 * uIslandMaskBevel + ${ISLAND_MASK_BEVEL_MARGIN.toFixed(3)}) return false;
             return true;
+        }
+        // Floors (seabed, the ground model under the platform): they lie at
+        // or just BELOW the lowest voxel layer, so the inside test alone
+        // never fires for most of them and the cut showed them running under
+        // the whole island. Anything inside rock or with a voxel directly
+        // above it is under rock and never meant to be seen.
+        bool islandUnderVoxel() {
+            if (uIslandMaskEnabled < 0.5) return false;
+            if (islandInsideVoxel()) return true;
+            vec3 q = (uIslandMaskInverse * vec4(vIslandMaskWorld, 1.0)).xyz / uIslandMaskVoxelSize;
+            return islandSolid(ivec3(floor(q + vec3(0.5, 1.0, 0.5)) - uIslandMaskGridMin));
         }`;
     const vertexPosition = `
         vec4 islandMaskPosition = vec4(transformed, 1.0);
@@ -183,10 +195,10 @@ export function createIslandCaveVoxelMask(
                 shader.fragmentShader = shader.fragmentShader
                     .replace('#include <common>', `#include <common>\n${declarations}`)
                     .replace('#include <clipping_planes_fragment>',
-                        '#include <clipping_planes_fragment>\nif (islandInsideVoxel()) discard;');
+                        `#include <clipping_planes_fragment>\nif (${floors.has(material) ? 'islandUnderVoxel()' : 'islandInsideVoxel()'}) discard;`);
             }
         };
-        const cacheKey = () => `${previousKey.call(material)}${active && state.enabled ? '|islandVoxelMask' : ''}`;
+        const cacheKey = () => `${previousKey.call(material)}${active && state.enabled ? (floors.has(material) ? '|islandVoxelFloor' : '|islandVoxelMask') : ''}`;
         material.onBeforeCompile = compile;
         material.customProgramCacheKey = cacheKey;
         material.needsUpdate = true;

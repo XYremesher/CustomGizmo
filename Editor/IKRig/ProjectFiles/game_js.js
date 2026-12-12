@@ -14776,9 +14776,15 @@ export function startGame(CharacterClass) {
         // visit would wrap the shared material's onBeforeCompile one layer
         // deeper, forever.
         voxelSeabed.material = voxelSeabedMat.clone();
+        // The ground model's plate runs under the platform's rock - masked
+        // like the seabed, or the cut shows it inside the island.
+        const groundFloorMats = new Set();
+        if (groundRoot) groundRoot.traverse(o => {
+            if (o.isMesh) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => groundFloorMats.add(m));
+        });
         islandCaveEffects = createCaveEffects(
             THREE, liveVoxelMesh, root, char, voxelWaterPlane, voxelSeabed,
-            {}, [], lift, skyMesh, voxelMeshBuilder, renderer, { maskWaterOnly: true });
+            {}, [], lift, skyMesh, voxelMeshBuilder, renderer, { maskWaterOnly: true, floorMaterials: [...groundFloorMats] });
         islandCaveEffectsOwner = 'local_voxel';
 
         return; // Async function must complete to resolve promise

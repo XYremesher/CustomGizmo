@@ -480,7 +480,8 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
     const voxelMask = createIslandCaveVoxelMask(
         THREE, terrain, overlay, water, skyMesh, char.group, voxelBuilder.voxels, voxelBuilder.cubeSize,
         () => voxelBuilder.maxBevelRadius(),
-        options.maskWaterOnly ? [water.material, seabed.material] : null);
+        options.maskWaterOnly ? [water.material, seabed.material, ...(options.floorMaterials || [])] : null,
+        [seabed.material, ...(options.floorMaterials || [])]);
 
     const maskTarget = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: true, stencilBuffer: false });
     const maskMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
