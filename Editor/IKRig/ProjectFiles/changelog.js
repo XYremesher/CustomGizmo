@@ -2,6 +2,7 @@
 // Newest FIRST: add each new entry at the top of the list. Time is local
 // (Europe/Istanbul), "YYYY-MM-DD HH:MM".
 window.PP_CHANGELOG = [
+    { time: '2026-12-12 18:22', text: 'Kamera kesimi için yeni panel ayarları: "Cut center height offset" deliği yukarı/aşağı kaydırıyor; "Cut scale, first hit at the player (min)" ve "... at the camera (max)" ile engel karakterin dibindeyken ve kameranın dibindeyken deliğin kaç kat açılacağı ayrı ayrı ayarlanıyor (varsayılan 1 ve 2).' },
     { time: '2026-12-12 18:09', text: 'Kamera kesiminde çimen deliği ağaçtakinden küçük kalıyordu: kesim sadece ayakların 30 cm üstünden yukarısını kesiyordu, çimenin çoğu onun altında. Çimen ve çiçekler artık ayak hizasından kesiliyor; delik boyutu zaten bütün katmanlarda ortak.' },
     { time: '2026-12-12 17:13', text: 'Karakteri saklayan şey kameraya ne kadar yakınsa kamera kesimi o kadar geniş açılıyor (yakındaki ağaç/kaya ekranda daha çok yer kaplıyor). Panelde "Near occluder boost" ayarı: 0 kapalı, 1 kameranın dibindeki engelde iki kat.' },
     { time: '2026-12-12 17:08', text: 'Çimen ve çiçekler ağaç tepelerinden ayrı kesim katmanında: panelde Cut layer listesinde "Grass & flowers" ve "Tree canopies & reeds" ayrı ayrı ayarlanıyor. Otomatik delik boyutu açıkken kayadaki kesim de artık sadece halka ışınlarına göre büyüyor (sabit "Island dither radius" büyümesi devre dışı).' },

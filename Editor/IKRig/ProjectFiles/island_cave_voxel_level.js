@@ -208,10 +208,12 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         // and would always read as blocked.
         auto: true, autoRings: [0.4, 0.8, 1.3, 2.0, 3.0], autoFraction: 0.5,
         // Wider when the first thing in the way is near the camera: it covers
-        // more of the screen there. x (1 + nearBoost * (1 - hit / player
-        // distance)): 1 for an occluder at the player, 1 + nearBoost at the
-        // camera.
-        nearBoost: 1.0 };
+        // more of the screen there. The auto size is multiplied by nearMin
+        // for an occluder right at the player, rising to nearMax for one at
+        // the camera (linear in hit distance / player distance).
+        nearMin: 1.0, nearMax: 2.0,
+        // Moves the cut's screen centre up (world units above the chest).
+        centerOffset: 0.0 };
     const bayer = `
         float caveBayer(vec2 p) {
             float x = mod(p.x, 4.0), y = mod(p.y, 4.0);
@@ -750,7 +752,9 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
             if (region && region !== activeRegion) selectRegion(region);
             player.y += 0.55;
             uniforms.uCavePlayer.value.copy(player);
-            screen.copy(player).project(camera);
+            screen.copy(player);
+            screen.y += settings.centerOffset;
+            screen.project(camera);
             if (renderSize) size.set(renderSize.width, renderSize.height); else renderer.getDrawingBufferSize(size);
             uniforms.uCaveResolution.value.copy(size);
             uniforms.uCavePlayerScreen.value.set((screen.x * 0.5 + 0.5) * size.x, (screen.y * 0.5 + 0.5) * size.y);
@@ -985,7 +989,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
                 const r = autoClearRing < rings.length ? rings[autoClearRing] : rings[rings.length - 1] * 1.3;
                 const near = Number.isFinite(firstHit) ? THREE.MathUtils.clamp(1 - firstHit / Math.max(distance, 0.01), 0, 1) : 0;
                 lastNear = near;
-                autoTarget = Math.max(settings.coneBase, r * settings.autoFraction * (1 + settings.nearBoost * near));
+                autoTarget = Math.max(settings.coneBase, r * settings.autoFraction * THREE.MathUtils.lerp(settings.nearMin, settings.nearMax, near));
             }
             autoRadius += (autoTarget - autoRadius) * (autoTarget > autoRadius ? fade : fade * 0.5);
             if (!settings.auto) autoRadius = settings.coneBase;

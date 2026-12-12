@@ -1,5 +1,15 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (44) — Delik merkez ofseti, yakın engel min/max
+
+Kaan: "dihter deliğini biraz yukarı doğru offsetini değiştirebilir miyim? camera dihterde ray atıyoruz ya, ray kameraya yakınsa daha geniş açılsın. bunun minimumunu maximumunu ayarlayalım"
+
+Yapılan:
+- `settings.centerOffset` (dünya birimi, göğsün üstüne): sadece ekran merkezini (`uCavePlayerScreen`) kaydırıyor. Işınlar ve derinlik hâlâ göğüsten. Panel: "Cut center height offset", −1..2.
+- `nearBoost` yerine `nearMin` / `nearMax`: otomatik boyut `lerp(nearMin, nearMax, near)` ile çarpılıyor; near = 1 − ilkVuruş / oyuncuMesafesi. Varsayılan 1 / 2, önceki davranışla aynı. Panel: "Cut scale, first hit at the player (min)" ve "... at the camera (max)".
+
+Doğrulama: sliderlar ayarları değiştiriyor; ofset 1.0 ile meşe arkasında delik yukarı kaymış, karakter deliğin alt kısmında.
+
 ## 12 Aralık 2026 (43) — Çimen deliği küçük kalıyordu
 
 Kaan: "pardon bu globalde olacaktı zaten eğer ayrı yaparsak bu sefer grass deliği küçük kalıyor."
