@@ -1,5 +1,14 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (30) — Ağaç kesimi erken açılıyor, kesim ayarları panelde
+
+- Kaan: "ağaç tepelerinde biraz geç açılıyor gibi dither". Bitki ışını tek bir ışındı (kameradan göğse). Tepe ancak karakterin ortasını kapatınca tutuyordu.
+- Eski Camera Dither sistemi (cave'den önceki; eski bloklar ve `treeProbeIntersects`) 5 ışınlık bir demet atıyordu: merkez ve `ditherProbeRadius` (0.2) kadar sağ/sol/üst/alt. Ayrıca 0.15 sn tutma süresi ve piksel cinsinden delik yarıçapı vardı.
+- Yeni bitki testi de demet: merkez, `settings.plantProbe` (0.6 dünya birimi) kadar sağ/sol/üst/alt, bir de kafa. İlk isabet yeterli.
+- Broad phase: her ağacın dünya bounding sphere'i bir kez ölçülüyor (WeakMap). Işınlar yalnızca kamera-oyuncu doğru parçasına yakın ağaçlara atılıyor. `update()` ortalaması 0.39 ms'den 0.07-0.1 ms'ye indi (tek ışınlı eski hal 0.08 ms).
+- Panel (Camera Dither → Island Cave prototype bölümü): Cut size at player (`coneBase`), Cut growth toward camera (`coneSlope`), Cut max size (`coneMax`, ekran yüksekliği oranı), Cut depth margin (`baseMargin`, eskiden sabit 0.05), Tree probe radius, Tree base fill height. `syncIslandCaveSettings` artık voxel seviyesinin entegrasyonundan sonra da çağrılıyor; önceden panel değerleri sadece Island Cave'de uygulanıyordu.
+- FPS A/B bu sefer anlamsız çıktı: GPU 83°C ve dışarıdan %40 yüklüydü, efekt kapalıyken bile 89-143 FPS arasında oynadı.
+
 ## 12 Aralık 2026 (29) — Kafa görünürken kesim yok, dolu ağaç tabanları
 
 - Kaan, kazılmış bir çukura tepeden bakılan ekran görüntüsüyle: "bu durumda açılmasa da olur çünkü kafasını görüyoruz". Kesim, kameradan oyuncunun göğsüne (+0.55) atılan tek ışınla karar veriyordu; çukurun kenarı göğsü saklayınca bütün kaya deliniyordu.

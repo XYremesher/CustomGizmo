@@ -14786,6 +14786,9 @@ export function startGame(CharacterClass) {
             THREE, liveVoxelMesh, root, char, voxelWaterPlane, voxelSeabed,
             {}, [], lift, skyMesh, voxelMeshBuilder, renderer, { maskWaterOnly: true, floorMaterials: [...groundFloorMats] });
         islandCaveEffectsOwner = 'local_voxel';
+        // Panel values (radius, cut shape, ...) apply here too, not only on
+        // Island Cave.
+        syncIslandCaveSettings();
 
         return; // Async function must complete to resolve promise
     }
@@ -25664,10 +25667,23 @@ export function startGame(CharacterClass) {
         islandCaveEffects.settings.plants = document.getElementById('island-cave-plant-dither').checked;
         islandCaveEffects.settings.radius = radius;
         islandCaveEffects.settings.backface = backface;
+        // Cut shape sliders (Camera Dither panel, under Tree Dither).
+        [['island-cave-cone-base', 'coneBase', 2], ['island-cave-cone-slope', 'coneSlope', 2],
+            ['island-cave-cone-max', 'coneMax', 2], ['island-cave-depth-margin', 'baseMargin', 2],
+            ['island-cave-plant-probe', 'plantProbe', 2], ['island-cave-base-fill', 'baseFill', 1]].forEach(([id, key, fix]) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            const v = Number(el.value);
+            islandCaveEffects.settings[key] = v;
+            const label = document.getElementById(id + '-val');
+            if (label) label.textContent = v.toFixed(fix);
+        });
     }
     document.getElementById('voxel-climb-headroom').addEventListener('change', e => { window.voxelClimbHeadroom = e.target.checked; });
     ['island-cave-overlay', 'island-cave-player-dither', 'island-cave-near-dither',
-        'island-cave-plant-dither', 'island-cave-radius', 'island-cave-backface'].forEach(id => {
+        'island-cave-plant-dither', 'island-cave-radius', 'island-cave-backface',
+        'island-cave-cone-base', 'island-cave-cone-slope', 'island-cave-cone-max',
+        'island-cave-depth-margin', 'island-cave-plant-probe', 'island-cave-base-fill'].forEach(id => {
         document.getElementById(id).addEventListener('input', syncIslandCaveSettings);
     });
     // Re-applies immediately rather than waiting for a level rebuild, so the

@@ -181,7 +181,12 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         baseFill: 1.2,
         // No rock cut while the HEAD is in plain view (looking down into a
         // pit you dug: the rim hides the chest, not the player).
-        headCheck: true, headHeight: 1.3 };
+        headCheck: true, headHeight: 1.3,
+        // World radius of the plant ray bundle around the player.
+        plantProbe: 0.6,
+        // How much nearer the camera than the player rock must be before
+        // the cut may remove it (while not holding terrain).
+        baseMargin: 0.05 };
     const bayer = `
         float caveBayer(vec2 p) {
             float x = mod(p.x, 4.0), y = mod(p.y, 4.0);
@@ -616,6 +621,14 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
     uniforms.uCaveOverlayMask.value = maskTarget.texture;
     const raycaster = new THREE.Raycaster();
     const headPoint = new THREE.Vector3();
+    const probeRight = new THREE.Vector3();
+    const probeUp = new THREE.Vector3();
+    const probeTarget = new THREE.Vector3();
+    const probeDirection = new THREE.Vector3();
+    const probeSegment = new THREE.Line3();
+    const plantCandidates = [];
+    // Trees do not move (wind sway stays inside these bounds), so measured once.
+    const plantSpheres = new WeakMap();
     const headDirection = new THREE.Vector3();
     const direction = new THREE.Vector3();
     const player = new THREE.Vector3();
@@ -734,7 +747,47 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
                 }
                 if (!inCave || !settings.overlay) occluded = blocked && !headVisible;
                 if (settings.player && settings.plants) {
-                    plantOccluded = raycaster.intersectObjects(plantObjects, true).length > 0;
+                    // A bundle, not one ray: the chest ray only fired once a
+                    // canopy covered the middle of the player, so the cut
+                    // opened late. Centre, four points plantProbe out across
+                    // the view (right/left/up/down), and the head - the
+                    // first hit wins, so the cut opens as a tree edges in.
+                    probeRight.crossVectors(direction, probeUp.set(0, 1, 0));
+                    if (probeRight.lengthSq() < 1e-6) probeRight.set(1, 0, 0);
+                    probeRight.normalize();
+                    probeUp.crossVectors(probeRight, direction).normalize();
+                    const r = settings.plantProbe;
+                    // Broad phase: only trees whose bounds come near the
+                    // camera-player segment get the six rays (a recursive
+                    // raycast over every tree of the level, six times, was
+                    // most of this function's cost).
+                    plantCandidates.length = 0;
+                    probeSegment.set(camera.position, player);
+                    for (let i = 0; i < plantObjects.length; i++) {
+                        const object = plantObjects[i];
+                        let sphere = plantSpheres.get(object);
+                        if (!sphere) {
+                            sphere = new THREE.Box3().setFromObject(object).getBoundingSphere(new THREE.Sphere());
+                            plantSpheres.set(object, sphere);
+                        }
+                        probeSegment.closestPointToPoint(sphere.center, true, probeTarget);
+                        const reach = sphere.radius + r + settings.headHeight;
+                        if (probeTarget.distanceToSquared(sphere.center) < reach * reach) plantCandidates.push(object);
+                    }
+                    for (let i = 0; i < 6 && !plantOccluded && plantCandidates.length; i++) {
+                        probeTarget.copy(player);
+                        if (i === 1) probeTarget.addScaledVector(probeRight, r);
+                        else if (i === 2) probeTarget.addScaledVector(probeRight, -r);
+                        else if (i === 3) probeTarget.addScaledVector(probeUp, r);
+                        else if (i === 4) probeTarget.addScaledVector(probeUp, -r);
+                        else if (i === 5) probeTarget.y += settings.headHeight - 0.55;
+                        probeDirection.subVectors(probeTarget, camera.position);
+                        const probeDistance = probeDirection.length();
+                        if (probeDistance < 0.1) continue;
+                        raycaster.set(camera.position, probeDirection.multiplyScalar(1 / probeDistance));
+                        raycaster.far = probeDistance - 0.05;
+                        plantOccluded = raycaster.intersectObjects(plantCandidates, true).length > 0;
+                    }
                 }
             }
             localCamera.copy(camera.position).applyMatrix4(uniforms.uCaveWorldToLocal.value);
@@ -753,7 +806,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
             // the held rock's entry on is kept (+ heldDepthPad for the face
             // around the ray being nearer at the cut's edge, and the 0.45
             // shader fade); climbMargin if the ray did not cross that rock.
-            const marginTarget = !holding ? 0.05
+            const marginTarget = !holding ? settings.baseMargin
                 : heldEntry >= 0 ? Math.max(settings.climbMargin, distance - heldEntry + settings.heldDepthPad)
                 : settings.climbMargin;
             uniforms.uCaveDepthMargin.value += (marginTarget - uniforms.uCaveDepthMargin.value) * fade;
