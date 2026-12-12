@@ -1,5 +1,13 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (45) — Büyük kamışlar, tırmanırken bitki kesimi yok, üçüncü değer seti
+
+Kaan: "reedler biraz büyük olsun. 1.5 kat falan. mesela ağaca tırmanırken imajdaki gibi oluyor. eski ağaçlarda buna göre bişey vardı." (sonbahar ağacına tırmanırken tacın içinde ellerin yanında delik)
+
+- Kamış: `REED_SCALE_MIN/RANGE` 0.135/0.045 → 0.2025/0.0675 (×1.5). Sabit forest linear ve voxel kamışlarında ortak, ikisi de büyüdü. Headless voxel ölçek 0.23-0.27.
+- Tırmanma: eski sistemde `ditherHeld = (isLedgeGrabbing || isClimbingUp)` iken bütün ağaç dither'ı 0'a çekiliyordu. Yeni kesimde karşılığı: `update()`'e gelen `heldObject` (ledgeWallObject) kaya değilse (`holdingOther`) bitki ışın demeti hiç çalışmıyor, plant oklüzyonu söner; canopy/çimen kesimi sadece kaya oklüzyonuyla açılır. Kaya tutarken eskisi gibi. Headless'ta tırmanma senaryosu denenmedi.
+- Varsayılanlar (panel ekran görüntülerinden): radius 0.27, plantProbe 0.60, autoFraction 0.80, nearMin 1.35, nearMax 5.0 (slider tavanı 8'e çıktı, Kaan 5'te dayamıştı), centerOffset 0.75. Rock 0.85 / 0.60 / 1.00 / 0.85 / 0; canopies 0.65 / 0.75 / 1.30 / 0.85 / 0; grass 0.85 / 0.75 / 1.30 / 0.75 / 0; trunks değişmedi.
+
 ## 12 Aralık 2026 (44) — Delik merkez ofseti, yakın engel min/max
 
 Kaan: "dihter deliğini biraz yukarı doğru offsetini değiştirebilir miyim? camera dihterde ray atıyoruz ya, ray kameraya yakınsa daha geniş açılsın. bunun minimumunu maximumunu ayarlayalım"

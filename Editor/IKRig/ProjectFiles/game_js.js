@@ -17516,7 +17516,8 @@ export function startGame(CharacterClass) {
     // screen) - 0.135-0.18 brings it to ~1.5-2.0 units, a bit over half
     // the character's own ~2.3 unit height, checked by eye in a headless
     // screenshot standing next to one.
-    const REED_SCALE_MIN = 0.135, REED_SCALE_RANGE = 0.045;
+    // x1.5 again on 2026-12-12 (Kaan: still a bit small) -> ~2.3-3.0 units.
+    const REED_SCALE_MIN = 0.2025, REED_SCALE_RANGE = 0.0675;
     function scatterForestLinearReeds(tries = 0) {
         if (currentLevel !== 'local_forest_linear_voxel') return;
         if (!reedModel) { if (tries < 40) setTimeout(() => scatterForestLinearReeds(tries + 1), 500); return; }

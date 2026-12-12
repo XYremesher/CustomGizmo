@@ -165,7 +165,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
     // closed - the main pass behind them is the rock, not the outdoors. Kept,
     // not deleted; the panel's "Cave overlay" box turns it back on. While it is
     // off, the round player cut (uCaveOcclusion) runs inside caves too.
-    const settings = { overlay: false, player: true, near: false, plants: true, radius: 0.13, backface: 0.6,
+    const settings = { overlay: false, player: true, near: false, plants: true, radius: 0.27, backface: 0.6,
         insideScale: 1.35, climbMargin: 1.0, heldGap: 0.8, heldDepthPad: 0.5, heldReach: 2.5,
         // Cone cut: a world-space radius coneBase at the player, growing by
         // coneSlope per unit toward the camera, so rock just above a player
@@ -183,17 +183,17 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         // at size 1), which read as too big a hole; 0.6 then barely opened a
         // canopy at all, so 0.8.
         cut: {
-            terrain: { size: 2.0, softIn: 0.6, softOut: 1.0, strength: 0.65, baseFill: 0.0 },
+            terrain: { size: 0.85, softIn: 0.6, softOut: 1.0, strength: 0.85, baseFill: 0.0 },
             plant: { size: 1.0, softIn: 0.85, softOut: 1.35, strength: 0.85, baseFill: 0.0 },
-            decor: { size: 1.0, softIn: 0.75, softOut: 1.3, strength: 0.75, baseFill: 0.0 },
+            decor: { size: 0.65, softIn: 0.75, softOut: 1.3, strength: 0.85, baseFill: 0.0 },
             trunk: { size: 0.95, softIn: 1.05, softOut: 2.5, strength: 0.4, baseFill: 1.5 },
-            grass: { size: 1.0, softIn: 0.75, softOut: 1.3, strength: 0.75, baseFill: 0.0 },
+            grass: { size: 0.85, softIn: 0.75, softOut: 1.3, strength: 0.75, baseFill: 0.0 },
         },
         // No rock cut while the HEAD is in plain view (looking down into a
         // pit you dug: the rim hides the chest, not the player).
         headCheck: true, headHeight: 1.3,
         // World radius of the plant ray bundle around the player.
-        plantProbe: 0.4,
+        plantProbe: 0.6,
         // How much nearer the camera than the player rock must be before
         // the cut may remove it (while not holding terrain).
         baseMargin: 0.3,
@@ -206,14 +206,14 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         // the floor and coneMax the ceiling. Only the upper half of each
         // ring is used: the lower half aims into the ground under the player
         // and would always read as blocked.
-        auto: true, autoRings: [0.4, 0.8, 1.3, 2.0, 3.0], autoFraction: 0.5,
+        auto: true, autoRings: [0.4, 0.8, 1.3, 2.0, 3.0], autoFraction: 0.8,
         // Wider when the first thing in the way is near the camera: it covers
         // more of the screen there. The auto size is multiplied by nearMin
         // for an occluder right at the player, rising to nearMax for one at
         // the camera (linear in hit distance / player distance).
-        nearMin: 1.0, nearMax: 2.0,
+        nearMin: 1.35, nearMax: 5.0,
         // Moves the cut's screen centre up (world units above the chest).
-        centerOffset: 0.0 };
+        centerOffset: 0.75 };
     const bayer = `
         float caveBayer(vec2 p) {
             float x = mod(p.x, 4.0), y = mod(p.y, 4.0);
@@ -829,7 +829,12 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
                 }
                 if (!inCave || !settings.overlay) occluded = blocked && !headVisible;
                 if (occluded) firstHit = hits[0].distance;
-                if (settings.player && settings.plants) {
+                // Holding something that is not rock = climbing a tree (or a
+                // prop): no plant cut, the same rule the old tree dither had
+                // (ditherHeld) - otherwise the canopy you are hanging on gets
+                // a hole punched right beside your hands.
+                const holdingOther = !!heldObject && !holding;
+                if (settings.player && settings.plants && !holdingOther) {
                     // A bundle, not one ray: the chest ray only fired once a
                     // canopy covered the middle of the player, so the cut
                     // opened late. Centre, four points plantProbe out across
