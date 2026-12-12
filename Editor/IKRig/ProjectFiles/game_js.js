@@ -19452,16 +19452,44 @@ export function startGame(CharacterClass) {
         root.traverse(c => { if (c.isMesh && c.material === _campfireFlameMat) out.push(c); });
         return out;
     }
+    // A burnt-out fire's charred logs and a torch's head stopped glowing
+    // only in name: their materials are emissive, so the embers stayed lit
+    // with the flame gone. Out = the same look without the glow; swapped
+    // back on relight.
+    const _emberOutMats = new Map();
+    function emberOutMat(mat) {
+        let out = _emberOutMats.get(mat);
+        if (!out) {
+            out = mat.clone();
+            out.emissive.setHex(0x000000);
+            out.emissiveIntensity = 0;
+            out.color.multiplyScalar(0.7);
+            out.userData.emberLitMat = mat;
+            _emberOutMats.set(mat, out);
+        }
+        return out;
+    }
+    function setEmbersLit(mesh, lit) {
+        mesh.traverse(c => {
+            if (!c.isMesh || !c.material || Array.isArray(c.material)) return;
+            if (lit) { if (c.material.userData.emberLitMat) c.material = c.material.userData.emberLitMat; }
+            else if (c.material === _campfireCharMat || c.material === _torchHeadMat) c.material = emberOutMat(c.material);
+        });
+    }
     function extinguishFire(mesh) {
         mesh.userData.lit = false;
         (mesh.userData.flameMeshes || getFlameMeshes(mesh)).forEach(f => { f.visible = false; });
+        setEmbersLit(mesh, false);
         _campfires.delete(mesh);
     }
     function relightFire(mesh) {
         mesh.userData.lit = true;
         (mesh.userData.flameMeshes || getFlameMeshes(mesh)).forEach(f => { f.visible = true; });
+        setEmbersLit(mesh, true);
         _campfires.add(mesh);
     }
+    // Debug handle for headless checks of the burn-out / relight swap.
+    window._dbgFires = () => ({ extinguishFire, relightFire, makeTorch, makeCampfire });
     const addWoodBtn = document.getElementById('add-wood-btn');
     let _nearestFireForWood = null;
     // Burns down every placed fire's fuel and finds whichever one (if any,

@@ -186,7 +186,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
             terrain: { size: 0.85, softIn: 0.6, softOut: 1.0, strength: 0.85, baseFill: 0.0 },
             plant: { size: 1.0, softIn: 0.85, softOut: 1.35, strength: 0.85, baseFill: 0.0 },
             decor: { size: 0.65, softIn: 0.75, softOut: 1.3, strength: 0.85, baseFill: 0.0 },
-            trunk: { size: 0.95, softIn: 1.05, softOut: 2.5, strength: 0.4, baseFill: 1.5 },
+            trunk: { size: 0.4, softIn: 1.05, softOut: 2.5, strength: 0.4, baseFill: 1.5 },
             grass: { size: 0.85, softIn: 0.75, softOut: 1.3, strength: 0.75, baseFill: 0.0 },
         },
         // No rock cut while the HEAD is in plain view (looking down into a
@@ -206,12 +206,12 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         // the floor and coneMax the ceiling. Only the upper half of each
         // ring is used: the lower half aims into the ground under the player
         // and would always read as blocked.
-        auto: true, autoRings: [0.4, 0.8, 1.3, 2.0, 3.0], autoFraction: 0.8,
+        auto: true, autoRings: [0.4, 0.8, 1.3, 2.0, 3.0], autoFraction: 0.4,
         // Wider when the first thing in the way is near the camera: it covers
         // more of the screen there. The auto size is multiplied by nearMin
         // for an occluder right at the player, rising to nearMax for one at
         // the camera (linear in hit distance / player distance).
-        nearMin: 1.35, nearMax: 5.0,
+        nearMin: 1.35, nearMax: 5.7,
         // Moves the cut's screen centre up (world units above the chest).
         centerOffset: 0.75 };
     const bayer = `

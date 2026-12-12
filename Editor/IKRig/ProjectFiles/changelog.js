@@ -2,6 +2,7 @@
 // Newest FIRST: add each new entry at the top of the list. Time is local
 // (Europe/Istanbul), "YYYY-MM-DD HH:MM".
 window.PP_CHANGELOG = [
+    { time: '2026-12-12 19:12', text: 'Ateş sönünce kamp ateşinin kömürleşmiş odunları ve meşalenin ucu artık parlamıyor; yanına gidip ADD WOOD ile odun ekleyince yeniden yanıp tekrar parlıyor. Kamera kesimi varsayılanları Kaan\'ın son ayarları oldu.' },
     { time: '2026-12-12 18:59', text: 'Kamışlar 1.5 kat büyüdü. Ağaca tırmanırken tutunduğun ağacın yaprakları artık delinmiyor (eski ağaç dither\'ında da tırmanırken kesim kapalıydı). Kamera kesiminin varsayılan ayarları Kaan\'ın son değerleri oldu.' },
     { time: '2026-12-12 18:22', text: 'Kamera kesimi için yeni panel ayarları: "Cut center height offset" deliği yukarı/aşağı kaydırıyor; "Cut scale, first hit at the player (min)" ve "... at the camera (max)" ile engel karakterin dibindeyken ve kameranın dibindeyken deliğin kaç kat açılacağı ayrı ayrı ayarlanıyor (varsayılan 1 ve 2).' },
     { time: '2026-12-12 18:09', text: 'Kamera kesiminde çimen deliği ağaçtakinden küçük kalıyordu: kesim sadece ayakların 30 cm üstünden yukarısını kesiyordu, çimenin çoğu onun altında. Çimen ve çiçekler artık ayak hizasından kesiliyor; delik boyutu zaten bütün katmanlarda ortak.' },

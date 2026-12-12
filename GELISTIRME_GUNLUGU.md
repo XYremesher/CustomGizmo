@@ -1,5 +1,15 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (46) — Sönen ateşin közleri, dördüncü değer seti
+
+Kaan: "bundan sonra test ediyorum. ateşler sönünce odunlar emitte kaldı. torchun ucu da. bunlar sönünce tekrar yakılabilsin odun eklersek."
+
+Neden: `extinguishFire` sadece alev quad'larını gizliyordu; kömür kütükleri (`_campfireCharMat`) ve meşale başı (`_torchHeadMat`) emissive materyaller, alev gidince de parlıyorlardı.
+
+Yapılan: `setEmbersLit(mesh, lit)`. Sönünce bu iki materyal, emissive'i sıfır ve rengi %70 olan önbellekli klonlarıyla değişiyor (`emberOutMat`, klon `userData.emberLitMat` ile orijinali tutuyor); yanınca geri alınıyor. Yeniden yakma zaten vardı: sönmüş ateşin yakıtı 0 < max olduğu için ADD WOOD butonu yakında çıkıyor, odun eklenince `relightFire` çağrılıyor. `window._dbgFires` debug handle'ı eklendi. Headless: meşale emissive mesh 1 → 0 → 1, kamp ateşi 2 → 0 → 2 (söndür/yak).
+
+Değerler: autoFraction 0.40, nearMax 5.70, trunk size 0.40.
+
 ## 12 Aralık 2026 (45) — Büyük kamışlar, tırmanırken bitki kesimi yok, üçüncü değer seti
 
 Kaan: "reedler biraz büyük olsun. 1.5 kat falan. mesela ağaca tırmanırken imajdaki gibi oluyor. eski ağaçlarda buna göre bişey vardı." (sonbahar ağacına tırmanırken tacın içinde ellerin yanında delik)
