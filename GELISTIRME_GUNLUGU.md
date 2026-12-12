@@ -1,5 +1,13 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (43) — Çimen deliği küçük kalıyordu
+
+Kaan: "pardon bu globalde olacaktı zaten eğer ayrı yaparsak bu sefer grass deliği küçük kalıyor."
+
+Otomatik boyut ve near boost zaten global (`uCaveConeBase`, bütün katmanlar paylaşıyor; katman sadece size çarpanı ekliyor). Çimen deliğinin küçük kalmasının sebebi `playerCut`'taki yükseklik kapısı: `smoothstep(player.y − 0.25, player.y + 0.15, y)`, player.y göğüs (ayak + 0.55), yani kesim ayak + 0.3'ten başlıyor. Bir çimen öbeğinin çoğu bunun altında, delik ağaçtakine göre küçük bir yama gibi okunuyordu. `grass` türü için kapı ayak hizası: `smoothstep(player.y − 0.75, player.y − 0.5, y)`. Diğer türler aynı (önündeki zemin kalsın diye).
+
+Doğrulama: büyük meşenin 3 birim arkasında ekran görüntüsü, delik içindeki çimen kesik, shader hatası yok.
+
 ## 12 Aralık 2026 (42) — İlk vuruş kameraya yakınsa geniş
 
 Kaan: "ilk hit kameraya daha yakınsa geniş açılsın."

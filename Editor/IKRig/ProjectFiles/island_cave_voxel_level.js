@@ -293,7 +293,11 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
             float cutFill = uCaveCutFill[${k}];
             float r = caveConeRadius(caveDistance) * cutShape.x;
             float depth = 1.0 - smoothstep(uCavePlayerDistance - uCaveDepthMargin - 0.45, uCavePlayerDistance - uCaveDepthMargin, caveDistance);
-            float height = smoothstep(uCavePlayer.y - 0.25, uCavePlayer.y + 0.15, vCaveWorld.y)
+            // Only above the chest - 0.25 (feet + 0.3), so the ground in front
+            // of the player stays. Grass is cut from the FEET instead: almost
+            // all of a tuft is below feet + 0.3, so its hole read as a small
+            // patch next to the canopy's.
+            float height = ${kind === 'grass' ? 'smoothstep(uCavePlayer.y - 0.75, uCavePlayer.y - 0.5, vCaveWorld.y)' : 'smoothstep(uCavePlayer.y - 0.25, uCavePlayer.y + 0.15, vCaveWorld.y)'}
                 * (cutFill > 0.001 ? smoothstep(vCaveBaseY, vCaveBaseY + cutFill, vCaveWorld.y) : 1.0);
             float cut = (1.0 - smoothstep(r * cutShape.y, r * max(cutShape.z, cutShape.y + 0.001), d))
                 * cutShape.w * ${occlusion} * height * depth;
