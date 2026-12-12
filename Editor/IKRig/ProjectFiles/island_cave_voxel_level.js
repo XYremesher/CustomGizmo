@@ -446,8 +446,10 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         decorDone.add(object);
         object.traverse(child => {
             if (!child.isMesh || !child.material || child.userData.noDecor) return;
-            // Trunks (the tree model's TreeBody meshes) get the gentler cut.
-            const mode = child.name.startsWith('TreeBody') ? 'trunk' : 'decor';
+            // Trunks get their own layer: the GLB tree's TreeBody meshes and
+            // the procedural trees' ProcTreeTrunk (which used to fall through
+            // to 'decor' and be cut like a canopy).
+            const mode = child.name.startsWith('TreeBody') || child.name.startsWith('ProcTreeTrunk') ? 'trunk' : 'decor';
             child.material = Array.isArray(child.material) ? child.material.map(m => decorClone(m, mode)) : decorClone(child.material, mode);
         });
         // Trees also count as occluders for the plant ray.

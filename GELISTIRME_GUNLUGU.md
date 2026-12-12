@@ -1,5 +1,11 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (35) — Prosedürel gövdeler trunk katmanına
+
+Kaan: "tree trunks ı ayrı layer yapmayalım mı?"
+
+"Tree trunks" katmanı vardı ama `decorateDecor` yalnızca adı `TreeBody` ile başlayan mesh'leri (GLB ağaç) trunk sayıyordu. Voxel seviyedeki ağaçların hepsi prosedürel ve gövdeleri `ProcTreeTrunk`, bunlar `decor` olarak kanopi kesimini alıyordu. Artık ikisi de `trunk`. Headless: 7 `ProcTreeTrunk`'ın 7'si `islandCave:trunk` cache key'inde.
+
 ## 12 Aralık 2026 (34) — Söğüt dalları ve yaprak kartları kesilmiyordu
 
 Kaan ekran görüntüsüyle: "bak ağaç yaprakları dihter olmamış" (söğüt: kubbenin üstü dither, sarkan dallar ve yapraklar tam).
