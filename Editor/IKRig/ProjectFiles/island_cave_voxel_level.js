@@ -184,8 +184,8 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         // canopy at all, so 0.8.
         cut: {
             terrain: { size: 2.0, softIn: 0.6, softOut: 1.0, strength: 0.65, baseFill: 0.0 },
-            plant: { size: 0.8, softIn: 0.85, softOut: 1.35, strength: 0.85, baseFill: 0.0 },
-            decor: { size: 2.0, softIn: 0.75, softOut: 1.3, strength: 0.75, baseFill: 0.0 },
+            plant: { size: 1.0, softIn: 0.85, softOut: 1.35, strength: 0.85, baseFill: 0.0 },
+            decor: { size: 1.0, softIn: 0.75, softOut: 1.3, strength: 0.75, baseFill: 0.0 },
             trunk: { size: 0.95, softIn: 1.05, softOut: 2.5, strength: 0.4, baseFill: 1.5 },
         },
         // No rock cut while the HEAD is in plain view (looking down into a
@@ -195,7 +195,17 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         plantProbe: 0.4,
         // How much nearer the camera than the player rock must be before
         // the cut may remove it (while not holding terrain).
-        baseMargin: 0.3 };
+        baseMargin: 0.3,
+        // Auto cut size: rings of rays around the player find the smallest
+        // radius at which the view is clear - how far the occluder reaches
+        // past the player on screen. A small tree clears at the first ring,
+        // a big canopy or a thick wall only further out. The cut opens to
+        // autoFraction of that: opening ALL of it removes the occluder right
+        // up to its edge, which is what made small trees vanish. coneBase is
+        // the floor and coneMax the ceiling. Only the upper half of each
+        // ring is used: the lower half aims into the ground under the player
+        // and would always read as blocked.
+        auto: true, autoRings: [0.4, 0.8, 1.3, 2.0, 3.0], autoFraction: 0.5 };
     const bayer = `
         float caveBayer(vec2 p) {
             float x = mod(p.x, 4.0), y = mod(p.y, 4.0);
@@ -462,9 +472,16 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         // not stand on them), so the plant ray went straight through and a
         // clump hid the player without ever opening. Those are tested
         // against their bounding box instead (see the plant bundle).
-        let rayless = false;
-        object.traverse(child => { if (child.isMesh && child.raycast !== THREE.Mesh.prototype.raycast && child.raycast !== THREE.InstancedMesh.prototype.raycast) rayless = true; });
-        if (occluder && rayless) plantBoxOnly.add(object);
+        // Only when NONE of its meshes can be hit: a tree switches the
+        // raycast off on some parts (leaf cards), and treating the whole
+        // tree as its bounding box blocked the view far outside the crown.
+        let rayable = 0, rayless = 0;
+        object.traverse(child => {
+            if (!child.isMesh) return;
+            if (child.raycast !== THREE.Mesh.prototype.raycast && child.raycast !== THREE.InstancedMesh.prototype.raycast) rayless++;
+            else rayable++;
+        });
+        if (occluder && rayless && !rayable) plantBoxOnly.add(object);
     }
 
     let caveRegions = findCaveRegions(voxelBuilder.voxels);
@@ -659,6 +676,12 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
     const probeSegment = new THREE.Line3();
     const plantCandidates = [];
     const probeHit = new THREE.Vector3();
+    const ringTarget = new THREE.Vector3();
+    const ringDirection = new THREE.Vector3();
+    const RING_ANGLES = [0, Math.PI * 0.25, Math.PI * 0.5, Math.PI * 0.75, Math.PI];
+    let autoRadius = 0, autoTick = 0, autoClearRing = -1;
+    const lastCamera = new THREE.Vector3();
+    const autoBlockers = [];
     // Trees do not move (wind sway stays inside these bounds), so measured once.
     const plantSpheres = new WeakMap();
     const plantBoxOnly = new WeakSet();
@@ -695,11 +718,12 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         _plantObjects: plantObjects,
         // Debug read-out for the player cut (headless checks).
         cutState() {
-            return { radius: uniforms.uCaveRadius.value, occlusion: uniforms.uCaveOcclusion.value, margin: uniforms.uCaveDepthMargin.value, exitGap: lastExitGap,
+            return { radius: uniforms.uCaveRadius.value, occlusion: uniforms.uCaveOcclusion.value, margin: uniforms.uCaveDepthMargin.value, exitGap: lastExitGap, autoRadius, autoClearRing, camera: lastCamera, autoBlockers: autoBlockers.slice(),
                 plant: uniforms.uCavePlantOcclusion.value, trees: plantObjects.length, candidates: plantCandidates.length,
                 emptyBounds: plantObjects.filter(o => { const sp = plantSpheres.get(o); return sp && sp.radius < 0; }).length };
         },
         update(camera, renderer, delta, renderSize, heldObject) {
+            lastCamera.copy(camera.position);
             player.copy(char.group.position);
             uniforms.uCaveWorldToLocal.value.copy(root.matrixWorld).invert();
             localPlayer.copy(player);
@@ -810,7 +834,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
                             plantSpheres.set(object, sphere);
                         }
                         probeSegment.closestPointToPoint(sphere.center, true, probeTarget);
-                        const reach = sphere.radius + r + settings.headHeight;
+                        const reach = sphere.radius + Math.max(r, settings.auto ? settings.autoRings[settings.autoRings.length - 1] : 0) + settings.headHeight;
                         if (probeTarget.distanceToSquared(sphere.center) < reach * reach) plantCandidates.push(object);
                     }
                     plantRayCandidates.length = 0;
@@ -848,6 +872,43 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
                             if (hit && hit.distanceTo(camera.position) < raycaster.far) plantOccluded = true;
                         }
                         if (!plantOccluded && plantRayCandidates.length) plantOccluded = raycaster.intersectObjects(plantRayCandidates, true).length > 0;
+                    }
+                }
+                // Auto cut size (see settings.auto). Every third frame, and
+                // only while something is in the way; the probe up/right
+                // vectors are rebuilt here since the plant block may not run.
+                if (settings.auto && (occluded || plantOccluded) && (autoTick = (autoTick + 1) % 3) === 0) {
+                    probeRight.crossVectors(direction, probeUp.set(0, 1, 0));
+                    if (probeRight.lengthSq() < 1e-6) probeRight.set(1, 0, 0);
+                    probeRight.normalize();
+                    probeUp.crossVectors(probeRight, direction).normalize();
+                    const rings = settings.autoRings;
+                    autoClearRing = rings.length;
+                    for (let ring = 0; ring < rings.length; ring++) {
+                        let clear = true;
+                        for (let a = 0; a < RING_ANGLES.length && clear; a++) {
+                            ringTarget.copy(player)
+                                .addScaledVector(probeRight, Math.cos(RING_ANGLES[a]) * rings[ring])
+                                .addScaledVector(probeUp, Math.sin(RING_ANGLES[a]) * rings[ring]);
+                            ringDirection.subVectors(ringTarget, camera.position);
+                            const ringDistance = ringDirection.length();
+                            if (ringDistance < 0.1) continue;
+                            raycaster.set(camera.position, ringDirection.multiplyScalar(1 / ringDistance));
+                            // Stop short of the target by the cut's own depth
+                            // margin: rock the cut would keep anyway (right at
+                            // the player) must not count as being in the way.
+                            raycaster.far = ringDistance - Math.max(0.3, settings.baseMargin);
+                            if (occluded && raycaster.intersectObject(terrain, false).length) { clear = false; autoBlockers[ring] = 'rock'; }
+                            for (let b = 0; b < plantBoxCandidates.length && clear; b++) {
+                                const hit = raycaster.ray.intersectBox(plantBoxCandidates[b], probeHit);
+                                if (hit && hit.distanceTo(camera.position) < raycaster.far) { clear = false; autoBlockers[ring] = 'box'; }
+                            }
+                            if (clear && plantRayCandidates.length) {
+                                const hits = raycaster.intersectObjects(plantRayCandidates, true);
+                                if (hits.length) { clear = false; autoBlockers[ring] = 'mesh'; }
+                            }
+                        }
+                        if (clear) { autoClearRing = ring; break; }
                     }
                 }
             }
@@ -888,7 +949,18 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
             //   where everything on screen is rock.
             const halfFov = THREE.MathUtils.degToRad(camera.fov || 75) * 0.5;
             uniforms.uCaveScreenScale.value = 2 * Math.tan(halfFov);
-            uniforms.uCaveConeBase.value = settings.coneBase;
+            // Auto size: the first clear ring (+ pad); none clear = past the
+            // last ring. Opens fast, closes at half speed so a gap in the
+            // leaves does not make the hole flicker.
+            let autoTarget = settings.coneBase;
+            if (settings.auto && (occluded || plantOccluded) && autoClearRing >= 0) {
+                const rings = settings.autoRings;
+                const r = autoClearRing < rings.length ? rings[autoClearRing] : rings[rings.length - 1] * 1.3;
+                autoTarget = Math.max(settings.coneBase, r * settings.autoFraction);
+            }
+            autoRadius += (autoTarget - autoRadius) * (autoTarget > autoRadius ? fade : fade * 0.5);
+            if (!settings.auto) autoRadius = settings.coneBase;
+            uniforms.uCaveConeBase.value = autoRadius;
             uniforms.uCaveConeSlope.value = settings.coneSlope;
             uniforms.uCaveConeMax.value = settings.coneMax;
             const silhouette = Math.min(settings.radius,

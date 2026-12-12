@@ -25666,12 +25666,13 @@ export function startGame(CharacterClass) {
         islandCaveEffects.settings.player = document.getElementById('island-cave-player-dither').checked;
         islandCaveEffects.settings.near = document.getElementById('island-cave-near-dither').checked;
         islandCaveEffects.settings.plants = document.getElementById('island-cave-plant-dither').checked;
+        islandCaveEffects.settings.auto = document.getElementById('island-cave-auto-size').checked;
         islandCaveEffects.settings.radius = radius;
         islandCaveEffects.settings.backface = backface;
         // Cut shape sliders (Camera Dither panel, under Tree Dither).
         [['island-cave-cone-base', 'coneBase', 2], ['island-cave-cone-slope', 'coneSlope', 2],
             ['island-cave-cone-max', 'coneMax', 2], ['island-cave-depth-margin', 'baseMargin', 2],
-            ['island-cave-plant-probe', 'plantProbe', 2]].forEach(([id, key, fix]) => {
+            ['island-cave-plant-probe', 'plantProbe', 2], ['island-cave-auto-fraction', 'autoFraction', 2]].forEach(([id, key, fix]) => {
             const el = document.getElementById(id);
             if (!el) return;
             const v = Number(el.value);
@@ -25700,7 +25701,7 @@ export function startGame(CharacterClass) {
     ['island-cave-overlay', 'island-cave-player-dither', 'island-cave-near-dither',
         'island-cave-plant-dither', 'island-cave-radius', 'island-cave-backface',
         'island-cave-cone-base', 'island-cave-cone-slope', 'island-cave-cone-max',
-        'island-cave-depth-margin', 'island-cave-plant-probe', 'island-cave-cut-size', 'island-cave-cut-softIn',
+        'island-cave-depth-margin', 'island-cave-plant-probe', 'island-cave-auto-size', 'island-cave-auto-fraction', 'island-cave-cut-size', 'island-cave-cut-softIn',
         'island-cave-cut-softOut', 'island-cave-cut-strength', 'island-cave-cut-baseFill'].forEach(id => {
         document.getElementById(id).addEventListener('input', syncIslandCaveSettings);
     });

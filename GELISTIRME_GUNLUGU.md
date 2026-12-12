@@ -1,5 +1,17 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (39) — Otomatik delik boyutu (halka ışınları)
+
+Kaan: "evet" (önerilen halka ışını yöntemine).
+
+Yapılan: karakter ve kamera arasında bir şey varken (kaya ya da bitki oklüzyonu), 3 karede bir karakterin etrafına ekran düzleminde halkalar halinde ışın atılıyor: yarıçaplar 0.4 / 0.8 / 1.3 / 2.0 / 3.0, her halkada 5 yön (sağ, sağ-üst, üst, sol-üst, sol). Alt yarı kullanılmıyor, karakterin altındaki zemine nişan alıp hep "kapalı" okunuyor. Işın hedefe `max(0.3, baseMargin)` kala duruyor. İlk tamamen açık halka bulunuyor; hiçbiri açık değilse son halka × 1.3. `uCaveConeBase` = max(coneBase, halka × autoFraction), hızlı açılıp yarı hızda kapanıyor. coneMax tavan olarak kalıyor.
+
+Tasarım düzeltmesi (ilk denemede): delik "açık halka + pad" olunca ağacı tam kenarına kadar siliyordu. Küçük ağacın kaybolma şikâyetinin aynısı. Artık delik açık yarıçapın bir oranı (`autoFraction` 0.5, panelde slider).
+
+Bulunan hata: #34'teki kamış kutu testi, raycast'i kapalı EN AZ BİR mesh'i olan her occluder'ı kutuya çeviriyordu. Ağaçların bazı parçaları da raycast'siz, bu yüzden bütün ağaçlar bounding box ile test ediliyordu: plant oklüzyonu ağacın çok dışında bile 1'di ve her halka kapalı çıkıyordu. Artık sadece HİÇ raycast edilebilir mesh'i olmayan objeler kutu.
+
+Ölçüm (headless, oyuncu ağacın 2 birim arkasında): küçük sonbahar ağacı (ölçek 0.84) 3.0 halkasında açılıyor, R 1.50; büyük meşe (1.54) hiçbirinde, R 1.95. update() p50 0.10 ms, p95 0.3-0.4 ms. Ekranda: Kaan'ın çimen/yaprak size 2.0 değeriyle küçük ağaç yine tamamen siliniyordu (otomatik boyutun üstüne ×2); 1.0'da küçük ağacın kenarı yerinde, büyük ağaçta orantılı delik. Çimen/yaprak ve plant size varsayılanı 1.0. Kaya size 2.0 bırakıldı.
+
 ## 12 Aralık 2026 (38) — Kaan'ın ikinci değer seti
 
 Panel ekran görüntüleriyle gelen değerler varsayılan yapıldı: radius 0.13, coneBase 0.05, coneSlope 0, coneMax 0.50, baseMargin 0.30, plantProbe 0.40, backface 0.60. Rock: 2.0 / 0.60 / 1.00 / 0.65 / 0. Grass & canopies: 2.0 / 0.75 / 1.30 / 0.75 / 0. Tree trunks: 0.95 / 1.05 / 2.50 / 0.40 / 1.5. Plant occluders gelmedi, değişmedi.
