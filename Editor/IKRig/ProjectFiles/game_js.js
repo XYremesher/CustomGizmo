@@ -19,7 +19,7 @@ import * as voxelMeshBuilder from './voxel_mesh_builder.js';
 import { createInfiniteWorld } from './voxel_infinite.js';
 import { drawVoxelMap } from './voxel_map.js';
 import { createVoxelClouds } from './voxel_clouds.js';
-import { buildIslandCaveVoxelLevel } from './island_cave_voxel_level.js';
+import { buildIslandCaveVoxelLevel, createCaveEffects } from './island_cave_voxel_level.js';
 import { buildForestLinearVoxelLevel } from './forest_linear_voxel_level.js';
 import { buildProceduralTree, TREE_PRESETS, updateProceduralTreeWind } from './procedural_tree.js';
 import { buildMushroomCluster, mergeMushroomPatches } from './procedural_mushroom.js';
@@ -14715,7 +14715,50 @@ export function startGame(CharacterClass) {
             char.group.rotation.y = kept.rotY;
             if (window.resetPlayerMomentum) window.resetPlayerMomentum();
         }
-        
+
+        // Kaan: "island cave bölümünde yeni camera dihter yapmıştık, onu
+        // istiyorum" (2026-12-12) - the same player-cut dither Island Cave
+        // uses (cuts away rock/water between the camera and the player)
+        // applied here too. createCaveEffects itself has no idea it was
+        // written for the authored island shape - it only reads the live
+        // terrain mesh, water, seabed and the player's position, so it
+        // works on this archipelago terrain unchanged.
+        //
+        // root/voxelWaterPlane/voxelSeabed are rebuilt FRESH every single
+        // call to this function (even the "just re-scattering decor, skip
+        // regenerating terrain" fast path above still makes new Mesh/Group
+        // instances for them, since the whole levelGroup is wiped at the
+        // top) - so islandCaveEffects has to be rebuilt every call too, or
+        // its update()/render() would keep reading last call's now-detached
+        // objects. The terrain MESH is the one thing that can persist
+        // across calls (the fast path reuses it to skip regenerating
+        // 17k+ triangles) - decorating an already-decorated material a
+        // second time stacks duplicate shader injections (the replace()
+        // patterns in createCaveEffects's decorate() are written for a
+        // pristine shader and find their own markers again in what they
+        // just inserted), so the mesh's material is put back to the
+        // builder's one shared pristine material first.
+        if (islandCaveEffects) islandCaveEffects.dispose();
+        islandCaveEffects = null;
+        islandCaveEffectsOwner = null;
+        // Same guard buildIslandCaveVoxelLevel itself uses (it throws past
+        // this point without WebGL2) - skip the cave dither rather than
+        // crash the whole level on a device that lacks it.
+        if (!renderer.capabilities.isWebGL2 || window.voxelCaveDitherOff) return;
+        liveVoxelMesh.material = voxelMeshBuilder.triplanarMaterial;
+        // voxelSeabedMat (unlike the terrain/water materials) is a single
+        // module-level instance shared with buildInfiniteVoxelLevel too -
+        // createCaveEffects decorates terrain/water from a CLONE it makes
+        // itself, but decorates the seabed material it's given in place, so
+        // this one needs its own clone made here first or every repeat
+        // visit would wrap the shared material's onBeforeCompile one layer
+        // deeper, forever.
+        voxelSeabed.material = voxelSeabedMat.clone();
+        islandCaveEffects = createCaveEffects(
+            THREE, liveVoxelMesh, root, char, voxelWaterPlane, voxelSeabed,
+            {}, [], lift, skyMesh, voxelMeshBuilder, renderer, { maskWaterOnly: true });
+        islandCaveEffectsOwner = 'local_voxel';
+
         return; // Async function must complete to resolve promise
     }
 
@@ -25307,6 +25350,16 @@ export function startGame(CharacterClass) {
             * (1 - skyMat.uniforms.nightFactor.value * 0.65);
     }
     let islandCaveEffects = null;
+    // Which level's own builder created the current islandCaveEffects -
+    // 'local_island_cave' (buildIslandCaveVoxelLevel) or 'local_voxel'
+    // (buildVoxelLevel's own cave-dither integration, see its own comment).
+    // The island-cave-specific reset just below used to assume
+    // islandCaveEffects truthy meant "we are leaving Island Cave" - once
+    // buildVoxelLevel can set it too that assumption breaks (its own
+    // archipelago voxel data would get snapshotted into islandCaveVoxelData
+    // and voxelMeshBuilder disposed as if this were Island Cave's own
+    // save-shape-on-exit behaviour), so this flag is what tells the two apart.
+    let islandCaveEffectsOwner = null;
     // Debug handle for headless checks (same idea as window.localChar): lets a
     // test dig a voxel and call geometryChanged() the way the dig button does,
     // so the water mask can be screenshotted after a carve without touch input.
@@ -25316,7 +25369,7 @@ export function startGame(CharacterClass) {
         applyRenderResolution();
         // Back on only if this level's trees get stump caps (addTreeStump).
         _stumpOnUniform.value = 0;
-        if (islandCaveEffects) {
+        if (islandCaveEffects && islandCaveEffectsOwner === 'local_island_cave') {
             let maxIslandDist = 0;
             voxelMeshBuilder.voxels.forEach((value, key) => {
                 const [x, , z] = key.split(',').map(Number);
@@ -25331,12 +25384,24 @@ export function startGame(CharacterClass) {
             };
             islandCaveEffects.dispose();
             islandCaveEffects = null;
+            islandCaveEffectsOwner = null;
             if (_digIndicator && _digIndicator.parent) _digIndicator.parent.remove(_digIndicator);
             voxelMeshBuilder.disposeMesh();
             voxelMeshBuilder.grassGrowth.clear();
             voxelMeshBuilder.sandFresh.clear();
             voxelMeshBuilder.setCubeSize(3 / (window.voxelSubdiv || 1));
             applyVoxelShape();
+        } else if (islandCaveEffects) {
+            // Owned by buildVoxelLevel's own cave-dither integration - just
+            // tear the effects down, same as switching levels normally would
+            // dispose whatever that level built. voxelMeshBuilder itself is
+            // left alone here: the dispatcher below (local_voxel's own
+            // branch, or local_forest_linear_voxel's) already disposes it
+            // when it finds a foreign mesh, exactly as it did before this
+            // existed.
+            islandCaveEffects.dispose();
+            islandCaveEffects = null;
+            islandCaveEffectsOwner = null;
         }
         stopVoxelDayCycle();
         releaseVoxelBuilder();
@@ -25436,6 +25501,7 @@ export function startGame(CharacterClass) {
                 waterBody: defaultWaterBody, linkWaterMeshToBody, applyShorelineFoam,
                 applyVoxelFoam, voxelData: islandCaveVoxelData, setBuildButtonShown, windowObject: window, skyMesh, renderer
             });
+            islandCaveEffectsOwner = 'local_island_cave';
             attachDigIndicator(voxelMeshBuilder.getMesh());
             syncIslandCaveSettings();
         }

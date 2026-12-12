@@ -79,7 +79,7 @@ export function insideInsetVoxel(has, p, cubeSize, bevel) {
 
 // bevelRadius: () => the mesh's largest bevel radius, re-read on every edit.
 export function createIslandCaveVoxelMask(
-    THREE, terrain, overlay, water, skyMesh, playerGroup, voxels, cubeSize, bevelRadius = () => 0.18) {
+    THREE, terrain, overlay, water, skyMesh, playerGroup, voxels, cubeSize, bevelRadius = () => 0.18, onlyMaterials = null) {
     function createOccupancyTexture(volume) {
         const texture = new THREE.Data3DTexture(volume.data, volume.size[0], volume.size[1], volume.size[2]);
         texture.format = THREE.RedFormat;
@@ -235,6 +235,17 @@ export function createIslandCaveVoxelMask(
         },
         update(scene) {
             uniforms.uIslandMaskInverse.value.copy(terrain.matrixWorld).invert();
+            // onlyMaterials: mask just these (the plain voxel levels pass
+            // water + seabed). Every patched material gains a discard and up
+            // to four 3D-texture reads per fragment, and a discard anywhere
+            // in a shader turns off early depth rejection on phone GPUs -
+            // patching the whole scene made walking stutter there, while the
+            // only thing a voxel level actually needs hidden inside rock is
+            // the sea plane running under the islands.
+            if (onlyMaterials) {
+                onlyMaterials.forEach(material => { if (material) patch(material); });
+                return;
+            }
             const playerMaterials = new Set();
             playerGroup.traverse(object => {
                 if (!object.isMesh) return;

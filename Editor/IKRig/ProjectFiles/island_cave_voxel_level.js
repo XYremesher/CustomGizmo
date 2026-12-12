@@ -138,7 +138,7 @@ function addStairExit(data, voxelBuilder) {
     }
 }
 
-function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, plantObjects, lift, skyMesh, voxelBuilder, renderer) {
+export function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, plantObjects, lift, skyMesh, voxelBuilder, renderer, options = {}) {
     const uniforms = {
         uCaveResolution: { value: new THREE.Vector2(1, 1) },
         uCavePlayerScreen: { value: new THREE.Vector2() },
@@ -354,6 +354,10 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
     terrain.material.onBeforeCompile = sourceMaterial.onBeforeCompile;
     terrain.material.customProgramCacheKey = sourceMaterial.customProgramCacheKey;
     terrain.material.side = THREE.DoubleSide;
+    // The shadow pass would follow it to DoubleSide and draw the whole
+    // terrain twice; BackSide is what a FrontSide material casts with, so
+    // shadows stay exactly as they were before the cut existed.
+    terrain.material.shadowSide = THREE.BackSide;
     decorate(terrain.material, 'terrain');
     Object.values(plants).forEach(material => decorate(material, 'plant'));
     decorate(seabed.material, 'near');
@@ -469,7 +473,8 @@ function createCaveEffects(THREE, terrain, root, char, water, seabed, plants, pl
     root.add(overlay);
     const voxelMask = createIslandCaveVoxelMask(
         THREE, terrain, overlay, water, skyMesh, char.group, voxelBuilder.voxels, voxelBuilder.cubeSize,
-        () => voxelBuilder.maxBevelRadius());
+        () => voxelBuilder.maxBevelRadius(),
+        options.maskWaterOnly ? [water.material, seabed.material] : null);
 
     const maskTarget = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: true, stencilBuffer: false });
     const maskMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });

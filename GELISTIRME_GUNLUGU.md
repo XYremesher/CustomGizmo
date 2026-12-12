@@ -1,5 +1,17 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (26) — Kamera dither'ı tüm voxel seviyelerinde, takılma
+
+- Başka bir oturum, Island Cave'in `createCaveEffects`'ini (oyuncu kesimi, voksel maskesi, portallar) `buildVoxelLevel`'a bağlamıştı. Kaan'ın geri bildirimi: bundan sonra yürürken aşırı takılıyor, karakter sarsılarak yürüyor.
+- **Ölçüm (masaüstü RTX 2060, headless, gerçek GPU)**:
+  - `update()` kare başına ortalama 0,08 ms, en fazla 0,6 ms; `updateVoxelMask` ortalama 0,07 ms.
+  - Efekt açık/kapalı A/B (yeni `window.voxelCaveDitherOff`), 1x ve 4x CPU yavaşlatma: ikisinde de 143-144 FPS, fark yok.
+  - Terrain'in DoubleSide olmasının raycast'leri (zemin/duvar) bozup karakteri takıldırdığı şüphesi: yürüyüş hızı dağılımı FrontSide ile aynı, değil.
+  - Yani masaüstünde yeniden üretilemedi. Kalan aday telefon GPU'su.
+- **Voksel maskesi**: `update(scene)` sahnedeki HER mesh'in materyaline (ağaç, çimen, mantar, pickup, partikül...) `islandInsideVoxel()` ekliyordu: bir `discard` ve parça başına 4'e kadar 3D texture okuması. Mobil GPU'larda shader'da `discard` olması erken derinlik reddini kapatır; her materyalde olunca overdraw'ın tamamı ödenir. Normal voxel seviyesinde kayanın içinde kalan tek şey adaların altından geçen deniz düzlemi. Artık `createCaveEffects(..., { maskWaterOnly: true })` maskeyi sadece su ve deniz tabanına uyguluyor ve her karedeki sahne taramasını da atlıyor (maskelenen materyal: 2; ağaç/çimen kesimi 37 materyalde aynen duruyor). Island Cave eskisi gibi tüm sahneyi maskeliyor.
+- **Gölge**: kesim için terrain DoubleSide yapılıyor; gölge geçişi de onu izleyip terrain'i iki yüzüyle çiziyordu. `shadowSide = BackSide`, FrontSide bir materyalin zaten kullandığı değer; gölge kesimden öncekiyle aynı, maliyeti yarı.
+- Telefonda hâlâ takılıyorsa sıradaki şüpheli ağaç/çimen kesim shader'larındaki `discard` (dither'ın kendisi) ve `plantObjects`'e karşı her karedeki raycast.
+
 ## 4 Aralık 2026 (25) — Kazı takılması, suyun deseni
 
 - Kaan'ın geri bildirimi: dig yaparken FPS 57'ye iniyor (telefonda, yani 60 Hz'de kare kaçırma); suyun desenini sevmiyor.
