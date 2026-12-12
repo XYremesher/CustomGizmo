@@ -361,12 +361,11 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
                     cavePosition = instanceMatrix * cavePosition;
                     #endif
                     vCaveWorld = (modelMatrix * cavePosition).xyz;
-                    // The object's (or instance's) own origin = its base.
-                    vec4 caveBase = vec4(0.0, 0.0, 0.0, 1.0);
-                    #ifdef USE_INSTANCING
-                    caveBase = instanceMatrix * caveBase;
-                    #endif
-                    vCaveBaseY = (modelMatrix * caveBase).y;`);
+                    // The mesh's own origin = its base. NOT the instance's:
+                    // a tree's leaf cards and willow strands are instances
+                    // placed up in the crown, so each one read as standing
+                    // at its own base and the base fill kept them uncut.
+                    vCaveBaseY = modelMatrix[3].y;`);
             shader.fragmentShader = shader.fragmentShader
                 .replace('#include <common>', `#include <common>\n${declarations}\n${mode === 'overlay' ? overlayDeclarations : ''}`)
                 .replace('#include <dithering_fragment>', `#include <dithering_fragment>
@@ -453,6 +452,13 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         });
         // Trees also count as occluders for the plant ray.
         if (occluder) plantObjects.push(object);
+        // Reed clumps switch their meshes' raycast off (ground rays must
+        // not stand on them), so the plant ray went straight through and a
+        // clump hid the player without ever opening. Those are tested
+        // against their bounding box instead (see the plant bundle).
+        let rayless = false;
+        object.traverse(child => { if (child.isMesh && child.raycast !== THREE.Mesh.prototype.raycast && child.raycast !== THREE.InstancedMesh.prototype.raycast) rayless = true; });
+        if (occluder && rayless) plantBoxOnly.add(object);
     }
 
     let caveRegions = findCaveRegions(voxelBuilder.voxels);
@@ -646,8 +652,13 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
     const probeDirection = new THREE.Vector3();
     const probeSegment = new THREE.Line3();
     const plantCandidates = [];
+    const probeHit = new THREE.Vector3();
     // Trees do not move (wind sway stays inside these bounds), so measured once.
     const plantSpheres = new WeakMap();
+    const plantBoxOnly = new WeakSet();
+    const plantBoxes = new WeakMap();
+    const plantRayCandidates = [];
+    const plantBoxCandidates = [];
     const headDirection = new THREE.Vector3();
     const direction = new THREE.Vector3();
     const player = new THREE.Vector3();
@@ -796,6 +807,24 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
                         const reach = sphere.radius + r + settings.headHeight;
                         if (probeTarget.distanceToSquared(sphere.center) < reach * reach) plantCandidates.push(object);
                     }
+                    plantRayCandidates.length = 0;
+                    plantBoxCandidates.length = 0;
+                    for (let i = 0; i < plantCandidates.length; i++) {
+                        const object = plantCandidates[i];
+                        if (!plantBoxOnly.has(object)) { plantRayCandidates.push(object); continue; }
+                        let box = plantBoxes.get(object);
+                        if (!box) {
+                            // The clump's own box, pulled in a little: its
+                            // leaf tips splay well past the stalks.
+                            box = new THREE.Box3().setFromObject(object);
+                            if (box.isEmpty()) continue;
+                            const c = box.getCenter(new THREE.Vector3()), h = box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+                            h.x *= 0.7; h.z *= 0.7;
+                            box.set(c.clone().sub(h), c.clone().add(h));
+                            plantBoxes.set(object, box);
+                        }
+                        plantBoxCandidates.push(box);
+                    }
                     for (let i = 0; i < 6 && !plantOccluded && plantCandidates.length; i++) {
                         probeTarget.copy(player);
                         if (i === 1) probeTarget.addScaledVector(probeRight, r);
@@ -808,7 +837,11 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
                         if (probeDistance < 0.1) continue;
                         raycaster.set(camera.position, probeDirection.multiplyScalar(1 / probeDistance));
                         raycaster.far = probeDistance - 0.05;
-                        plantOccluded = raycaster.intersectObjects(plantCandidates, true).length > 0;
+                        for (let b = 0; b < plantBoxCandidates.length && !plantOccluded; b++) {
+                            const hit = raycaster.ray.intersectBox(plantBoxCandidates[b], probeHit);
+                            if (hit && hit.distanceTo(camera.position) < raycaster.far) plantOccluded = true;
+                        }
+                        if (!plantOccluded && plantRayCandidates.length) plantOccluded = raycaster.intersectObjects(plantRayCandidates, true).length > 0;
                     }
                 }
             }

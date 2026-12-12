@@ -1,5 +1,15 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (34) — Söğüt dalları ve yaprak kartları kesilmiyordu
+
+Kaan ekran görüntüsüyle: "bak ağaç yaprakları dihter olmamış" (söğüt: kubbenin üstü dither, sarkan dallar ve yapraklar tam).
+
+Neden: söğüdün 100 yaprak kartı ve 80 sarkan dalı InstancedMesh. #29'da eklenen taban dolgusu `vCaveBaseY`'yi instance'ın orijininden alıyordu; tepede duran her yaprak/dal kendi tabanında sayıldı ve `smoothstep(base, base + baseFill, y)` hep ~0 verdi, yani kesim hiç uygulanmadı. Ölçüm: mesh orijini y 7.26 (ağacın dibi), instance geometrisi -0.5..0.5 ve -0.12..2.28.
+
+Yapılan: `vCaveBaseY = modelMatrix[3].y`, instance matrisi kullanılmıyor. Ağaç parçalarının hepsi ağaç grubunun orijininde, taban artık ağacın dibi. Headless'ta karakter söğüdün altındayken dallar ve kubbe dither oluyor, karakter net.
+
+Ek: kamış öbekleri (`isVoxelReed`) mesh raycast'ini kapatıyor, plant ışın demeti içlerinden geçiyordu. `decorateDecor` raycast'i kapalı mesh içeren occluder'ları `plantBoxOnly`'ye koyuyor; bunlar yatayda %70'e çekilmiş bounding box'larına karşı `ray.intersectBox` ile test ediliyor.
+
 ## 12 Aralık 2026 (33) — Yaprak kesiminin şiddeti
 
 Kaan yine: "mesela şuan ağaç yaprakları dihter olmuyor."
