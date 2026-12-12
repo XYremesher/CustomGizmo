@@ -25398,6 +25398,10 @@ export function startGame(CharacterClass) {
     // so the water mask can be screenshotted after a carve without touch input.
     window._islandCaveEffects = () => islandCaveEffects;
     // Headless checks: the live TAKE-able pickups and the current target.
+    // The grey see-through ghost drawn over the character while something
+    // hides it (char.setXrayVisible). Panel: "Player x-ray ghost".
+    window.playerXrayEnabled = true;
+    document.getElementById('toggle-player-xray')?.addEventListener('change', e => { window.playerXrayEnabled = e.target.checked; });
     window._dbgPickups = () => ({ list: _resourcePickups, target: _takeTarget });
     let islandCaveVoxelData = null;
     async function buildLevel() {
@@ -38283,7 +38287,7 @@ export function startGame(CharacterClass) {
                 break;
             }
         }
-        char.setXrayVisible(playerOccluded && !(islandCaveEffects && islandCaveEffects.isOverlayVisible()));
+        char.setXrayVisible(window.playerXrayEnabled && playerOccluded && !(islandCaveEffects && islandCaveEffects.isOverlayVisible()));
         // Driven from the SAME answer the ghost is, and that is the point.
         //
         // It was gated on the camera being inside a box, which is only the

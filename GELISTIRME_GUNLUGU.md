@@ -1,5 +1,11 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (37) — Karakterin x-ray hayaleti için aç/kapa
+
+Kaan: "objelerin arkasına girince shaderine bişey oluyor ya karakterin onu on off yapan bi bool koy."
+
+O efekt `Character.setXrayVisible`: karakterin mesh'lerinin `MeshBasicMaterial` kopyaları (xrayMeshes), kameradan karaktere giden ışın bir collidable'a çarpınca görünür oluyor. `window.playerXrayEnabled` (varsayılan true) eklendi, `setXrayVisible` çağrısı onunla kapılı. Panel: Camera Dither → "Player x-ray ghost". `_shelledMesh` (önündeki objeyi kabuğa çeviren efekt) buna bağlı değil, o ayrı. Headless: kutu kapatılınca `playerXrayEnabled` false oluyor.
+
 ## 12 Aralık 2026 (36) — Kesim dairesi karaktere ortalı, Kaan'ın değerleri
 
 Kaan ekran görüntüsü ve panel değerleriyle: "galiba konik olması biraz sıkıntı yaratıyordu. sana bazı değerler getirdim. karaktere ortalanmıyor dihter çemberi." Çukurda delik karakterin altına kaymış.
