@@ -1,5 +1,19 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (27) — Çift spawn, pixel outline, kısmi ağaç dither'ı
+
+- **Çift spawn**: Kaan: "oyun açıldığında iki tur spawn yapıyor, görünüp kayboluyorlar; eski konumlarına yaklaşınca outline çıkıyor". Açılış loglarına stack eklenince üç çağrı görüldü:
+  - `buildLevel`;
+  - ağaç modelinin retry'ı (in-progress diye atlanıyor);
+  - `levelGround.glb` gelince `loadVoxelGround`'un kendi callback'i. Bu sonuncusu ~1 sn sonra seviyeyi baştan kuruyordu: ağaç, pickup, çimen hepsi yeni rastgele yerlere dağılıyordu.
+- Zemin modeli artık `buildVoxelLevel` içinde, dağıtmadan önce bekleniyor (`loadVoxelGround(onDone)`). Bekleme in-progress bayrağı altında olduğu için ağaç retry'ı araya giremiyor.
+- `_resourcePickups` bu seviyede hiç sıfırlanmıyordu: levelGroup silinse de eski tur listede kalıyor, TAKE butonu ve outline onları eski yerlerinde buluyordu. Artık dağıtmadan önce sıfırlanıyor ve sahnede olmayan (`parent` yok) bir pickup hedef seçilmiyor. Ölçüm: 31 pickup, kopmuş 0.
+- **Outline**: inverted hull (iki klon: depth maskesi + normal yönünde şişirilmiş BackSide kabuk, bitmiş karenin üstüne ikinci sahne render'ı) kaldırıldı. Yerine:
+  - hedefin tek beyaz klonu, pixel pass'in kendi çözünürlüğünde küçük bir maskeye çiziliyor;
+  - tek bir tam ekran üçgen, hedefin ekran kutusuna scissor'lanıp maske texel'i boş ama dört komşusundan biri dolu olan yerleri beyaza boyuyor.
+  - Çizgi her obje boyutunda tam bir oyun pikseli ve siyah derinlik kenarlarıyla aynı gridde. Composer'dan sonra çizildiği için o kenarlar üstüne boyayamıyor. Pixel efekti kapalıyken maske ekranın yarı çözünürlüğünde. Taşta ekran görüntüsüyle doğrulandı.
+- **Ağaç dither'ı**: decor/trunk kesiminin merkez gücü 1.0'dı; küçük bir ağaç kesimin içine tamamen sığınca bütünüyle yok oluyordu. Artık `uCaveDecorStrength`, varsayılan 0.6: merkezde piksellerin ~%40'ı kalıyor. Gövde `min(0.45, …)`. Panelde "Tree Dither" (`window.caveTreeDither`). Island Cave'in bitki kesimi de aynı değeri kullanıyor.
+
 ## 12 Aralık 2026 (26) — Kamera dither'ı tüm voxel seviyelerinde, takılma
 
 - Başka bir oturum, Island Cave'in `createCaveEffects`'ini (oyuncu kesimi, voksel maskesi, portallar) `buildVoxelLevel`'a bağlamıştı. Kaan'ın geri bildirimi: bundan sonra yürürken aşırı takılıyor, karakter sarsılarak yürüyor.

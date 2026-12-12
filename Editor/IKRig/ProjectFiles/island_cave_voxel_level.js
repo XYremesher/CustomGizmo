@@ -170,7 +170,12 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         // Cone cut: a world-space radius coneBase at the player, growing by
         // coneSlope per unit toward the camera, so rock just above a player
         // deep in a pit opens wide while the rock beside them stays.
-        coneBase: 0.6, coneSlope: 0.7, coneMax: 0.8 };
+        coneBase: 0.6, coneSlope: 0.7, coneMax: 0.8,
+        // Most of a grass/canopy pixel the cut may remove at its centre. 1.0
+        // punched a clean hole, and a small tree fits inside the cut whole,
+        // so it disappeared outright. Below 1 the middle stays a thin
+        // dither and the tree still reads as being there.
+        decorStrength: 0.6 };
     const bayer = `
         float caveBayer(vec2 p) {
             float x = mod(p.x, 4.0), y = mod(p.y, 4.0);
@@ -179,6 +184,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
             return (4.0 * hi + lo) / 16.0;
         }`;
     uniforms.uCaveRadius = { value: settings.radius };
+    uniforms.uCaveDecorStrength = { value: settings.decorStrength };
     uniforms.uCaveConeBase = { value: settings.coneBase };
     uniforms.uCaveConeSlope = { value: settings.coneSlope };
     uniforms.uCaveConeMax = { value: settings.coneMax };
@@ -200,7 +206,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         uniform float uCavePlayerDistance, uCaveOcclusion, uCaveOverlay;
         uniform float uCaveNearEnabled, uCavePlayerEnabled, uCavePlantsEnabled, uCaveRadius;
         uniform float uCavePlantOcclusion, uCaveHeldTerrain, uCaveBackface, uCavePortalOpen, uCaveDepthMargin;
-        uniform float uCaveConeBase, uCaveConeSlope, uCaveConeMax, uCaveScreenScale;
+        uniform float uCaveConeBase, uCaveConeSlope, uCaveConeMax, uCaveScreenScale, uCaveDecorStrength;
         // Screen radius (screen-height units) of the cut at a fragment this
         // far from the camera: the cone's world radius there, projected, and
         // never under the per-frame uCaveRadius.
@@ -226,7 +232,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
             : kind === 'plant' ? '(uCavePlantsEnabled > 0.5 ? uCavePlantOcclusion : 0.0)'
             : 'max(uCaveOcclusion, uCavePlantsEnabled > 0.5 ? uCavePlantOcclusion : 0.0)';
         const soft = kind === 'terrain' ? ['0.35', '0.95'] : kind === 'trunk' ? ['0.3', '0.6'] : ['0.85', '1.35'];
-        const strength = kind === 'terrain' ? '0.85' : kind === 'trunk' ? '0.45' : '1.0';
+        const strength = kind === 'terrain' ? '0.85' : kind === 'trunk' ? 'min(0.45, uCaveDecorStrength)' : 'uCaveDecorStrength';
         return `
         if (uCavePlayerEnabled > 0.5 && ${occlusion} > 0.01 && caveDistance < uCavePlayerDistance - uCaveDepthMargin) {
             vec2 diff = (gl_FragCoord.xy - uCavePlayerScreen) / max(uCaveResolution.y, 1.0);
@@ -717,6 +723,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
             uniforms.uCaveNearEnabled.value = settings.near ? 1 : 0;
             uniforms.uCavePlayerEnabled.value = settings.player ? 1 : 0;
             uniforms.uCavePlantsEnabled.value = settings.plants ? 1 : 0;
+            uniforms.uCaveDecorStrength.value = settings.decorStrength;
             // Cut radius, in screen-height units, by how much rock is in the way:
             // - floor: just the player's silhouette. Its half-extent from the
             //   cut centre (y + 0.55) is ~0.7 units, which on screen is

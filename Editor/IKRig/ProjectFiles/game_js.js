@@ -14312,9 +14312,12 @@ export function startGame(CharacterClass) {
     // purpose - see the lift in buildVoxelLevel.
     const VOXEL_LEVEL_BASE = 1.0;
     const voxelLevelLoader = new GLTFLoader();
-    function loadVoxelGround() {
+    // onDone given: buildVoxelLevel is awaiting this load before it scatters
+    // anything, so there is nothing to redo - just report back.
+    function loadVoxelGround(onDone) {
         voxelLevelLoader.load(VOXEL_GROUND_URL, async (gltf) => {
             voxelGroundScene = gltf.scene;
+            if (onDone) { onDone(); return; }
             // This is the retry most likely to actually move `lift` (see
             // the matching comment on the tree-model retry above) - the
             // terrain this loads is exactly what the FIRST buildVoxelLevel
@@ -14331,6 +14334,7 @@ export function startGame(CharacterClass) {
         }, undefined, () => {
             console.warn(VOXEL_GROUND_URL + ' not found - the platform will have nothing under it');
             voxelGroundScene = false;
+            if (onDone) onDone();
         });
     }
 
@@ -14412,6 +14416,20 @@ export function startGame(CharacterClass) {
             if (overlay) { overlay.classList.add('hidden'); }
         }
 
+        // The terrain model under the platform, BEFORE anything is scattered.
+        // It used to be fired off below and land ~1s after the first build,
+        // whose callback then rebuilt the whole level a second time (lift
+        // moves once the box includes the terrain): every pickup, tree and
+        // tuft of the first round was on screen for that second and then
+        // vanished - Kaan: "oyun açıldığında iki tur spawn yapıyor". Waiting
+        // here costs that same second once, behind the loading state, and
+        // the level is built exactly once. Still flagged in-progress, so the
+        // tree-model retry cannot re-enter meanwhile.
+        if (voxelGroundScene === null) {
+            _voxelTerrainGenInProgress = true;
+            await new Promise(resolve => loadVoxelGround(resolve));
+        }
+
         _voxelTerrainGenInProgress = false;
 
         // --- From here on everything is synchronous: the old level is torn
@@ -14454,7 +14472,6 @@ export function startGame(CharacterClass) {
         // terrain model below (see VOXEL_GROUND_DROP), not an infinite floor.
         ground.visible = false;
         star.visible = false;
-        if (voxelGroundScene === null) loadVoxelGround();
         const liveVoxelMesh = voxelMeshBuilder.getMesh();
         const root = new THREE.Group();
         root.add(liveVoxelMesh);
@@ -14628,6 +14645,11 @@ export function startGame(CharacterClass) {
         // A few on the platform, the rest on the terrain around it - the
         // platform is the thing you traverse, and crowding it with trunks
         // makes it unreadable.
+        // Every pickup of an earlier build is already gone from levelGroup
+        // (wiped above) but was never dropped from this list, so the TAKE
+        // button and its outline kept finding them at their old spots.
+        _resourcePickups = [];
+        _takeTarget = null;
         if (_voxelKeepPlayer && _savedTrees.length) {
             // A shape reload: the same trees in the same places.
             _savedTrees.forEach(s => {
@@ -17705,6 +17727,8 @@ export function startGame(CharacterClass) {
         let best = RESOURCE_PICKUP_RADIUS, found = null;
         for (let i = 0; i < _resourcePickups.length; i++) {
             const item = _resourcePickups[i];
+            // Not in the scene any more (a level rebuild) - never a target.
+            if (!item.mesh.parent) continue;
             const dy = item.mesh.position.y - p.y;
             if (Math.abs(dy) >= 1.4) continue;
             const dx = item.mesh.position.x - p.x, dz = item.mesh.position.z - p.z;
@@ -25360,10 +25384,16 @@ export function startGame(CharacterClass) {
     // and voxelMeshBuilder disposed as if this were Island Cave's own
     // save-shape-on-exit behaviour), so this flag is what tells the two apart.
     let islandCaveEffectsOwner = null;
+    // How much of a tree/grass pixel the camera cut may remove at its centre
+    // (0..1). Panel: "Tree Dither". 1 = a clean hole, which swallowed small
+    // trees whole.
+    window.caveTreeDither = 0.6;
     // Debug handle for headless checks (same idea as window.localChar): lets a
     // test dig a voxel and call geometryChanged() the way the dig button does,
     // so the water mask can be screenshotted after a carve without touch input.
     window._islandCaveEffects = () => islandCaveEffects;
+    // Headless checks: the live TAKE-able pickups and the current target.
+    window._dbgPickups = () => ({ list: _resourcePickups, target: _takeTarget });
     let islandCaveVoxelData = null;
     async function buildLevel() {
         applyRenderResolution();
@@ -29012,87 +29042,125 @@ export function startGame(CharacterClass) {
     // Box3.setFromObject, so a scaled-up child would quietly grow the StarKey's
     // collision box. It follows the target's world matrix instead.
     let _carryOutline = null, _carryOutlineFor = null;
-    // How thick the rim is, pushed out along the normals - NOT a scale.
+    // ---- Pixel outline: a mask plus one screen pass, not an inverted hull ----
     //
-    // A scale was the first version and it is proportional, which is the one
-    // thing an outline must not be. buildStarAssembly gives the StarKey's
-    // group scale window.keyScale, currently 2.0, and scales its pieces again
-    // on top of that - so the same 5% that drew a fine hairline round a jar
-    // drew a slab round the key. Same rule the shell inset follows, pointing
-    // the other way: move every vertex off its own surface by a fixed
-    // distance and every object gets the same rim whatever size it is.
+    // The hull version drew two clones of the target (a depth mask and a
+    // normal-pushed back-face hull) as a second scene render on top of the
+    // finished frame. Kaan: "o beyaz outline baya performans öldüren bişey,
+    // keşke pixel outline'ın metodunu kullanarak yazabilsek". So it now works
+    // the way RenderPixelatedPass's own edges do - in screen space, on the
+    // pixel grid:
+    //   1. the target (one clone, plain white, no lighting) is drawn into a
+    //      small mask target at the PIXEL PASS's own resolution;
+    //   2. one full-screen quad, scissored to the target's screen box, paints
+    //      white wherever a mask texel is empty but one of its four
+    //      neighbours is not.
+    // The line is exactly one game pixel wide whatever the object's size or
+    // scale, sits on the same grid as the dark depth edges, and is drawn
+    // after the composer so those edges cannot paint over it (the reason the
+    // old one moved out of the scene in the first place).
     //
-    // 0.03 world units, against a jar about a unit across.
-    window.carryOutlineWidth = 0.03;
-    const _carryOutlineUniforms = { uOutlineWidth: { value: 0.03 } };
-    const _carryOutlineMat = new THREE.MeshBasicMaterial({
-        color: 0xffffff, side: THREE.BackSide,
-    });
-    // `normal`, NOT `objectNormal` - and this is the whole reason the outline
-    // did not appear at all rather than appearing wrong.
-    //
-    // objectNormal is what the shell's own injection uses, and that is correct
-    // there because it sits in a MeshToonMaterial, whose vertex shader
-    // includes <beginnormal_vertex> unconditionally. MeshBasicMaterial does
-    // not: in three 0.160.0 that include is wrapped in
-    //   #if defined ( USE_ENVMAP ) || defined ( USE_SKINNING )
-    // and this material has neither, so objectNormal is never declared. The
-    // shader failed to compile and the mesh silently drew nothing.
-    //
-    // `attribute vec3 normal` is in three's own vertex prefix for every
-    // non-raw material, so it is always there whatever the includes do. It is
-    // the un-skinned, un-morphed normal, which is exactly right for a prop.
-    _carryOutlineMat.onBeforeCompile = (shader) => {
-        shader.uniforms.uOutlineWidth = _carryOutlineUniforms.uOutlineWidth;
-        shader.vertexShader = shader.vertexShader
-            .replace('#include <common>', '#include <common>\nuniform float uOutlineWidth;')
-            .replace('#include <begin_vertex>',
-                '#include <begin_vertex>\ntransformed += normalize(normal) * uOutlineWidth;');
-    };
-    // See the shell's own copy of this: onBeforeCompile is not part of three's
-    // program cache key, so without it this could be handed a plain white
-    // MeshBasicMaterial's program and lose the offset entirely.
-    _carryOutlineMat.customProgramCacheKey = () => 'carry-outline-width';
-    // ---- Drawn AFTER the composer, not inside the scene ----
-    //
-    // In the scene it lost: RenderPixelatedPass draws a dark depth edge along
-    // every silhouette, and a carryable's silhouette is exactly where the rim
-    // is - so the pass painted its own line straight over the white one. No
-    // width fixed that, because the two are always in the same pixels.
-    //
-    // So the outline lives in its own scene and is rendered on top of the
-    // finished frame, with the depth buffer cleared first. That also makes it
-    // sharp rather than pixelated, which is right for a highlight: it is UI
-    // about the world, not part of it.
-    //
-    // The rim needs the object's own depth to be a rim at all - drawn alone,
-    // an expanded back-faced hull is a solid blob. So the overlay holds TWO
-    // clones: a MASK at the object's real size that writes depth and no
-    // colour, and the hull over it. Where the hull is behind the mask it is
-    // discarded; where it pokes past the silhouette there is nothing to
-    // discard it, and that sliver is the outline.
+    // Kept OUT of the target's own subtree: getObstacleBox measures a Group
+    // carryable with Box3.setFromObject, and a child clone would count.
     const _outlineScene = new THREE.Scene();
-    const _outlineMaskMat = new THREE.MeshBasicMaterial({ colorWrite: false });
-    let _carryOutlineMask = null;
+    const _outlineMaskMat = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, depthWrite: false });
+    const _outlineRT = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false, stencilBuffer: false });
+    _outlineRT.texture.minFilter = _outlineRT.texture.magFilter = THREE.NearestFilter;
+    _outlineRT.texture.generateMipmaps = false;
+    const _outlineEdgeMat = new THREE.ShaderMaterial({
+        uniforms: {
+            tMask: { value: _outlineRT.texture },
+            uMaskSize: { value: new THREE.Vector2(1, 1) },
+            uScreenSize: { value: new THREE.Vector2(1, 1) },
+            uColor: { value: new THREE.Color(0xffffff) },
+        },
+        vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
+        fragmentShader: `
+            uniform sampler2D tMask;
+            uniform vec2 uMaskSize, uScreenSize;
+            uniform vec3 uColor;
+            void main() {
+                vec2 uv = gl_FragCoord.xy / uScreenSize;
+                if (texture2D(tMask, uv).r > 0.5) discard;
+                vec2 t = 1.0 / uMaskSize;
+                float n = max(max(texture2D(tMask, uv + vec2(t.x, 0.0)).r, texture2D(tMask, uv - vec2(t.x, 0.0)).r),
+                              max(texture2D(tMask, uv + vec2(0.0, t.y)).r, texture2D(tMask, uv - vec2(0.0, t.y)).r));
+                if (n < 0.5) discard;
+                gl_FragColor = vec4(uColor, 1.0);
+            }`,
+        depthTest: false, depthWrite: false, toneMapped: false,
+    });
+    // One triangle covering the whole viewport.
+    const _outlineEdgeGeo = new THREE.BufferGeometry();
+    _outlineEdgeGeo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+    const _outlineEdgeMesh = new THREE.Mesh(_outlineEdgeGeo, _outlineEdgeMat);
+    _outlineEdgeMesh.frustumCulled = false;
+    const _outlineEdgeScene = new THREE.Scene();
+    _outlineEdgeScene.add(_outlineEdgeMesh);
+    const _outlineEdgeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const _outlineBox = new THREE.Box3();
+    const _outlineCorner = new THREE.Vector3();
+    const _outlineBufSize = new THREE.Vector2();
+    const _outlineClear = new THREE.Color();
     function disposeCarryOutline() {
         if (_carryOutline) _outlineScene.remove(_carryOutline);
-        if (_carryOutlineMask) _outlineScene.remove(_carryOutlineMask);
         // Geometry is the target's own - Object3D.clone shares it - so there
-        // is nothing here to free. Both materials are shared by every outline.
+        // is nothing here to free. The materials are shared by every outline.
         _carryOutline = null;
-        _carryOutlineMask = null;
         _carryOutlineFor = null;
     }
     // Called from the render block, after the composer has finished.
     function renderCarryOutline(cam) {
-        if (!_carryOutline) return;
-        const wasAutoClear = renderer.autoClear;
+        if (!_carryOutline || !_carryOutlineFor) return;
+        renderer.getDrawingBufferSize(_outlineBufSize);
+        const bw = _outlineBufSize.x, bh = _outlineBufSize.y;
+        // Screen box of the target (+ a texel of margin for the line itself);
+        // nothing on screen = nothing to draw.
+        _outlineBox.setFromObject(_carryOutlineFor);
+        if (_outlineBox.isEmpty()) return;
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let i = 0; i < 8; i++) {
+            _outlineCorner.set(i & 1 ? _outlineBox.max.x : _outlineBox.min.x,
+                i & 2 ? _outlineBox.max.y : _outlineBox.min.y,
+                i & 4 ? _outlineBox.max.z : _outlineBox.min.z).project(cam);
+            if (_outlineCorner.z > 1) return;   // a corner behind the camera: skip this frame
+            x0 = Math.min(x0, _outlineCorner.x); x1 = Math.max(x1, _outlineCorner.x);
+            y0 = Math.min(y0, _outlineCorner.y); y1 = Math.max(y1, _outlineCorner.y);
+        }
+        if (x1 < -1 || x0 > 1 || y1 < -1 || y0 > 1) return;
+        // Mask at the pixel pass's resolution, so the line lands on its grid.
+        const beauty = window.pixelEffectEnabled ? renderPixelatedPass.beautyRenderTarget : null;
+        const mw = beauty ? beauty.width : Math.max(1, Math.floor(bw / 2));
+        const mh = beauty ? beauty.height : Math.max(1, Math.floor(bh / 2));
+        if (_outlineRT.width !== mw || _outlineRT.height !== mh) _outlineRT.setSize(mw, mh);
+        const prevTarget = renderer.getRenderTarget();
+        const prevAutoClear = renderer.autoClear;
+        const prevAlpha = renderer.getClearAlpha();
+        renderer.getClearColor(_outlineClear);
+        const shadowAuto = renderer.shadowMap.autoUpdate;
+        renderer.shadowMap.autoUpdate = false;
         renderer.autoClear = false;
-        // Depth only - the colour on screen is the finished frame and must
-        // survive.
-        renderer.clearDepth();
+        renderer.setRenderTarget(_outlineRT);
+        renderer.setClearColor(0x000000, 0);
+        renderer.clear(true, false, false);
         renderer.render(_outlineScene, cam);
-        renderer.autoClear = wasAutoClear;
+        renderer.setRenderTarget(prevTarget);
+        renderer.setClearColor(_outlineClear, prevAlpha);
+        // The edge pass, scissored to the box grown by two mask texels.
+        const u = _outlineEdgeMat.uniforms;
+        u.uMaskSize.value.set(mw, mh);
+        u.uScreenSize.value.set(bw, bh);
+        const pr = renderer.getPixelRatio();
+        const padX = 2 * bw / mw, padY = 2 * bh / mh;
+        const sx = Math.max(0, (x0 * 0.5 + 0.5) * bw - padX), sy = Math.max(0, (y0 * 0.5 + 0.5) * bh - padY);
+        const ex = Math.min(bw, (x1 * 0.5 + 0.5) * bw + padX), ey = Math.min(bh, (y1 * 0.5 + 0.5) * bh + padY);
+        // setScissor takes CSS pixels (it multiplies by the pixel ratio).
+        renderer.setScissor(sx / pr, sy / pr, (ex - sx) / pr, (ey - sy) / pr);
+        renderer.setScissorTest(true);
+        renderer.render(_outlineEdgeScene, _outlineEdgeCam);
+        renderer.setScissorTest(false);
+        renderer.autoClear = prevAutoClear;
+        renderer.shadowMap.autoUpdate = shadowAuto;
     }
     function updateCarryOutline() {
         // Only while it is a target. Once it is IN YOUR HANDS the outline has
@@ -29133,16 +29201,9 @@ export function startGame(CharacterClass) {
                     return root;
                 };
                 const mask = strip(target.clone(true), _outlineMaskMat);
-                const hull = strip(target.clone(true), _carryOutlineMat);
-                // Mask first, or the hull tests against a depth buffer that
-                // does not have the object in it yet and comes out solid.
-                mask.renderOrder = 0;
-                hull.renderOrder = 1;
-                _carryOutlineMask = mask;
-                _carryOutline = hull;
+                _carryOutline = mask;
                 _carryOutlineFor = target;
                 _outlineScene.add(mask);
-                _outlineScene.add(hull);
             }
         }
         if (!_carryOutline) return;
@@ -29151,11 +29212,8 @@ export function startGame(CharacterClass) {
         // the clone reproduces the subtree only if the root is placed the way
         // the original root is placed.
         target.updateWorldMatrix(true, false);
-        // The target's world transform EXACTLY - no inflation here any more,
-        // that is the shader's job. The object-space offset means the rim is
-        // divided by whatever scale the object carries, so it is written back
-        // multiplied by it: the StarKey's group is at keyScale 2.0, and
-        // without this its rim would come out half as thick as a jar's.
+        // The target's world transform EXACTLY - the line's width is a mask
+        // texel, so the object's own scale never enters into it.
         // DECOMPOSE, not setFromRotationMatrix.
         //
         // That method's contract is an UNSCALED matrix, and the StarKey's is
@@ -29172,13 +29230,6 @@ export function startGame(CharacterClass) {
         // three come back clean.
         target.matrixWorld.decompose(
             _carryOutline.position, _carryOutline.quaternion, _carryOutline.scale);
-        // The mask rides the same transform - it is the same object, at its
-        // real size.
-        _carryOutlineMask.position.copy(_carryOutline.position);
-        _carryOutlineMask.quaternion.copy(_carryOutline.quaternion);
-        _carryOutlineMask.scale.copy(_carryOutline.scale);
-        const s = Math.max(_carryOutline.scale.x, 1e-4);
-        _carryOutlineUniforms.uOutlineWidth.value = window.carryOutlineWidth / s;
     }
 
     const input = { left: { x: 0, y: 0 }, right: { x: 0, y: 0 } };
@@ -31306,6 +31357,8 @@ export function startGame(CharacterClass) {
         ['water-lines-speed-slider', 'water-lines-speed-val', 'waterLinesSpeed'],
         ['water-lines-thickness-slider', 'water-lines-thickness-val', 'waterLinesThickness'],
         ['water-caustic-size-slider', 'water-caustic-size-val', 'waterCausticSize'],
+        // Not water, but the same plain window-number binding.
+        ['cave-tree-dither-slider', 'cave-tree-dither-val', 'caveTreeDither'],
     ].forEach(([sliderId, valId, key]) => {
         const el = document.getElementById(sliderId);
         if (!el) return;
@@ -38144,6 +38197,7 @@ export function startGame(CharacterClass) {
                 flowerMeshes.forEach(m => islandCaveEffects.decorateDecor(m, false));
                 _voxelDecor.forEach(t => islandCaveEffects.decorateDecor(t, true));
             }
+            islandCaveEffects.settings.decorStrength = window.caveTreeDither;
             islandCaveEffects.update(activeCamera, renderer, delta, target, ledgeWallObject);
             islandCaveEffects.updateVoxelMask(scene);
         }
