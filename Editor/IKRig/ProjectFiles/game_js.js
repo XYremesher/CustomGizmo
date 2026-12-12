@@ -25393,10 +25393,6 @@ export function startGame(CharacterClass) {
     // and voxelMeshBuilder disposed as if this were Island Cave's own
     // save-shape-on-exit behaviour), so this flag is what tells the two apart.
     let islandCaveEffectsOwner = null;
-    // How much of a tree/grass pixel the camera cut may remove at its centre
-    // (0..1). Panel: "Tree Dither". 1 = a clean hole, which swallowed small
-    // trees whole.
-    window.caveTreeDither = 0.6;
     // Debug handle for headless checks (same idea as window.localChar): lets a
     // test dig a voxel and call geometryChanged() the way the dig button does,
     // so the water mask can be screenshotted after a carve without touch input.
@@ -25655,6 +25651,7 @@ export function startGame(CharacterClass) {
         }
         buildLevel();
     });
+    const CUT_LAYER_FIELDS = ['size', 'softIn', 'softOut', 'strength', 'baseFill'];
     function syncIslandCaveSettings() {
         const radius = Number(document.getElementById('island-cave-radius').value);
         const backface = Number(document.getElementById('island-cave-backface').value);
@@ -25670,7 +25667,7 @@ export function startGame(CharacterClass) {
         // Cut shape sliders (Camera Dither panel, under Tree Dither).
         [['island-cave-cone-base', 'coneBase', 2], ['island-cave-cone-slope', 'coneSlope', 2],
             ['island-cave-cone-max', 'coneMax', 2], ['island-cave-depth-margin', 'baseMargin', 2],
-            ['island-cave-plant-probe', 'plantProbe', 2], ['island-cave-base-fill', 'baseFill', 1], ['island-cave-tree-cut', 'treeCutSize', 2]].forEach(([id, key, fix]) => {
+            ['island-cave-plant-probe', 'plantProbe', 2]].forEach(([id, key, fix]) => {
             const el = document.getElementById(id);
             if (!el) return;
             const v = Number(el.value);
@@ -25678,12 +25675,29 @@ export function startGame(CharacterClass) {
             const label = document.getElementById(id + '-val');
             if (label) label.textContent = v.toFixed(fix);
         });
+        // Per-layer cut sliders edit the layer picked in "Cut layer".
+        const layer = islandCaveEffects.settings.cut[document.getElementById('island-cave-cut-layer').value];
+        CUT_LAYER_FIELDS.forEach(f => {
+            const el = document.getElementById('island-cave-cut-' + f);
+            layer[f] = Number(el.value);
+            document.getElementById('island-cave-cut-' + f + '-val').textContent = layer[f].toFixed(2);
+        });
     }
+    // Picking a layer loads its current values into the sliders.
+    document.getElementById('island-cave-cut-layer').addEventListener('change', e => {
+        if (!islandCaveEffects) return;
+        const layer = islandCaveEffects.settings.cut[e.target.value];
+        CUT_LAYER_FIELDS.forEach(f => {
+            document.getElementById('island-cave-cut-' + f).value = layer[f];
+            document.getElementById('island-cave-cut-' + f + '-val').textContent = layer[f].toFixed(2);
+        });
+    });
     document.getElementById('voxel-climb-headroom').addEventListener('change', e => { window.voxelClimbHeadroom = e.target.checked; });
     ['island-cave-overlay', 'island-cave-player-dither', 'island-cave-near-dither',
         'island-cave-plant-dither', 'island-cave-radius', 'island-cave-backface',
         'island-cave-cone-base', 'island-cave-cone-slope', 'island-cave-cone-max',
-        'island-cave-depth-margin', 'island-cave-plant-probe', 'island-cave-base-fill', 'island-cave-tree-cut'].forEach(id => {
+        'island-cave-depth-margin', 'island-cave-plant-probe', 'island-cave-cut-size', 'island-cave-cut-softIn',
+        'island-cave-cut-softOut', 'island-cave-cut-strength', 'island-cave-cut-baseFill'].forEach(id => {
         document.getElementById(id).addEventListener('input', syncIslandCaveSettings);
     });
     // Re-applies immediately rather than waiting for a level rebuild, so the
@@ -31379,8 +31393,6 @@ export function startGame(CharacterClass) {
         ['water-lines-speed-slider', 'water-lines-speed-val', 'waterLinesSpeed'],
         ['water-lines-thickness-slider', 'water-lines-thickness-val', 'waterLinesThickness'],
         ['water-caustic-size-slider', 'water-caustic-size-val', 'waterCausticSize'],
-        // Not water, but the same plain window-number binding.
-        ['cave-tree-dither-slider', 'cave-tree-dither-val', 'caveTreeDither'],
     ].forEach(([sliderId, valId, key]) => {
         const el = document.getElementById(sliderId);
         if (!el) return;
@@ -38219,7 +38231,6 @@ export function startGame(CharacterClass) {
                 flowerMeshes.forEach(m => islandCaveEffects.decorateDecor(m, false));
                 _voxelDecor.forEach(t => islandCaveEffects.decorateDecor(t, true));
             }
-            islandCaveEffects.settings.decorStrength = window.caveTreeDither;
             islandCaveEffects.update(activeCamera, renderer, delta, target, ledgeWallObject);
             islandCaveEffects.updateVoxelMask(scene);
         }

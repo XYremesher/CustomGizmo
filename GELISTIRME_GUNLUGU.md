@@ -1,5 +1,15 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (32) — Katman başına kesim ayarları, yaprak kesimi geri büyüdü
+
+Kaan: "herşeye ayrı değer veriyorsak panelde bi liste olsun parametrelerini görelim seçince. elle deneyeyim bakalım" ve "mesela şuan ağaç yaprakları dihter olmuyor."
+
+Yapılan: `playerCut` içindeki türe göre sabit sayılar (soft 0.35/0.95, 0.3/0.6, 0.85/1.35; şiddet 0.85, min(0.45, decorStrength), decorStrength; treeCutSize; baseFill) `settings.cut.{terrain,plant,decor,trunk}` altına taşındı: `size, softIn, softOut, strength, baseFill`. Shader'a `uCaveCutShape[4]` (vec4) ve `uCaveCutFill[4]` olarak gidiyor, `update()` her karede eşitliyor. `baseFill` artık her türde var (kaya ve plant için 0 = kapalı). Panelde "Cut layer" seçimi + 5 slider: seçince o katmanın değerleri slider'lara yükleniyor, slider sadece seçili katmanı değiştiriyor. `window.caveTreeDither`, "Tree Dither", "Tree cut size", "Tree base fill height" kaldırıldı.
+
+Yaprak sorunu: headless'ta karakteri ağaç arkasına koyup ölçtüm. Plant oklüzyonu 1'e çıkıyor (ışın demeti çalışıyor), ama kesim yarıçapı kaya yokken ekranın ~0.11'i ve size 0.6 ile yaprakta delik neredeyse görünmüyordu. 0.6 / 0.8 / 1.0 karşılaştırıldı, varsayılan 0.8. `cutState()` artık plant oklüzyonu, ağaç/aday sayısı ve boş bounds sayısını da veriyor; `_plantObjects` debug için açıldı.
+
+Bilinen: seviye yeniden kurulunca seçili olmayan katmanlara elle verilen değerler varsayılana dönüyor (seçili olan slider'dan geri yazılıyor).
+
 ## 12 Aralık 2026 (31) — Ağaç kesim boyutu küçültüldü
 
 Kaan: "ağaçların dihter radiusu çok büyük bence."
