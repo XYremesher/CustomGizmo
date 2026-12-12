@@ -2,6 +2,7 @@
 // Newest FIRST: add each new entry at the top of the list. Time is local
 // (Europe/Istanbul), "YYYY-MM-DD HH:MM".
 window.PP_CHANGELOG = [
+    { time: '2026-12-12 16:14', text: 'Kamera kesiminin dairesi karaktere ortalanıyor: daire boyutu her pikselin kameraya uzaklığına göre hesaplanıyordu, çukurun kameraya yakın kenarı arkadaki zeminden büyük daire aldığı için delik karakterin altına kayıyordu. Artık boyut karakterin uzaklığından hesaplanıyor. Panel değerleri Kaan\'ın denediği ayarlar oldu (küçük, düz bir daire; çimen/yaprak ve gövdeler için ayrı değerler). Bazı sliderların alt sınırı düşürüldü.' },
     { time: '2026-12-12 15:42', text: 'Prosedürel ağaçların (meşe, sakura, söğüt, çam, sonbahar) gövdeleri kamera kesiminde yaprak gibi kesiliyordu. Artık panelde "Tree trunks" katmanında, kendi ayarlarıyla (daha küçük ve hafif kesim).' },
     { time: '2026-12-12 15:28', text: 'Söğüdün sarkan dalları ve ağaçların yaprak kartları kamera kesiminde hiç dither olmuyordu, sadece kubbe oluyordu. "Ağaç tabanı dolu kalsın" ayarı her yaprağı kendi tabanında sanıp korumaya alıyordu; artık taban ağacın dibinden ölçülüyor. Kamış öbekleri de artık karakteri sakladığında kesimi açıyor (önceden ışın içlerinden geçiyordu).' },
     { time: '2026-12-12 13:34', text: 'Ağaç yaprakları dither oluyordu ama üst üste birkaç yaprak katmanı olduğundan karakter arkada neredeyse hiç görünmüyordu. Yaprak/çimen kesiminin ortadaki şiddeti 0.6\'dan 0.85\'e çıktı, karakter yaprakların arasından net seçiliyor.' },

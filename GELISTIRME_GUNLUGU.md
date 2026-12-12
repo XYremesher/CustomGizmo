@@ -1,5 +1,15 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (36) — Kesim dairesi karaktere ortalı, Kaan'ın değerleri
+
+Kaan ekran görüntüsü ve panel değerleriyle: "galiba konik olması biraz sıkıntı yaratıyordu. sana bazı değerler getirdim. karaktere ortalanmıyor dihter çemberi." Çukurda delik karakterin altına kaymış.
+
+Neden: `caveConeRadius(dist)` dünya yarıçapını FRAGMENT'in uzaklığında projekte ediyordu (`worldR / (dist * screenScale)`). Eğim 0 olsa bile kameraya yakın olan ön kenar daha büyük ekran yarıçapı, karakterin arkasındaki zemin daha küçük yarıçap alıyor; delik aşağı (ön kenara) doğru şişip ortadan kayıyor. Artık projeksiyon `uCavePlayerDistance` ile: eğim 0'da karakter merkezli düz ekran dairesi, eğim > 0 yine kameraya doğru genişletiyor.
+
+Varsayılanlar Kaan'ın değerleri: radius 0.12, coneBase 0.15, coneSlope 0, coneMax 0.20, baseMargin 0, plantProbe 0.40. Grass & canopies: size 2.0, core 0.30, edge 1.30, strength 0.80, baseFill 4.0. Tree trunks: 0.95 / 1.15 / 2.50 / 0.50 / 1.6. Rock ve plant occluders değişmedi. Alt sınırlar: radius 0.02, coneBase 0.05, coneMax 0.05 (Kaan ikisini minimumda kullanıyordu).
+
+Doğrulama: headless'ta oyuncunun altına çukur kazıldı, kaya oklüzyonu 1, delik karakterin üstünde ortalı. Kaan'ın sahnesinin birebir aynısı değil (karakter adanın altına düştü), telefonda bakılmalı.
+
 ## 12 Aralık 2026 (35) — Prosedürel gövdeler trunk katmanına
 
 Kaan: "tree trunks ı ayrı layer yapmayalım mı?"
