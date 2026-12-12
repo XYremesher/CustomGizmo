@@ -187,6 +187,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
             plant: { size: 1.0, softIn: 0.85, softOut: 1.35, strength: 0.85, baseFill: 0.0 },
             decor: { size: 1.0, softIn: 0.75, softOut: 1.3, strength: 0.75, baseFill: 0.0 },
             trunk: { size: 0.95, softIn: 1.05, softOut: 2.5, strength: 0.4, baseFill: 1.5 },
+            grass: { size: 1.0, softIn: 0.75, softOut: 1.3, strength: 0.75, baseFill: 0.0 },
         },
         // No rock cut while the HEAD is in plain view (looking down into a
         // pit you dug: the rim hides the chest, not the player).
@@ -214,7 +215,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
             return (4.0 * hi + lo) / 16.0;
         }`;
     uniforms.uCaveRadius = { value: settings.radius };
-    const CUT_KINDS = ['terrain', 'plant', 'decor', 'trunk'];
+    const CUT_KINDS = ['terrain', 'plant', 'decor', 'trunk', 'grass'];
     // Per kind: (size, softIn, softOut, strength) and baseFill.
     uniforms.uCaveCutShape = { value: CUT_KINDS.map(() => new THREE.Vector4()) };
     uniforms.uCaveCutFill = { value: CUT_KINDS.map(() => 0) };
@@ -241,8 +242,8 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
     const declarations = `
         varying vec3 vCaveWorld;
         varying float vCaveBaseY;
-        uniform vec4 uCaveCutShape[4];
-        uniform float uCaveCutFill[4];
+        uniform vec4 uCaveCutShape[5];
+        uniform float uCaveCutFill[5];
         uniform vec2 uCaveResolution, uCavePlayerScreen;
         uniform vec3 uCavePlayer;
         uniform float uCavePlayerDistance, uCaveOcclusion, uCaveOverlay;
@@ -270,7 +271,8 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         float caveNear = 1.0 - smoothstep(1.0, 2.3, caveDistance);
         if (uCaveNearEnabled > 0.5 && caveNear > 0.01 && caveNear >= caveBayer(gl_FragCoord.xy)) discard;`;
     // kind: 'terrain' (cut while rock hides the player), 'plant' (while a
-    // plant does), 'decor' (grass, flowers, canopies: while either does),
+    // plant does), 'decor' (canopies, reeds: while either does), 'grass'
+    // (grass and flowers, same rule, own settings),
     // 'trunk' (tree trunks: like decor but a smaller, thinner cut - a trunk
     // is narrow, and a big hole in one reads as the tree being broken).
     const playerCut = kind => {
@@ -384,7 +386,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
                 .replace('#include <common>', `#include <common>\n${declarations}\n${mode === 'overlay' ? overlayDeclarations : ''}`)
                 .replace('#include <dithering_fragment>', `#include <dithering_fragment>
                     ${nearCut}
-                    ${mode === 'terrain' ? portalCut + playerCut('terrain') : mode === 'plant' ? portalCut + playerCut('plant') : mode === 'decor' || mode === 'trunk' ? playerCut(mode) : ''}
+                    ${mode === 'terrain' ? portalCut + playerCut('terrain') : mode === 'plant' ? portalCut + playerCut('plant') : mode === 'decor' || mode === 'trunk' || mode === 'grass' ? playerCut(mode) : ''}
                     ${mode === 'terrain' ? 'if (!gl_FrontFacing) gl_FragColor.rgb *= uCaveBackface;' : ''}
                     ${mode === 'overlay' ? `
                     float caveAlpha = uCaveOverlay * caveEdgeFade();
@@ -463,7 +465,9 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
             // Trunks get their own layer: the GLB tree's TreeBody meshes and
             // the procedural trees' ProcTreeTrunk (which used to fall through
             // to 'decor' and be cut like a canopy).
-            const mode = child.name.startsWith('TreeBody') || child.name.startsWith('ProcTreeTrunk') ? 'trunk' : 'decor';
+            // Grass and flowers (not occluders) have their own layer too, so
+            // a ground cover cut can differ from a canopy cut.
+            const mode = child.name.startsWith('TreeBody') || child.name.startsWith('ProcTreeTrunk') ? 'trunk' : occluder ? 'decor' : 'grass';
             child.material = Array.isArray(child.material) ? child.material.map(m => decorClone(m, mode)) : decorClone(child.material, mode);
         });
         // Trees also count as occluders for the plant ray.
@@ -974,7 +978,10 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
                 0.7 / (Math.max(distance, 0.5) * 2 * Math.tan(halfFov) * 0.35));
             const cameraInside = voxelBuilder.voxels.has(cameraCell);
             const room = THREE.MathUtils.smoothstep(exitGap, 1, 8);
+            // With auto size the rings do the widening, so the floor stays at
+            // the silhouette instead of growing to settings.radius with room.
             const radiusTarget = cameraInside ? settings.radius * settings.insideScale
+                : settings.auto ? silhouette
                 : silhouette + (settings.radius - silhouette) * room;
             lastExitGap = exitGap;
             cutRadius += (radiusTarget - cutRadius) * fade;

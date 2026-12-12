@@ -1,5 +1,13 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (41) — Çimen katmanı ayrıldı, kaya da tamamen otomatik
+
+Kaan: "bence grass ve canophyi ayırmalısın. bu dihter radiusu böyle interaktif olamaz mı? genelde."
+
+Yapılan: yeni kesim türü `grass`. `decorateDecor(object, occluder)` occluder olmayanları (grassMeshes, flowerMeshes) `grass`, occluder olanları (`_voxelDecor`: ağaç tepeleri, kamış, mantar) `decor` yapıyor. `CUT_KINDS` 5 eleman, uniform dizileri [5]. Panelde "Tree canopies & reeds" ve "Grass & flowers". Grass varsayılanı decor ile aynı. Headless: 70 decor, 6 grass, 7 trunk materyali; grass slider'ı yalnız grass'ı değiştiriyor, shader hatası yok.
+
+"Genelde interaktif": halka ışınları zaten kaya oklüzyonunda da çalışıyordu (kaya ışınları `occluded` iken test ediliyor). Ama ekran yarıçapının tabanı hâlâ `room` (exitGap'e göre settings.radius'a büyüme) ile sabit büyüyordu. `settings.auto` açıkken taban artık sadece silüet; büyümeyi sadece halkalar yapıyor. Kamera kayanın içindeyken (`insideScale`) değişmedi. Diğer seviyelerdeki eski Camera Dither sistemi (piksel delik) bu yönteme geçmedi.
+
 ## 12 Aralık 2026 (40) — Halka: herhangi bir ışın açıksa halka açık; x-ray kapalı
 
 Kaan: "direkt büyük açılıyor arkasına girmeden. o xray ghostu da kapat."
