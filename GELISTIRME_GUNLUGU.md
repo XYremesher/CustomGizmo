@@ -1,5 +1,15 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (31) — Ağaç kesim boyutu küçültüldü
+
+Kaan: "ağaçların dihter radiusu çok büyük bence."
+
+Neden: `playerCut` içinde bitki ve dekor (kanopi, çimen) için yumuşak kenar `0.85r–1.35r`, kaya için `0.35r–0.95r` aralığındaydı. Aynı koni yarıçapında ağaç deliği kayanınkinden yaklaşık 1.4 kat büyük çıkıyordu.
+
+Yapılan: plant ve decor türlerinde `r` artık `uCaveTreeCutSize` ile çarpılıyor (`settings.treeCutSize`, varsayılan 0.6). Trunk kendi küçük kesimini koruyor. Panele "Tree cut size" slider'ı eklendi (0.2–1.5); 1 eski boyut.
+
+Doğrulama: headless açılışta konsolda shader hatası yok, slider panelde var.
+
 ## 12 Aralık 2026 (30) — Ağaç kesimi erken açılıyor, kesim ayarları panelde
 
 - Kaan: "ağaç tepelerinde biraz geç açılıyor gibi dither". Bitki ışını tek bir ışındı (kameradan göğse). Tepe ancak karakterin ortasını kapatınca tutuyordu.

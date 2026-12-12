@@ -25670,7 +25670,7 @@ export function startGame(CharacterClass) {
         // Cut shape sliders (Camera Dither panel, under Tree Dither).
         [['island-cave-cone-base', 'coneBase', 2], ['island-cave-cone-slope', 'coneSlope', 2],
             ['island-cave-cone-max', 'coneMax', 2], ['island-cave-depth-margin', 'baseMargin', 2],
-            ['island-cave-plant-probe', 'plantProbe', 2], ['island-cave-base-fill', 'baseFill', 1]].forEach(([id, key, fix]) => {
+            ['island-cave-plant-probe', 'plantProbe', 2], ['island-cave-base-fill', 'baseFill', 1], ['island-cave-tree-cut', 'treeCutSize', 2]].forEach(([id, key, fix]) => {
             const el = document.getElementById(id);
             if (!el) return;
             const v = Number(el.value);
@@ -25683,7 +25683,7 @@ export function startGame(CharacterClass) {
     ['island-cave-overlay', 'island-cave-player-dither', 'island-cave-near-dither',
         'island-cave-plant-dither', 'island-cave-radius', 'island-cave-backface',
         'island-cave-cone-base', 'island-cave-cone-slope', 'island-cave-cone-max',
-        'island-cave-depth-margin', 'island-cave-plant-probe', 'island-cave-base-fill'].forEach(id => {
+        'island-cave-depth-margin', 'island-cave-plant-probe', 'island-cave-base-fill', 'island-cave-tree-cut'].forEach(id => {
         document.getElementById(id).addEventListener('input', syncIslandCaveSettings);
     });
     // Re-applies immediately rather than waiting for a level rebuild, so the
