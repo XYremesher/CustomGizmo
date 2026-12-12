@@ -884,9 +884,15 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
                     probeUp.crossVectors(probeRight, direction).normalize();
                     const rings = settings.autoRings;
                     autoClearRing = rings.length;
+                    // A ring counts as open once ANY of its rays is clear - the
+                    // nearest way out past the occluder's edge. Needing all
+                    // of them meant a tree off to one side never cleared on
+                    // that side, and the cut opened at full size before you
+                    // were even behind it.
                     for (let ring = 0; ring < rings.length; ring++) {
-                        let clear = true;
-                        for (let a = 0; a < RING_ANGLES.length && clear; a++) {
+                        let anyClear = false;
+                        for (let a = 0; a < RING_ANGLES.length && !anyClear; a++) {
+                            let clear = true;
                             ringTarget.copy(player)
                                 .addScaledVector(probeRight, Math.cos(RING_ANGLES[a]) * rings[ring])
                                 .addScaledVector(probeUp, Math.sin(RING_ANGLES[a]) * rings[ring]);
@@ -907,8 +913,9 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
                                 const hits = raycaster.intersectObjects(plantRayCandidates, true);
                                 if (hits.length) { clear = false; autoBlockers[ring] = 'mesh'; }
                             }
+                            if (clear) anyClear = true;
                         }
-                        if (clear) { autoClearRing = ring; break; }
+                        if (anyClear) { autoClearRing = ring; break; }
                     }
                 }
             }

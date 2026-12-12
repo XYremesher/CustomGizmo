@@ -25400,7 +25400,7 @@ export function startGame(CharacterClass) {
     // Headless checks: the live TAKE-able pickups and the current target.
     // The grey see-through ghost drawn over the character while something
     // hides it (char.setXrayVisible). Panel: "Player x-ray ghost".
-    window.playerXrayEnabled = true;
+    window.playerXrayEnabled = false;
     document.getElementById('toggle-player-xray')?.addEventListener('change', e => { window.playerXrayEnabled = e.target.checked; });
     window._dbgPickups = () => ({ list: _resourcePickups, target: _takeTarget });
     let islandCaveVoxelData = null;

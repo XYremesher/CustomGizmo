@@ -1,5 +1,15 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (40) — Halka: herhangi bir ışın açıksa halka açık; x-ray kapalı
+
+Kaan: "direkt büyük açılıyor arkasına girmeden. o xray ghostu da kapat."
+
+Neden: #39'da bir halka ancak 5 ışının HEPSİ açıksa açık sayılıyordu. Ağaç karakterin bir yanındayken o yandaki ışın hiçbir halkada açılmadığı için sonuç "hiçbiri açık değil" oluyor, delik en büyük boyutta açılıyordu. Artık halkalar içten dışa taranıyor ve bir halkada HERHANGİ bir ışın açıksa orada duruluyor: ağacın kenarına en yakın çıkış.
+
+Ölçüm (oyuncu ağacın 2 birim arkasında, yana kaydırılarak): çam 1.50 → 1.00 → 0.20 → 0.05 (yan 0/1/2/3), büyük sonbahar ağacı 1.95 → 1.95 → 1.50 → 0.40. Kenarda küçük, tam arkada büyük.
+
+X-ray hayaleti: `window.playerXrayEnabled` varsayılanı false, panel kutusu işaretsiz.
+
 ## 12 Aralık 2026 (39) — Otomatik delik boyutu (halka ışınları)
 
 Kaan: "evet" (önerilen halka ışını yöntemine).

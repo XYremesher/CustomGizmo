@@ -2,6 +2,7 @@
 // Newest FIRST: add each new entry at the top of the list. Time is local
 // (Europe/Istanbul), "YYYY-MM-DD HH:MM".
 window.PP_CHANGELOG = [
+    { time: '2026-12-12 17:01', text: 'Ağacın arkasına girmeden delik büyük açılıyordu: ağaç karakterin bir yanındayken o taraf hiç açık sayılmıyordu. Artık delik ağacın kenarına en yakın boşluğa göre açılıyor; kenara yaklaşınca küçük, tam arkasına girince büyük. Karakterin x-ray hayaleti varsayılan olarak kapalı (panelde "Player x-ray ghost").' },
     { time: '2026-12-12 16:54', text: 'Kamera kesiminin deliği artık önündeki şeyin boyutuna göre açılıyor: karakterin etrafına halka halinde ışın atılıp görüşün nerede açıldığı bulunuyor, delik o mesafenin yarısı kadar. Küçük ağaçta küçük delik, kenarı yerinde kalıyor; büyük ağaçta büyük delik. Panelde "Auto cut size" kutusu ve "Auto cut fraction" ayarı (1 = ağacın kenarına kadar açar). Çimen/yaprak katmanı boyutu 1.0 oldu. Bir hata da düzeldi: kamış için eklenen kutu testi, bazı parçaları ışına kapalı olan ağaçları da kocaman kutu sayıyordu, ağaçlar karakteri olduğundan çok uzaktan saklıyor sanılıyordu.' },
     { time: '2026-12-12 16:44', text: 'Kamera kesiminin varsayılan ayarları Kaan\'ın yeni denediği değerler oldu (kaya, çimen/yaprak ve gövde katmanları, derinlik payı 0.30, voxel arka yüz parlaklığı 0.60).' },
     { time: '2026-12-12 16:16', text: 'Panelde Camera Dither altında yeni kutu: "Player x-ray ghost". Karakter bir objenin arkasına girince üstüne çizilen gri, içi görünen kopyayı açıp kapatıyor (varsayılan açık).' },
