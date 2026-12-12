@@ -1,5 +1,12 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (29) — Kafa görünürken kesim yok, dolu ağaç tabanları
+
+- Kaan, kazılmış bir çukura tepeden bakılan ekran görüntüsüyle: "bu durumda açılmasa da olur çünkü kafasını görüyoruz". Kesim, kameradan oyuncunun göğsüne (+0.55) atılan tek ışınla karar veriyordu; çukurun kenarı göğsü saklayınca bütün kaya deliniyordu.
+- Artık terrain ışını göğse çarptığında (ve terrain tutulmuyorken) bir ışın daha kafaya (`settings.headHeight` 1.3; ölçülen Head kemiği 1.26) atılıyor. O açıksa `occluded = false`. Bitki ışını yine göğüs ışınını kullanıyor, raycaster geri kuruluyor. Geçiş mevcut `fade` ile yumuşak. `settings.headCheck` ile kapatılabilir.
+- Ağaç tabanları: decor/trunk kesimi objenin (ya da instance'ın) orijininden, yani tabanından itibaren `uCaveBaseFill` (1.2) boyunca smoothstep ile başlıyor. Taban varyingi `vCaveBaseY` vertex enjeksiyonunda; deniz shader'ı da aynı bildirimleri aldığı için ona da yazılıyor.
+- Kontrol: iki seviyede de shader hatası yok. Çukur senaryosu headless'ta kurulmadı; telefonda bakılacak.
+
 ## 12 Aralık 2026 (28) — Kesimde görünen taban
 
 - Kaan: "oyunun tabanında bi sarı obje var, zemin. bunu kesmiyor muyuz voksel içinde? kabak gibi çıkıyor".

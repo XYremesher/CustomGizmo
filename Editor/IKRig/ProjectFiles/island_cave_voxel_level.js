@@ -175,7 +175,13 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         // punched a clean hole, and a small tree fits inside the cut whole,
         // so it disappeared outright. Below 1 the middle stays a thin
         // dither and the tree still reads as being there.
-        decorStrength: 0.6 };
+        decorStrength: 0.6,
+        // A tree/grass's own bottom this far up is cut less, ramping in -
+        // the bases read as solid ground under the dither.
+        baseFill: 1.2,
+        // No rock cut while the HEAD is in plain view (looking down into a
+        // pit you dug: the rim hides the chest, not the player).
+        headCheck: true, headHeight: 1.3 };
     const bayer = `
         float caveBayer(vec2 p) {
             float x = mod(p.x, 4.0), y = mod(p.y, 4.0);
@@ -185,6 +191,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         }`;
     uniforms.uCaveRadius = { value: settings.radius };
     uniforms.uCaveDecorStrength = { value: settings.decorStrength };
+    uniforms.uCaveBaseFill = { value: settings.baseFill };
     uniforms.uCaveConeBase = { value: settings.coneBase };
     uniforms.uCaveConeSlope = { value: settings.coneSlope };
     uniforms.uCaveConeMax = { value: settings.coneMax };
@@ -201,6 +208,8 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
     uniforms.uCaveBackface = { value: settings.backface };
     const declarations = `
         varying vec3 vCaveWorld;
+        varying float vCaveBaseY;
+        uniform float uCaveBaseFill;
         uniform vec2 uCaveResolution, uCavePlayerScreen;
         uniform vec3 uCavePlayer;
         uniform float uCavePlayerDistance, uCaveOcclusion, uCaveOverlay;
@@ -239,7 +248,8 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
             float d = length(diff);
             float r = caveConeRadius(caveDistance);
             float depth = 1.0 - smoothstep(uCavePlayerDistance - uCaveDepthMargin - 0.45, uCavePlayerDistance - uCaveDepthMargin, caveDistance);
-            float height = smoothstep(uCavePlayer.y - 0.25, uCavePlayer.y + 0.15, vCaveWorld.y);
+            float height = smoothstep(uCavePlayer.y - 0.25, uCavePlayer.y + 0.15, vCaveWorld.y)${kind === 'decor' || kind === 'trunk' ? `
+                * smoothstep(vCaveBaseY, vCaveBaseY + uCaveBaseFill, vCaveWorld.y)` : ''};
             float cut = (1.0 - smoothstep(r * ${soft[0]}, r * ${soft[1]}, d))
                 * ${strength} * ${occlusion} * height * depth;
             if (cut > 0.01 && cut >= caveBayer(gl_FragCoord.xy)) discard;
@@ -319,13 +329,20 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
             }
             shader.vertexShader = shader.vertexShader
                 .replace('#include <common>', `#include <common>
-                    varying vec3 vCaveWorld;`)
+                    varying vec3 vCaveWorld;
+                    varying float vCaveBaseY;`)
                 .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
                     vec4 cavePosition = vec4(transformed, 1.0);
                     #ifdef USE_INSTANCING
                     cavePosition = instanceMatrix * cavePosition;
                     #endif
-                    vCaveWorld = (modelMatrix * cavePosition).xyz;`);
+                    vCaveWorld = (modelMatrix * cavePosition).xyz;
+                    // The object's (or instance's) own origin = its base.
+                    vec4 caveBase = vec4(0.0, 0.0, 0.0, 1.0);
+                    #ifdef USE_INSTANCING
+                    caveBase = instanceMatrix * caveBase;
+                    #endif
+                    vCaveBaseY = (modelMatrix * caveBase).y;`);
             shader.fragmentShader = shader.fragmentShader
                 .replace('#include <common>', `#include <common>\n${declarations}\n${mode === 'overlay' ? overlayDeclarations : ''}`)
                 .replace('#include <dithering_fragment>', `#include <dithering_fragment>
@@ -373,8 +390,8 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
     Object.keys(waterSource.uniforms).forEach(key => { water.material.uniforms[key] = waterSource.uniforms[key]; });
     Object.assign(water.material.uniforms, uniforms);
     water.material.vertexShader = water.material.vertexShader
-        .replace('varying vec2 vUv;', 'varying vec2 vUv;\nvarying vec3 vCaveWorld;')
-        .replace('gl_Position =', 'vCaveWorld = (modelMatrix * vec4(pos, 1.0)).xyz;\n                    gl_Position =');
+        .replace('varying vec2 vUv;', 'varying vec2 vUv;\nvarying vec3 vCaveWorld;\nvarying float vCaveBaseY;')
+        .replace('gl_Position =', 'vCaveWorld = (modelMatrix * vec4(pos, 1.0)).xyz;\n                    vCaveBaseY = modelMatrix[3].y;\n                    gl_Position =');
     water.material.fragmentShader = water.material.fragmentShader
         .replace('varying vec2 vUv;', `varying vec2 vUv;\n${declarations}`)
         .replace('void main() {', `void main() {\n${nearCut}`);
@@ -598,6 +615,8 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
     }
     uniforms.uCaveOverlayMask.value = maskTarget.texture;
     const raycaster = new THREE.Raycaster();
+    const headPoint = new THREE.Vector3();
+    const headDirection = new THREE.Vector3();
     const direction = new THREE.Vector3();
     const player = new THREE.Vector3();
     const screen = new THREE.Vector3();
@@ -696,7 +715,24 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
                 }
                 const blocked = hits.length > 0;
                 exitGap = blocked ? distance - hits[hits.length - 1].distance : 0;
-                if (!inCave || !settings.overlay) occluded = blocked;
+                // Rock hides the chest but the head is in plain view (a pit
+                // rim seen from above): you can see where you are, so no cut.
+                let headVisible = false;
+                if (blocked && !holding && settings.headCheck) {
+                    headPoint.copy(char.group.position);
+                    headPoint.y += settings.headHeight;
+                    headDirection.subVectors(headPoint, camera.position);
+                    const headDistance = headDirection.length();
+                    if (headDistance > 0.05) {
+                        raycaster.set(camera.position, headDirection.multiplyScalar(1 / headDistance));
+                        raycaster.far = headDistance - 0.05;
+                        headVisible = raycaster.intersectObject(terrain, false).length === 0;
+                        // Back to the chest ray for the plant test below.
+                        raycaster.set(camera.position, direction);
+                        raycaster.far = distance - 0.05;
+                    }
+                }
+                if (!inCave || !settings.overlay) occluded = blocked && !headVisible;
                 if (settings.player && settings.plants) {
                     plantOccluded = raycaster.intersectObjects(plantObjects, true).length > 0;
                 }
@@ -725,6 +761,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
             uniforms.uCavePlayerEnabled.value = settings.player ? 1 : 0;
             uniforms.uCavePlantsEnabled.value = settings.plants ? 1 : 0;
             uniforms.uCaveDecorStrength.value = settings.decorStrength;
+            uniforms.uCaveBaseFill.value = settings.baseFill;
             // Cut radius, in screen-height units, by how much rock is in the way:
             // - floor: just the player's silhouette. Its half-extent from the
             //   cut centre (y + 0.55) is ~0.7 units, which on screen is
