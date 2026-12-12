@@ -165,12 +165,12 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
     // closed - the main pass behind them is the rock, not the outdoors. Kept,
     // not deleted; the panel's "Cave overlay" box turns it back on. While it is
     // off, the round player cut (uCaveOcclusion) runs inside caves too.
-    const settings = { overlay: false, player: true, near: false, plants: true, radius: 0.12, backface: 0.5,
+    const settings = { overlay: false, player: true, near: false, plants: true, radius: 0.13, backface: 0.6,
         insideScale: 1.35, climbMargin: 1.0, heldGap: 0.8, heldDepthPad: 0.5, heldReach: 2.5,
         // Cone cut: a world-space radius coneBase at the player, growing by
         // coneSlope per unit toward the camera, so rock just above a player
         // deep in a pit opens wide while the rock beside them stays.
-        coneBase: 0.15, coneSlope: 0.0, coneMax: 0.2,
+        coneBase: 0.05, coneSlope: 0.0, coneMax: 0.5,
         // Per-layer cut shape, live-editable from the panel ("Cut layer").
         //   size     - scale on the cone's screen radius
         //   softIn   - fully cut inside this fraction of the radius
@@ -183,10 +183,10 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         // at size 1), which read as too big a hole; 0.6 then barely opened a
         // canopy at all, so 0.8.
         cut: {
-            terrain: { size: 1.0, softIn: 0.35, softOut: 0.95, strength: 0.85, baseFill: 0.0 },
+            terrain: { size: 2.0, softIn: 0.6, softOut: 1.0, strength: 0.65, baseFill: 0.0 },
             plant: { size: 0.8, softIn: 0.85, softOut: 1.35, strength: 0.85, baseFill: 0.0 },
-            decor: { size: 2.0, softIn: 0.3, softOut: 1.3, strength: 0.8, baseFill: 4.0 },
-            trunk: { size: 0.95, softIn: 1.15, softOut: 2.5, strength: 0.5, baseFill: 1.6 },
+            decor: { size: 2.0, softIn: 0.75, softOut: 1.3, strength: 0.75, baseFill: 0.0 },
+            trunk: { size: 0.95, softIn: 1.05, softOut: 2.5, strength: 0.4, baseFill: 1.5 },
         },
         // No rock cut while the HEAD is in plain view (looking down into a
         // pit you dug: the rim hides the chest, not the player).
@@ -195,7 +195,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         plantProbe: 0.4,
         // How much nearer the camera than the player rock must be before
         // the cut may remove it (while not holding terrain).
-        baseMargin: 0.0 };
+        baseMargin: 0.3 };
     const bayer = `
         float caveBayer(vec2 p) {
             float x = mod(p.x, 4.0), y = mod(p.y, 4.0);

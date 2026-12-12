@@ -1,5 +1,11 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (38) — Kaan'ın ikinci değer seti
+
+Panel ekran görüntüleriyle gelen değerler varsayılan yapıldı: radius 0.13, coneBase 0.05, coneSlope 0, coneMax 0.50, baseMargin 0.30, plantProbe 0.40, backface 0.60. Rock: 2.0 / 0.60 / 1.00 / 0.65 / 0. Grass & canopies: 2.0 / 0.75 / 1.30 / 0.75 / 0. Tree trunks: 0.95 / 1.05 / 2.50 / 0.40 / 1.5. Plant occluders gelmedi, değişmedi.
+
+Aynı mesajda soru: küçük ağaçta küçük, büyük ağaçta büyük delik nasıl hesaplanmalı; ağaca göre değil de aradaki görüş engeline göre mi açılmalı. Cevap sohbette (öneri: karakterin etrafına halka halinde ışın atıp görüşün açıldığı en küçük yarıçapı bulmak), onay bekliyor.
+
 ## 12 Aralık 2026 (37) — Karakterin x-ray hayaleti için aç/kapa
 
 Kaan: "objelerin arkasına girince shaderine bişey oluyor ya karakterin onu on off yapan bi bool koy."

@@ -2,6 +2,7 @@
 // Newest FIRST: add each new entry at the top of the list. Time is local
 // (Europe/Istanbul), "YYYY-MM-DD HH:MM".
 window.PP_CHANGELOG = [
+    { time: '2026-12-12 16:44', text: 'Kamera kesiminin varsayılan ayarları Kaan\'ın yeni denediği değerler oldu (kaya, çimen/yaprak ve gövde katmanları, derinlik payı 0.30, voxel arka yüz parlaklığı 0.60).' },
     { time: '2026-12-12 16:16', text: 'Panelde Camera Dither altında yeni kutu: "Player x-ray ghost". Karakter bir objenin arkasına girince üstüne çizilen gri, içi görünen kopyayı açıp kapatıyor (varsayılan açık).' },
     { time: '2026-12-12 16:14', text: 'Kamera kesiminin dairesi karaktere ortalanıyor: daire boyutu her pikselin kameraya uzaklığına göre hesaplanıyordu, çukurun kameraya yakın kenarı arkadaki zeminden büyük daire aldığı için delik karakterin altına kayıyordu. Artık boyut karakterin uzaklığından hesaplanıyor. Panel değerleri Kaan\'ın denediği ayarlar oldu (küçük, düz bir daire; çimen/yaprak ve gövdeler için ayrı değerler). Bazı sliderların alt sınırı düşürüldü.' },
     { time: '2026-12-12 15:42', text: 'Prosedürel ağaçların (meşe, sakura, söğüt, çam, sonbahar) gövdeleri kamera kesiminde yaprak gibi kesiliyordu. Artık panelde "Tree trunks" katmanında, kendi ayarlarıyla (daha küçük ve hafif kesim).' },
