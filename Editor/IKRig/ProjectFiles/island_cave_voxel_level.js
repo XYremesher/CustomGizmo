@@ -206,7 +206,12 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         // the floor and coneMax the ceiling. Only the upper half of each
         // ring is used: the lower half aims into the ground under the player
         // and would always read as blocked.
-        auto: true, autoRings: [0.4, 0.8, 1.3, 2.0, 3.0], autoFraction: 0.5 };
+        auto: true, autoRings: [0.4, 0.8, 1.3, 2.0, 3.0], autoFraction: 0.5,
+        // Wider when the first thing in the way is near the camera: it covers
+        // more of the screen there. x (1 + nearBoost * (1 - hit / player
+        // distance)): 1 for an occluder at the player, 1 + nearBoost at the
+        // camera.
+        nearBoost: 1.0 };
     const bayer = `
         float caveBayer(vec2 p) {
             float x = mod(p.x, 4.0), y = mod(p.y, 4.0);
@@ -686,6 +691,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
     let autoRadius = 0, autoTick = 0, autoClearRing = -1;
     const lastCamera = new THREE.Vector3();
     const autoBlockers = [];
+    let lastNear = 0;
     // Trees do not move (wind sway stays inside these bounds), so measured once.
     const plantSpheres = new WeakMap();
     const plantBoxOnly = new WeakSet();
@@ -722,7 +728,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
         _plantObjects: plantObjects,
         // Debug read-out for the player cut (headless checks).
         cutState() {
-            return { radius: uniforms.uCaveRadius.value, occlusion: uniforms.uCaveOcclusion.value, margin: uniforms.uCaveDepthMargin.value, exitGap: lastExitGap, autoRadius, autoClearRing, camera: lastCamera, autoBlockers: autoBlockers.slice(),
+            return { radius: uniforms.uCaveRadius.value, occlusion: uniforms.uCaveOcclusion.value, margin: uniforms.uCaveDepthMargin.value, exitGap: lastExitGap, autoRadius, autoClearRing, camera: lastCamera, autoBlockers: autoBlockers.slice(), near: lastNear,
                 plant: uniforms.uCavePlantOcclusion.value, trees: plantObjects.length, candidates: plantCandidates.length,
                 emptyBounds: plantObjects.filter(o => { const sp = plantSpheres.get(o); return sp && sp.radius < 0; }).length };
         },
@@ -750,6 +756,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
             let occluded = false, plantOccluded = false, portalNeeded = false, blockedView = false, exitGap = 0;
             const holding = heldObject === terrain;
             let heldEntry = -1;
+            let firstHit = Infinity;
             if (distance > 0.05) {
                 raycaster.set(camera.position, direction.multiplyScalar(1 / distance));
                 raycaster.far = distance - 0.05;
@@ -813,6 +820,7 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
                     }
                 }
                 if (!inCave || !settings.overlay) occluded = blocked && !headVisible;
+                if (occluded) firstHit = hits[0].distance;
                 if (settings.player && settings.plants) {
                     // A bundle, not one ray: the chest ray only fired once a
                     // canopy covered the middle of the player, so the cut
@@ -873,9 +881,13 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
                         raycaster.far = probeDistance - 0.05;
                         for (let b = 0; b < plantBoxCandidates.length && !plantOccluded; b++) {
                             const hit = raycaster.ray.intersectBox(plantBoxCandidates[b], probeHit);
-                            if (hit && hit.distanceTo(camera.position) < raycaster.far) plantOccluded = true;
+                            const hitDistance = hit ? hit.distanceTo(camera.position) : Infinity;
+                            if (hitDistance < raycaster.far) { plantOccluded = true; firstHit = Math.min(firstHit, hitDistance); }
                         }
-                        if (!plantOccluded && plantRayCandidates.length) plantOccluded = raycaster.intersectObjects(plantRayCandidates, true).length > 0;
+                        if (!plantOccluded && plantRayCandidates.length) {
+                            const plantHits = raycaster.intersectObjects(plantRayCandidates, true);
+                            if (plantHits.length) { plantOccluded = true; firstHit = Math.min(firstHit, plantHits[0].distance); }
+                        }
                     }
                 }
                 // Auto cut size (see settings.auto). Every third frame, and
@@ -967,7 +979,9 @@ export function createCaveEffects(THREE, terrain, root, char, water, seabed, pla
             if (settings.auto && (occluded || plantOccluded) && autoClearRing >= 0) {
                 const rings = settings.autoRings;
                 const r = autoClearRing < rings.length ? rings[autoClearRing] : rings[rings.length - 1] * 1.3;
-                autoTarget = Math.max(settings.coneBase, r * settings.autoFraction);
+                const near = Number.isFinite(firstHit) ? THREE.MathUtils.clamp(1 - firstHit / Math.max(distance, 0.01), 0, 1) : 0;
+                lastNear = near;
+                autoTarget = Math.max(settings.coneBase, r * settings.autoFraction * (1 + settings.nearBoost * near));
             }
             autoRadius += (autoTarget - autoRadius) * (autoTarget > autoRadius ? fade : fade * 0.5);
             if (!settings.auto) autoRadius = settings.coneBase;

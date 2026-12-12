@@ -1,5 +1,13 @@
 # Geliştirme Günlüğü
 
+## 12 Aralık 2026 (42) — İlk vuruş kameraya yakınsa geniş
+
+Kaan: "ilk hit kameraya daha yakınsa geniş açılsın."
+
+Yapılan: `update()` her karede ilk engelin kameraya uzaklığını tutuyor (`firstHit`): kaya oklüzyonunda göğüs ışınının ilk terrain vuruşu, bitkide ışın demetindeki ilk mesh/kutu vuruşu. Otomatik boyut `× (1 + nearBoost × clamp(1 − firstHit / oyuncuMesafesi, 0, 1))` ile çarpılıyor; `nearBoost` 1.0 (panel: "Near occluder boost"). Engel karakterin dibindeyse ×1, kameranın dibindeyse ×2. coneMax tavan.
+
+Ölçüm (en büyük meşe, oyuncu ağacın 1.5 / 3 / 5 birim arkasında): near 0.22 / 0.59 / 0.74, R 0.24 / 3.10 / 3.38. 1.5'te ilk halka açık (taç kenarı), diğerlerinde hiçbir halka açık değil. Konsol hatası yok.
+
 ## 12 Aralık 2026 (41) — Çimen katmanı ayrıldı, kaya da tamamen otomatik
 
 Kaan: "bence grass ve canophyi ayırmalısın. bu dihter radiusu böyle interaktif olamaz mı? genelde."
